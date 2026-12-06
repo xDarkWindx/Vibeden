@@ -6135,6 +6135,7 @@ bool RasterizerVulkan::ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::Cach
     const RV::ExactFlushDecision decision =
         RV::DecideExactFlush(in, QueryFlushProbe{*this, addr, size, render_marks == RM::Mode::Ledger});
     if (decision.reason == RV::ExactFlushReason::Thread) {
+        last_exact_flush_fail = 5;
         return false;
     }
     if (render_marks == RM::Mode::Verify) {
@@ -6148,12 +6149,15 @@ bool RasterizerVulkan::ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::Cach
     switch (decision.reason) {
     case RV::ExactFlushReason::Texture:
         counts.texture += verify;
+        last_exact_flush_fail = 1;
         return false;
     case RV::ExactFlushReason::PostedQuery:
         counts.posted += verify;
+        last_exact_flush_fail = 2;
         return false;
     case RV::ExactFlushReason::ActiveQuery:
         counts.active += verify;
+        last_exact_flush_fail = 3;
         return false;
     case RV::ExactFlushReason::None:
     case RV::ExactFlushReason::Thread:
@@ -6169,10 +6173,12 @@ bool RasterizerVulkan::ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::Cach
         }
         if (modified) {
             counts.buffer += verify;
+            last_exact_flush_fail = 4;
             return false;
         }
         counts.buffer_checked_clean += verify;
     }
+    last_exact_flush_fail = 0;
     return true;
 }
 
@@ -6221,6 +6227,21 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
             verify_clean = true;
         }
     }
+    if (render_thread_on && render_thread && render_thread->OnLender() && !render_thread->OnRender() &&
+        !render_thread->CaughtUp()) {
+        static std::array<u64, 8> flush_sub{};
+        const u8 idx = (size > VideoCommon::RenderView::ExactFlushComparedBytes && last_exact_flush_fail == 0)
+                           ? 6u
+                           : (last_exact_flush_fail < 6u ? last_exact_flush_fail : 7u);
+        ++flush_sub[idx];
+        const u64 tot = ++flush_sub[7];
+        if (tot == 16 || (tot & 0x1FFF) == 0) {
+            LOG_INFO(Render_Vulkan,
+                     "[MemFlushCatchUp] FlushRegion behind total={} tex={} posted_q={} active_q={} buf={} wide={} other={}",
+                     tot, flush_sub[1], flush_sub[2], flush_sub[3], flush_sub[4], flush_sub[6],
+                     flush_sub[0] + flush_sub[5]);
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     if (addr == 0 || size == 0) {
         return;
@@ -6243,7 +6264,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         buffer_downloaded = buffer_cache.DownloadMemory(addr, size);
     }
     if ((True(which & VideoCommon::CacheType::QueryCache))) {
-        query_cache.FlushRegion(addr, size);
+        query_cache.FlushRegion(addr, size, "FlushRegion");
     }
     if (verify_clean) [[unlikely]] {
         std::array<u8, VideoCommon::RenderView::ExactFlushComparedBytes> verify_after{};
@@ -6483,6 +6504,15 @@ void RasterizerVulkan::ReadListSlots(std::span<const u32> slots, std::span<u32> 
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
+    if (render_thread_on && render_thread && render_thread->OnLender() && !render_thread->OnRender() &&
+        !render_thread->CaughtUp()) {
+        static u64 must_flush_behind = 0;
+        const u64 n = ++must_flush_behind;
+        if (n == 16 || (n & 0xFFF) == 0) {
+            LOG_INFO(Render_Vulkan, "[MemFlushCatchUp] MustFlushRegion behind total={} size={} which={:#x}",
+                     n, size, static_cast<u32>(which));
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
@@ -6619,7 +6649,7 @@ VideoCore::ReadFlushStatus RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 
         status.buffers_clean = !buffer_cache.IsRegionGpuModified(addr, size);
         status.dropped_required_epoch = buffer_cache.DroppedRequiredEpoch();
     }
-    query_cache.FlushRegion(addr, size);
+    query_cache.FlushRegion(addr, size, "FlushRegionForRead");
     return status;
 }
 
@@ -7488,6 +7518,25 @@ void RasterizerVulkan::ReleaseFences(bool force) {
     fence_manager.WaitPendingFences(force);
 }
 
+u64 RasterizerVulkan::LastQueuedFenceOpSeq() const {
+    return fence_manager.LastQueuedOpSeq();
+}
+
+void RasterizerVulkan::WaitForFenceSeq(u64 seq) {
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
+    static u64 wait_calls = 0;
+    const u64 next_before = fence_manager.NextCommitSeq();
+    const u64 done_before = fence_manager.CompletedCommitSeq();
+    fence_manager.WaitForCommitSeq(seq);
+    const u64 n = ++wait_calls;
+    if (n <= 8 || (n & 0xFF) == 0) {
+        const u64 skipped = next_before > seq + 1 ? next_before - 1 - seq : 0;
+        LOG_INFO(Render_Vulkan,
+                 "[QuerySyncSeq] n={} target={} next_before={} done_before={} done_after={} fences_ahead_skipped={}",
+                 n, seq, next_before, done_before, fence_manager.CompletedCommitSeq(), skipped);
+    }
+}
+
 bool RasterizerVulkan::TryPostFence(VideoCommon::RenderView::FencePostKind kind, std::optional<u32> sync_point,
                                     bool forced) {
     namespace RV = VideoCommon::RenderView;
@@ -7779,6 +7828,32 @@ void RasterizerVulkan::NotifyWfiWithGuestVerify() {
 }
 
 void RasterizerVulkan::RecordWfiBarrier() {
+    static const bool elide_redundant = [] {
+        const char* val = std::getenv("EDEN_WFI_ELIDE_REDUNDANT");
+        const bool on = val != nullptr && val[0] == '1';
+        if (on) {
+            LOG_INFO(Render_Vulkan, "[Experiment] EDEN_WFI_ELIDE_REDUNDANT=1 enabled");
+        }
+        return on;
+    }();
+    static u64 wfi_seen = 0;
+    static u64 wfi_same_serial = 0;
+    ++wfi_seen;
+    const bool redundant = last_wfi_record_serial != 0 &&
+                           scheduler.RecordSerial() == last_wfi_record_serial &&
+                           !scheduler.IsRenderPassActive();
+    if (redundant) {
+        ++wfi_same_serial;
+    }
+    if (wfi_seen == 256 || (wfi_seen & 0x3FFF) == 0) {
+        LOG_INFO(Render_Vulkan, "[WfiDiag] total={} redundant_no_cmd={} ({:.1f}%) elide={}",
+                 wfi_seen, wfi_same_serial,
+                 100.0 * static_cast<double>(wfi_same_serial) / static_cast<double>(wfi_seen),
+                 elide_redundant ? 1 : 0);
+    }
+    if (elide_redundant && redundant) {
+        return;
+    }
     // Everything but wait pixel operations. This intentionally includes FRAGMENT_SHADER_BIT because
     // fragment shaders can still write storage buffers.
     VkPipelineStageFlags flags =
@@ -7808,6 +7883,7 @@ void RasterizerVulkan::RecordWfiBarrier() {
         };
         cmdbuf.PipelineBarrier(flags, order.dst_stage, 0, barrier);
     });
+    last_wfi_record_serial = scheduler.RecordSerial();
 }
 
 bool RasterizerVulkan::TryPostFragmentBarrier() {

@@ -107,6 +107,7 @@ public:
     void SyncOperation(std::function<void()>&& func) {
         NoteOwnerEntry();
         uncommitted_operations.emplace_back(std::move(func));
+        last_queued_op_seq = next_commit_seq.load(std::memory_order_relaxed);
     }
 
     /// docs/critical-path-study.md 10.142 FN1-B2, 10.147: who may enter. The render's (or whoever has it parked, with it
@@ -169,6 +170,7 @@ public:
             return;
         }
         uncommitted_operations.emplace_back(std::move(func));
+        last_queued_op_seq = next_commit_seq.load(std::memory_order_relaxed);
         coalesced_pending.store(true, std::memory_order_relaxed);
         coalesced_count.fetch_add(1, std::memory_order_relaxed);
     }
@@ -220,10 +222,13 @@ private:
         if constexpr (can_async_check) {
             lock.lock();
         }
+        const u64 seq = next_commit_seq.fetch_add(1, std::memory_order_relaxed);
+        last_queued_op_seq = seq;
         if (delay_fence) {
             uncommitted_operations.emplace_back(std::move(func));
         }
         pending_operations.emplace_back(std::move(uncommitted_operations));
+        pending_seqs.push_back(seq);
         TakeSpareOperations();
         QueueFence(new_fence);
         if (!delay_fence) {
@@ -313,6 +318,51 @@ public:
         SignalFenceBody(std::move(func), false);
     }
 
+    [[nodiscard]] u64 LastQueuedOpSeq() const noexcept {
+        return last_queued_op_seq;
+    }
+
+    [[nodiscard]] u64 NextCommitSeq() const noexcept {
+        return next_commit_seq.load(std::memory_order_relaxed);
+    }
+
+    [[nodiscard]] u64 CompletedCommitSeq() const noexcept {
+        return completed_commit_seq.load(std::memory_order_acquire);
+    }
+
+    /// Wait only until fence `target_seq` (and all earlier fences) have finished PopAsyncFlushes and operations.
+    /// Does not push a tail marker fence behind unrelated newer fences already queued.
+    void WaitForCommitSeq(u64 target_seq) {
+        NoteOwnerEntry();
+        if constexpr (!can_async_check) {
+            TryReleasePendingFences<true>();
+            return;
+        } else {
+            if (target_seq == 0) {
+                WaitPendingFences(true);
+                return;
+            }
+            if (completed_commit_seq.load(std::memory_order_acquire) >= target_seq) {
+                return;
+            }
+            if (target_seq >= next_commit_seq.load(std::memory_order_relaxed)) {
+                SignalFenceBody([] {}, false);
+            }
+            if (completed_commit_seq.load(std::memory_order_acquire) >= target_seq) {
+                return;
+            }
+            seq_waiters.fetch_add(1, std::memory_order_seq_cst);
+            {
+                std::unique_lock lk{seq_wait_mutex};
+                seq_wait_cv.wait(lk, [&] {
+                    return completed_commit_seq.load(std::memory_order_seq_cst) >= target_seq ||
+                           seq_stopped.load(std::memory_order_acquire);
+                });
+            }
+            seq_waiters.fetch_sub(1, std::memory_order_relaxed);
+        }
+    }
+
     void WaitPendingFences([[maybe_unused]] bool force) {
         NoteOwnerEntry();
         if (coalesced_pending.load(std::memory_order_relaxed)) {
@@ -400,6 +450,11 @@ public:
     /// (it leaves without running what is still queued) and drops the fences still queued without running their
     /// operations. Returns how many were dropped. Idempotent; the destructor only joins.
     u64 Stop() {
+        seq_stopped.store(true, std::memory_order_release);
+        {
+            std::scoped_lock slk{seq_wait_mutex};
+            seq_wait_cv.notify_all();
+        }
         if constexpr (can_async_check) {
             if (fence_thread.joinable()) {
                 StopFenceThread(fence_thread, guard, cv);
@@ -411,6 +466,7 @@ public:
             std::scoped_lock lock{guard};
             dropped_fences.swap(fences);
             dropped_operations.swap(pending_operations);
+            pending_seqs.clear();
             fences_in_flight.store(0, std::memory_order_release);
         }
         // The fences and the callables die here, outside `guard`.
@@ -485,6 +541,8 @@ private:
             PopAsyncFlushes();
             auto operations = std::move(pending_operations.front());
             pending_operations.pop_front();
+            const u64 current_seq = pending_seqs.front();
+            pending_seqs.pop_front();
             for (auto& operation : operations) {
                 operation();
             }
@@ -496,6 +554,7 @@ private:
             }
             fences.pop();
             fences_in_flight.fetch_sub(1, std::memory_order_release); // after its downloads and operations
+            completed_commit_seq.store(current_seq, std::memory_order_release);
         }
     }
 
@@ -511,6 +570,7 @@ private:
 
         TFence current_fence;
         OperationList current_operations;
+        u64 current_seq = 0;
         while (!stop_token.stop_requested()) {
             {
                 std::unique_lock lock(guard);
@@ -523,8 +583,10 @@ private:
                 }
                 current_fence = std::move(fences.front());
                 current_operations = std::move(pending_operations.front());
+                current_seq = pending_seqs.front();
                 fences.pop();
                 pending_operations.pop_front();
+                pending_seqs.pop_front();
             }
             if (!current_fence->IsStubbed()) {
                 WaitFence(current_fence);
@@ -546,6 +608,12 @@ private:
             // After its downloads and operations: until then the fence still has work to deliver. Release: they
             // happen before a reader's acquire load that sees the count drop (PendingFenceWork).
             fences_in_flight.fetch_sub(1, std::memory_order_release);
+            // Seq-cst Dekker pair with WaitForCommitSeq so a concurrent waiter never misses completion.
+            completed_commit_seq.store(current_seq, std::memory_order_seq_cst);
+            if (seq_waiters.load(std::memory_order_seq_cst) != 0) [[unlikely]] {
+                std::scoped_lock slk{seq_wait_mutex};
+                seq_wait_cv.notify_all();
+            }
             if (BackStats::ForcedWaitSliceProbe()) {
                 last_finished_stamp.store(BackStats::Stamp(), std::memory_order_relaxed); // NAF-M
             }
@@ -657,6 +725,14 @@ private:
     /// Temporary diagnostic switch (EDEN_DIAG_DELAY_FENCE_US): synthetic busy-wait per released fence.
     std::atomic<u32> diag_delay_us{0};
     std::queue<TFence> fences;
+    std::deque<u64> pending_seqs;
+    std::atomic<u64> next_commit_seq{1};
+    std::atomic<u64> completed_commit_seq{0};
+    std::atomic<u32> seq_waiters{0};
+    std::atomic<bool> seq_stopped{false};
+    u64 last_queued_op_seq{0};
+    std::mutex seq_wait_mutex;
+    std::condition_variable seq_wait_cv;
     /// QC-1 (docs/draw-path-plan.md 32.96 item 1): vectors, not deques (an MSVC deque of 32-byte elements allocates a block
     /// per element), recycled through `spare_operations`.
     using OperationList = std::vector<std::function<void()>, typename FenceOperationAllocator<Traits>::type>;

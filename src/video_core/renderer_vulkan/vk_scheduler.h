@@ -133,6 +133,11 @@ public:
         return render_pass_has_stores;
     }
 
+    /// Recording-thread command serial (increments on every Record / RecordWithUploadBuffer).
+    [[nodiscard]] u64 RecordSerial() const noexcept {
+        return record_serial;
+    }
+
     /// Update the pipeline to the current execution context.
     bool UpdateGraphicsPipeline(GraphicsPipeline* pipeline);
 

@@ -76,14 +76,36 @@ public:
         return found;
     }
 
-    void FlushRegion(VAddr addr, std::size_t size) {
+    void FlushRegion(VAddr addr, std::size_t size, const char* caller = "FlushRegion") {
         bool result = false;
+        u64 max_dirty_seq = 0;
+        bool missing_seq = false;
+        u32 first_stream = 0xFFFFFFFFu;
+        u32 first_flags = 0;
+        DAddr first_addr = 0;
         // No early exit: SemiFlushQueryDirty writes final values back for every query of the range.
-        IterateCache<false>(addr, size, [this, &result](QueryLocation location) {
-            result |= SemiFlushQueryDirty(location);
+        IterateCache<false>(addr, size, [this, &result, &max_dirty_seq, &missing_seq, &first_stream,
+                                         &first_flags, &first_addr](QueryLocation location) {
+            u64 dirty_seq = 0;
+            u32 dirty_flags = 0;
+            DAddr dirty_addr = 0;
+            if (SemiFlushQueryDirtyWithSeq(location, dirty_seq, dirty_flags, dirty_addr)) {
+                result = true;
+                if (first_stream == 0xFFFFFFFFu) {
+                    first_stream = static_cast<u32>(location.stream_id.Value());
+                    first_flags = dirty_flags;
+                    first_addr = dirty_addr;
+                }
+                if (dirty_seq == 0) {
+                    missing_seq = true;
+                } else if (dirty_seq > max_dirty_seq) {
+                    max_dirty_seq = dirty_seq;
+                }
+            }
         });
         if (result) {
-            RequestGuestHostSync();
+            RequestGuestHostSyncForSeq(missing_seq ? u64{0} : max_dirty_seq, caller, first_stream,
+                                       first_flags, first_addr, size);
         }
     }
 
@@ -220,7 +242,11 @@ protected:
     /// SL-2 (release_landing=fenced): InvalidateRegion for the fence-marked reports kept to land in order.
     bool IsQueryDirty(QueryLocation location);
     bool SemiFlushQueryDirty(QueryLocation location);
+    bool SemiFlushQueryDirtyWithSeq(QueryLocation location, u64& out_seq, u32& out_flags,
+                                    DAddr& out_addr);
     void RequestGuestHostSync();
+    void RequestGuestHostSyncForSeq(u64 target_seq, const char* caller, u32 stream_id, u32 flags,
+                                    DAddr addr, std::size_t size);
     void UnregisterPending();
     /// NotifyWFI and CommitAsyncFlushes over the streamers of `mask` (all of them, or the render thread's: FN2-B1 item 3).
     /// `sync_operation` takes UnregisterPending's operation.

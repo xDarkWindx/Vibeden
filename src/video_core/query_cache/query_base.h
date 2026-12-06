@@ -66,6 +66,7 @@ public:
     DAddr guest_address{};
     AtomicQueryFlags flags{};
     u64 value{};
+    u64 commit_seq{};
 
 protected:
     // Default constructor

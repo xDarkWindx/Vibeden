@@ -19,7 +19,7 @@
 
 namespace VideoCommon::GpuThreadPlacement {
 
-enum class Role : std::uint8_t { Front, Back, Render, Guest, Background };
+enum class Role : std::uint8_t { Front, Back, Render, Guest, Background, Worker };
 
 /// A physical core of processor group 0: its logical processors (SMT siblings) and its efficiency class (higher is
 /// faster; equal on every core of a CPU that is not hybrid).
@@ -40,6 +40,7 @@ struct Plan {
     std::uint64_t front{};
     std::uint64_t back{};
     std::uint64_t render{};
+    std::uint64_t worker{};
     std::uint64_t guest{};
     std::size_t performance_cores{};
     std::size_t efficiency_cores{};
@@ -85,6 +86,7 @@ struct Plan {
     plan.back = gpu[1];
     plan.render = render_core ? gpu[2] : 0;
     plan.guest = all & ~(plan.front | plan.back | plan.render);
+    plan.worker = plan.guest;
     return plan;
 }
 
@@ -97,6 +99,8 @@ struct Plan {
         return plan.back;
     case Role::Render:
         return plan.render;
+    case Role::Worker:
+        return plan.worker;
     case Role::Guest:
     case Role::Background:
         return plan.guest;
@@ -150,6 +154,8 @@ struct Plan {
         return "guest core";
     case Role::Background:
         return "GPU helper";
+    case Role::Worker:
+        return "Vulkan worker";
     }
     return "?";
 }

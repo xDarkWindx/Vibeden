@@ -8,6 +8,8 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -575,6 +577,7 @@ bool QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
         streamer->Free(new_query_id);
         return true;
     }
+    query->commit_seq = impl->rasterizer.LastQueuedFenceOpSeq();
     auto [cont_addr, base] = gen_caching_indexing(cpu_addr);
     {
         std::scoped_lock lock(cache_mutex);
@@ -906,11 +909,46 @@ bool QueryCacheBase<Traits>::IsQueryDirty(QueryCacheBase<Traits>::QueryLocation 
 
 template <typename Traits>
 bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLocation location) {
+    u64 seq = 0;
+    u32 flags = 0;
+    DAddr addr = 0;
+    return SemiFlushQueryDirtyWithSeq(location, seq, flags, addr);
+}
+
+template <typename Traits>
+bool QueryCacheBase<Traits>::SemiFlushQueryDirtyWithSeq(
+    QueryCacheBase<Traits>::QueryLocation location, u64& out_seq, u32& out_flags, DAddr& out_addr) {
     auto* query_base = impl->ObtainQuery(location);
     if (!query_base) {
         return false;
     }
+    static const bool targeted_wait = [] {
+        const char* val = std::getenv("EDEN_QUERY_TARGETED_WAIT");
+        return !(val != nullptr && val[0] == '0');
+    }();
     const DAddr guest_address = query_base->guest_address;
+    // Also semi-flush timestamped non-fence reports whose final value is already synced:
+    // timestamp is host-clock GetTicks(), matching FinishCounterReport byte-for-byte.
+    if (targeted_wait) {
+        const QueryFlagBits cur_flags = query_base->flags;
+        if (False(cur_flags & (QueryFlagBits::IsInvalidated | QueryFlagBits::IsRewritten |
+                               QueryFlagBits::IsGuestSynced | QueryFlagBits::IsFence)) &&
+            True(cur_flags & QueryFlagBits::HasTimestamp) &&
+            True(cur_flags & QueryFlagBits::IsFinalValueSynced)) {
+            u8* const ptr = impl->device_memory.template GetPointer<u8>(guest_address);
+            u8* const ptr_ts = impl->device_memory.template GetPointer<u8>(guest_address + 8);
+            if (ptr != nullptr && ptr_ts != nullptr) [[likely]] {
+                const auto uniform_write = impl->rasterizer.BeginExternalUniformWrite();
+                const u64 timestamp = impl->gpu.GetTicks();
+                std::memcpy(ptr_ts, &timestamp, sizeof(timestamp));
+                std::memcpy(ptr, &query_base->value, sizeof(query_base->value));
+                impl->rasterizer.NoteExternalUniformWrite(guest_address, sizeof(u64) * 2);
+                Tegra::Engines::AcquireAnswer::PublishLandedReport(guest_address, query_base->value, true);
+                query_base->flags |= QueryFlagBits::IsGuestSynced;
+                return false;
+            }
+        }
+    }
     const auto write_short = [this, guest_address](u32 value_l) -> bool {
         auto* const ptr = impl->device_memory.template GetPointer<u8>(guest_address);
         if (ptr == nullptr) [[unlikely]] {
@@ -928,17 +966,49 @@ bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLo
         Tegra::Engines::AcquireAnswer::PublishLandedReport(guest_address, value_l, false);
         return true;
     };
-    return QueryPublication::TrySemiFlushReport(*query_base, write_short);
+    const bool dirty = QueryPublication::TrySemiFlushReport(*query_base, write_short);
+    if (dirty) {
+        out_seq = query_base->commit_seq;
+        out_flags = static_cast<u32>(static_cast<QueryFlagBits>(query_base->flags));
+        out_addr = guest_address;
+    }
+    return dirty;
 }
 
 template <typename Traits>
 void QueryCacheBase<Traits>::RequestGuestHostSync() {
-    static std::atomic<u64> query_forced{};
-    const u64 n = query_forced.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (n == 1 || (n & 0x3F) == 0) {
-        LOG_INFO(HW_GPU, "[ForcedWaitCaller] QueryCache::RequestGuestHostSync forced={}", n);
-    }
     impl->rasterizer.ReleaseFences();
+}
+
+template <typename Traits>
+void QueryCacheBase<Traits>::RequestGuestHostSyncForSeq(u64 target_seq, const char* caller,
+                                                        u32 stream_id, u32 flags, DAddr addr,
+                                                        std::size_t size) {
+    static const bool targeted_wait = [] {
+        const char* val = std::getenv("EDEN_QUERY_TARGETED_WAIT");
+        const bool on = !(val != nullptr && val[0] == '0');
+        LOG_INFO(HW_GPU, "[QuerySync] EDEN_QUERY_TARGETED_WAIT={}", on ? 1 : 0);
+        return on;
+    }();
+    static std::atomic<u64> sync_count{};
+    static std::atomic<u64> total_wait_us{};
+    const auto t0 = std::chrono::steady_clock::now();
+    if (targeted_wait && target_seq != 0) {
+        impl->rasterizer.WaitForFenceSeq(target_seq);
+    } else {
+        impl->rasterizer.ReleaseFences();
+    }
+    const u64 waited_us = static_cast<u64>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+    const u64 n = sync_count.fetch_add(1, std::memory_order_relaxed) + 1;
+    const u64 sum_us = total_wait_us.fetch_add(waited_us, std::memory_order_relaxed) + waited_us;
+    if (n <= 8 || (n & 0xFF) == 0) {
+        LOG_INFO(HW_GPU,
+                 "[QuerySyncDiag] n={} caller={} stream={} flags={:#x} addr={:#x} size={} target_seq={} "
+                 "waited_us={} avg_us={:.1f} targeted={}",
+                 n, caller ? caller : "?", stream_id, flags, addr, size, target_seq, waited_us,
+                 static_cast<double>(sum_us) / static_cast<double>(n), targeted_wait ? 1 : 0);
+    }
 }
 
 } // namespace VideoCommon

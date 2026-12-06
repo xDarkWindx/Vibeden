@@ -136,6 +136,16 @@ public:
     /// Release all pending fences.
     virtual void ReleaseFences(bool force = true) = 0;
 
+    /// Sequence number of the fence that will execute the most recently queued SyncOperation or deferred signal.
+    [[nodiscard]] virtual u64 LastQueuedFenceOpSeq() const {
+        return 0;
+    }
+
+    /// Wait only until fence sequence `seq` has completed its downloads and operations (committing it if still pending).
+    virtual void WaitForFenceSeq(u64 /*seq*/) {
+        ReleaseFences(true);
+    }
+
     /// What ReleaseFences(true) would wait for or deliver, called by the thread that then calls it (the front after a
     /// full drain). Read by native_acquire_fences=quiet to decide (docs/speed-round.md V9.1) and by the D5 statistics;
     /// valid with the statistics off. Empty when the backend does not say: quiet then forces, D5 counts it as unknown.
