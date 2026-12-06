@@ -176,7 +176,7 @@ TEST_CASE("policy download_lots, ring (SB2-B1): more than 64 packets played betw
 TEST_CASE("policy download_lots, ring: a slot held by a packet not played refuses the addition", "[policy-pure]") {
     Lots lots;
     REQUIRE(lots.Add(1, 0, 0x1000, 0x10).added);
-    const DL::AddOutcome outcome = lots.Add(65, 0, 0x2000, 0x10); // slot 0, packet 1 not played
+    const DL::AddOutcome outcome = lots.Add(1 + DL::kSlots, 0, 0x2000, 0x10); // slot 0, packet 1 not played
     CHECK_FALSE(outcome.added);
     lots.Commit(DL::kEverything);
     CHECK(All(lots.download) == Ranges{{0x1000, 0x1010}});

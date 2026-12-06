@@ -125,9 +125,13 @@ const std::string handle_table_read_staged_text =
     "thread via staging; lend selectable; boundary: process)";
 const std::string handle_table_read_default =
     ", handle_table_read=staged (origin: default; " + handle_table_read_staged_text + uniform_keep_index_default;
-// posted_fence (docs/critical-path-study.md 10.147 FN1) at its default (off) comes before it.
+// posted_fence (docs/critical-path-study.md 10.147 FN1) at its default (on) comes before it.
+const std::string posted_fence_on_text =
+    "experimental: relaxed, declared (critical-path-study.md 10.147 FN1): ReleaseFences(false) with the "
+    "pending-coalesced mark off and the render thread caught up is skipped on the back thread, with no catch-up and no "
+    "fence manager call (render_thread=on; inactive otherwise, said in the log); boundary: process)";
 const std::string posted_fence_default =
-    ", posted_fence=off (origin: default; compat; boundary: process)" + handle_table_read_default;
+    ", posted_fence=on (origin: default; " + posted_fence_on_text + handle_table_read_default;
 // compute_sides (docs/critical-path-study.md 10.141 DC1) at its default (joint) comes before it.
 const std::string compute_sides_default =
     ", compute_sides=joint (origin: default; compat; boundary: process)" + posted_fence_default;
@@ -138,9 +142,13 @@ const std::string cpu_write_texture_notice_map_text =
     "renderers stay locked); boundary: process)";
 const std::string cpu_write_texture_notice_default =
     ", cpu_write_texture_notice=map (origin: default; " + cpu_write_texture_notice_map_text + compute_sides_default;
-// posted_buffer_ops (docs/critical-path-study.md 10.133 B2) at its default (off) comes before it.
+// posted_buffer_ops (docs/critical-path-study.md 10.133 B2) at its default (on) comes before it.
+const std::string posted_buffer_ops_on_text =
+    "experimental: relaxed, declared (critical-path-study.md 10.133 B2, 10.141 IU1): a DMA buffer copy or clear (or, "
+    "with render_marks=ledger, an inline upload) whose fences, guard and list pages allow it is posted to the render "
+    "thread instead of catching it up (render_thread=on; inactive otherwise, said in the log); boundary: process)";
 const std::string posted_buffer_ops_default =
-    ", posted_buffer_ops=off (origin: default; compat; boundary: process)" + cpu_write_texture_notice_default;
+    ", posted_buffer_ops=on (origin: default; " + posted_buffer_ops_on_text + cpu_write_texture_notice_default;
 // coalesced_signal_wait (docs/critical-path-study.md 10.129 F1) at its default (none since 10.259) comes before it.
 const std::string coalesced_signal_wait_none_text =
     "experimental: default since critical-path-study.md 10.259, relaxed, declared (10.129 F1): a coalesced signal with "
@@ -2769,12 +2777,12 @@ TEST_CASE("policy coalesced_signal_wait: none by default (10.259), catchup selec
     CHECK(P::IndexOf("coalesced_signal_wait") == P::kEntries.size() - 16);
 }
 
-TEST_CASE("policy posted_buffer_ops: off by default, staged and on selectable, said in the effective line; no alias",
+TEST_CASE("policy posted_buffer_ops: on by default, off and staged selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/critical-path-study.md 10.133 B2: a DMA buffer copy or clear posted to the render thread.
-    CHECK(Resolve().posted_buffer_ops == P::PostedBufferOps::Off);
+    CHECK(Resolve().posted_buffer_ops == P::PostedBufferOps::On);
     CHECK(P::Sel(Resolve().resolution, "posted_buffer_ops").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "posted_buffer_ops").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "posted_buffer_ops").mode == 2);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(posted_buffer_ops_default));
     {
         const auto s = Resolve({{"EDEN_POLICY", "posted_buffer_ops=on"}});
@@ -2825,7 +2833,7 @@ TEST_CASE("policy posted_buffer_ops: off by default, staged and on selectable, s
                             "posted_buffer_ops=post", "posted_buffer_ops=on,posted_buffer_ops=off"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.posted_buffer_ops == P::PostedBufferOps::Off);
+        CHECK(s.posted_buffer_ops == P::PostedBufferOps::On);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2838,7 +2846,7 @@ TEST_CASE("policy posted_buffer_ops: off by default, staged and on selectable, s
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "on");
     CHECK(entry.modes[2].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.default_mode == 2);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index (video_core/render_view.h PostedBufferOpsMode has the same values).
@@ -2863,7 +2871,7 @@ TEST_CASE("policy cpu_write_texture_notice: map by default, locked and verify se
         CHECK(P::Sel(s.resolution, "cpu_write_texture_notice").origin == M::Origin::Policy);
         // It moves no other policy (the held write answer, the other half of the same write, above all).
         CHECK(s.held_write_answer_mirror);
-        CHECK(s.posted_buffer_ops == P::PostedBufferOps::Off);
+        CHECK(s.posted_buffer_ops == P::PostedBufferOps::On);
         CHECK(s.render_thread == P::RenderThread::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", cpu_write_texture_notice=map (origin: EDEN_POLICY; experimental: relaxed, declared "
@@ -2935,7 +2943,7 @@ TEST_CASE("policy compute_sides: joint by default, split selectable, said in the
         CHECK(P::Sel(s.resolution, "compute_sides").origin == M::Origin::Policy);
         // It moves no other policy (the posted paths above all: split posts nothing).
         CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.posted_buffer_ops == P::PostedBufferOps::Off);
+        CHECK(s.posted_buffer_ops == P::PostedBufferOps::On);
         CHECK(s.cpu_write_texture_notice == P::CpuWriteTextureNotice::Map);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", compute_sides=split (origin: EDEN_POLICY; experimental: diagnostic: a compute dispatch configures its buffer "
@@ -2980,11 +2988,11 @@ TEST_CASE("policy compute_sides: joint by default, split selectable, said in the
     CHECK(P::IndexOf("compute_sides") == P::kEntries.size() - 13);
 }
 
-TEST_CASE("policy posted_fence: off by default, on and post selectable, said in the effective line; no alias", "[policy-pure]") {
+TEST_CASE("policy posted_fence: on by default, off and post selectable, said in the effective line; no alias", "[policy-pure]") {
     // docs/critical-path-study.md 10.141 FN1 as shrunk by 10.147 FN1-B3: nothing is posted; on skips an empty release.
-    CHECK(Resolve().posted_fence == P::PostedFence::Off);
+    CHECK(Resolve().posted_fence == P::PostedFence::On);
     CHECK(P::Sel(Resolve().resolution, "posted_fence").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "posted_fence").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "posted_fence").mode == 1);
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(posted_fence_default));
     {
         const auto s = Resolve({{"EDEN_POLICY", "posted_fence=on"}});
@@ -2994,7 +3002,7 @@ TEST_CASE("policy posted_fence: off by default, on and post selectable, said in 
         // It moves no other policy (the render thread it needs, and the coalesced signal it shares the mark with).
         CHECK(s.render_thread == P::RenderThread::On);
         CHECK(s.coalesced_signal_wait == P::CoalescedSignalWait::None);
-        CHECK(s.posted_buffer_ops == P::PostedBufferOps::Off);
+        CHECK(s.posted_buffer_ops == P::PostedBufferOps::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", posted_fence=on (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md 10.147 "
             "FN1): ReleaseFences(false) with the pending-coalesced mark off and the render thread caught up is skipped "
@@ -3020,7 +3028,7 @@ TEST_CASE("policy posted_fence: off by default, on and post selectable, said in 
                             "posted_fence=Post", "posted_fence=on,posted_fence=off"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.posted_fence == P::PostedFence::Off); // an invalid value keeps the default
+        CHECK(s.posted_fence == P::PostedFence::On); // an invalid value keeps the default
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -3033,7 +3041,7 @@ TEST_CASE("policy posted_fence: off by default, on and post selectable, said in 
     CHECK(entry.modes[1].classification == "experimental");
     CHECK(entry.modes[2].name == "post");
     CHECK(entry.modes[2].classification == "experimental");
-    CHECK(entry.default_mode == 0);
+    CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
     // The projection takes the mode's index (video_core/render_view.h PostedFenceMode has the same values).

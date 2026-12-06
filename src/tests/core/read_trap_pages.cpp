@@ -1961,7 +1961,7 @@ TEST_CASE("GR2 source contracts: TextureCache image completion, RasterizerVulkan
         ReadSourceContractFile("VIBEDEN_VK_RASTERIZER_SOURCE", "src/video_core/renderer_vulkan/vk_rasterizer.cpp");
     const std::string flush_read_body =
         ExtractBetween(vkr_source, "VideoCore::ReadFlushStatus RasterizerVulkan::FlushRegionForRead(",
-                       "query_cache.FlushRegion(addr, size);");
+                       "query_cache.FlushRegion(addr, size");
     CHECK(flush_read_body.find("texture_cache.DownloadMemory(addr, size, track_guest_read_protection);") !=
           std::string::npos);
     CHECK(flush_read_body.find("status.textures_checked = track_guest_read_protection;") != std::string::npos);
