@@ -8609,7 +8609,6 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         const VideoCommon::PendingPositions* const pending_pos = ledger.Pending();
         if (pages != nullptr || can_skip_caches) {
             bool need_invalidate = false;
-            bool need_bc_lock = false;
             bool handled = true;
             const auto has_image_or_query = [&](DAddr inline_device) {
                 const bool has_image =
@@ -8632,10 +8631,8 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
             // 1) AllQuiet: write lock-free with no invalidation.
             // 2) EXP85 lock-free: under inline_upload_defer != Immediate, never-GPU-written pages with
             //    no live/pending image and no active/posted query write lock-free + AccumulateInvalidation.
-            // 3) EXP85 locked-clean: even when sticky SessionGpuWrittenPages is set on the 4 KiB page,
-            //    after NoteStreamWrite (no lock held, PD2-E4-B2), lock buffer_cache.mutex and verify
-            //    !IsRegionGpuModified on the aligned range — avoiding CatchUpRender(BlitCopy) and
-            //    texture/query cache locks whenever the page is not currently GPU-modified.
+            //    Pages in SessionGpuWrittenPages stay on the BufferCache::InlineMemory (vkCmdUpdateBuffer)
+            //    in-place path so small inline writes do not trigger deferred buffer re-uploads.
             if (VideoCommon::TryQuietInlineWrite(
                     *gpu_memory, address, copy_size,
                     [&](DAddr inline_device) {
@@ -8644,46 +8641,24 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                         }
                         if (pages != nullptr && pages->AllQuiet(inline_device, copy_size)) {
                             need_invalidate = false;
-                            need_bc_lock = false;
                             return true;
                         }
                         if (!can_skip_caches) {
                             return false;
                         }
                         const auto [p_addr, p_size] = PageRange(inline_device, copy_size);
-                        if (p_size == 0 || has_image_or_query(inline_device)) {
+                        if (p_size == 0 ||
+                            VideoCommon::SessionGpuWrittenPages().Any(p_addr, p_size) ||
+                            has_image_or_query(inline_device)) {
                             return false;
                         }
                         need_invalidate = true;
-                        need_bc_lock = VideoCommon::SessionGpuWrittenPages().Any(p_addr, p_size);
                         return true;
                     },
                     [&] { VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, address, copy_size); },
                     [&](DAddr inline_device) {
                         if (need_invalidate && has_image_or_query(inline_device)) [[unlikely]] {
                             handled = false;
-                            return;
-                        }
-                        if (need_bc_lock) {
-                            std::scoped_lock lock{buffer_cache.mutex};
-                            const VideoCommon::RenderThread::CacheLockMark lock_mark;
-                            const DAddr aligned_start =
-                                Common::AlignDown(inline_device, Core::DEVICE_PAGESIZE);
-                            const DAddr aligned_end =
-                                Common::AlignUp(inline_device + copy_size, Core::DEVICE_PAGESIZE);
-                            if (buffer_cache.IsRegionRegistered(inline_device, copy_size) &&
-                                buffer_cache.IsRegionGpuModified(aligned_start,
-                                                                 aligned_end - aligned_start)) {
-                                handled = false;
-                                return;
-                            }
-                            const VideoCommon::BackStats::ScopedSharedTime upload_time{
-                                VideoCommon::BackStats::shared.inline_upload};
-                            VideoCommon::BackStats::NoteUnifiedMemoryWrite(inline_device, copy_size);
-                            device_memory.WriteBlockUnsafe(inline_device, source_bytes.data(),
-                                                           copy_size);
-                            buffer_cache.NoteUniformWrite(inline_device, copy_size);
-                            gpu_memory->AccumulateInvalidation(address, copy_size);
                             return;
                         }
                         const VideoCommon::BackStats::ScopedSharedTime upload_time{
