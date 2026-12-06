@@ -174,12 +174,18 @@ public:
 
     bool CanReportMemoryUsage() const;
 
-    u32 GetUniformBufferAlignment() const;
+    [[nodiscard]] u32 GetUniformBufferAlignment() const noexcept {
+        return uniform_buffer_alignment;
+    }
 
-    u32 GetStorageBufferAlignment() const;
+    [[nodiscard]] u32 GetStorageBufferAlignment() const noexcept {
+        return storage_buffer_alignment;
+    }
 
     /// maxStorageBufferRange; the cache narrows it to what a u32 Binding::size can hold.
-    u64 GetMaxStorageBufferRange() const;
+    [[nodiscard]] u64 GetMaxStorageBufferRange() const noexcept {
+        return max_storage_buffer_range;
+    }
 
     [[nodiscard]] StagingBufferRef UploadStagingBuffer(size_t size);
 
@@ -715,6 +721,9 @@ private:
 
     bool limit_dynamic_storage_buffers = false;
     u32 max_dynamic_storage_buffers = (std::numeric_limits<u32>::max)();
+    u32 uniform_buffer_alignment = 1;
+    u32 storage_buffer_alignment = 1;
+    u64 max_storage_buffer_range = 0;
 
     VideoCommon::BufferCommands::Stager command_stager;
 };

@@ -198,7 +198,6 @@ struct UniformPoolState {
         EntryState& entry = entries[slot];
         if (entry.valid && (entry.guest_device_addr != addr || entry.size != size)) {
             ++evictions;
-            pages.Remove(slot);
         }
         entry.guest_device_addr = addr;
         entry.offset = chunk_offset;
@@ -209,6 +208,7 @@ struct UniformPoolState {
         if (verify_shadows) [[unlikely]] {
             (*verify_shadows)[slot].clear();
         }
+        // pages.Add updates slot ownership in place (no-op when the replacement stays on the same page span).
         pages.Add(slot, addr, size);
         next_way[set_idx] = static_cast<u8>(chosen_way ^ 1);
         return slot;

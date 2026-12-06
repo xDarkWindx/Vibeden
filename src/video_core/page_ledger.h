@@ -500,25 +500,36 @@ public:
             lost = true; // a slot the index cannot name: never answer None for it
             return;
         }
-        Remove(slot);
         if (size == 0) {
+            Remove(slot);
             return;
         }
         const std::uint64_t first = address >> RenderPages::kPageBits;
         const std::uint64_t end = address + size - 1;
         if (end < address || (end >> RenderPages::kPageBits) >= pages) {
+            Remove(slot);
             lost = true; // past the space (or wrapping): the index cannot hold it
             return;
         }
         const std::uint64_t last = end >> RenderPages::kPageBits;
         SlotRange& range = ranges[slot];
+        if (!lost && range.live && range.first == first && range.last == last) {
+            // Evicting and replacing a uniform within the same 4 KiB page(s) leaves page ownership unchanged.
+            return;
+        }
+        Remove(slot);
         for (std::uint64_t page = first; page <= last; ++page) {
             const std::size_t table_index = FindOrInsert(page);
             if (table_index == kNotFound) {
                 lost = true; // the table is full: the pages already indexed stay, and Remove takes them back
                 return;
             }
-            table[table_index].members[slot / 64] |= std::uint64_t{1} << (slot % 64);
+            const std::uint64_t bit = std::uint64_t{1} << (slot % 64);
+            std::uint64_t& word = table[table_index].members[slot / 64];
+            if ((word & bit) == 0) {
+                word |= bit;
+                ++table[table_index].member_count;
+            }
             bits[page / 64] |= std::uint64_t{1} << (page % 64);
             range = SlotRange{first, page, true};
         }
@@ -538,10 +549,13 @@ public:
                 continue;
             }
             SlotMask& members = table[table_index].members;
-            members[slot / 64] &= ~(std::uint64_t{1} << (slot % 64));
-            if (std::all_of(members.begin(), members.end(), [](std::uint64_t word) { return word == 0; })) {
-                Erase(table_index);
-                bits[page / 64] &= ~(std::uint64_t{1} << (page % 64));
+            const std::uint64_t bit = std::uint64_t{1} << (slot % 64);
+            if ((members[slot / 64] & bit) != 0) {
+                members[slot / 64] &= ~bit;
+                if (--table[table_index].member_count == 0) {
+                    Erase(table_index);
+                    bits[page / 64] &= ~(std::uint64_t{1} << (page % 64));
+                }
             }
         }
     }
@@ -628,11 +642,13 @@ private:
     struct Entry {
         std::uint64_t page{};
         std::uint32_t generation{}; ///< occupied while it equals the part's generation (0: never)
+        std::uint16_t member_count{};
         SlotMask members{}; ///< the slots of the keeps on the page
     };
 
     [[nodiscard]] static std::size_t Home(std::uint64_t page) noexcept {
-        return static_cast<std::size_t>((page * 0x9E3779B97F4A7C15ULL) >> 52) & kMask;
+        constexpr unsigned shift = 64u - static_cast<unsigned>(std::countr_zero(kTableEntries));
+        return static_cast<std::size_t>((page * 0x9E3779B97F4A7C15ULL) >> shift) & kMask;
     }
     [[nodiscard]] bool Occupied(std::size_t table_index) const noexcept {
         return table[table_index].generation == generation;
@@ -658,7 +674,7 @@ private:
             return kNotFound;
         }
         ++occupied;
-        table[table_index] = Entry{page, generation, SlotMask{}};
+        table[table_index] = Entry{page, generation, 0, SlotMask{}};
         return table_index;
     }
     /// Removes an entry and shifts back the ones after it whose home is not cyclically between the hole and them (linear
