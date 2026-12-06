@@ -1245,7 +1245,9 @@ std::string ReadSourceContractFile(const char* override_name, const char* relati
     REQUIRE(file.good());
     std::ostringstream text;
     text << file.rdbuf();
-    return text.str();
+    std::string content = text.str();
+    std::erase(content, '\r');
+    return content;
 }
 
 std::string ExtractBetween(const std::string& source, std::string_view head, std::string_view tail) {
