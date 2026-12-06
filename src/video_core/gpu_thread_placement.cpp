@@ -5,8 +5,6 @@
 // (gpu_thread_placement.h); here the topology is read (Windows: GetLogicalProcessorInformationEx, as xDarkWindx/xFritchx
 // e9a04cc5 ReadPinningTopology does, cores only) and the mask set with SetThreadGroupAffinity on processor group 0.
 
-#include <cstdlib>
-
 #include "video_core/gpu_thread_placement.h"
 
 #ifdef _WIN32
@@ -68,34 +66,7 @@ const Plan& SessionPlan() {
         // The render thread exists with render_thread lent, verify or on (the Vulkan rasterizer starts it).
         const bool render_core = ::Core::Policy::Session().render_thread != ::Core::Policy::RenderThread::Off;
         const Topology topology = ReadTopology();
-        Plan made = MakePlan(topology, render_core);
-        // Optional layout experiments (EDEN_GPU_PIN_MODE=1..3; 0 = default unchanged):
-        //   1 = share Render + VulkanWorker on Render's physical core (frees worker load from guest cores)
-        //   2 = share Front + Render + VulkanWorker on core 1, Back exclusive on core 2 (frees 6 cores for 6 guests)
-        //   3 = Back exclusive on core 2, Render + VulkanWorker on core 1, Front on guest cores
-        const int pin_mode = [] {
-            const char* v = std::getenv("EDEN_GPU_PIN_MODE");
-            return v != nullptr ? std::atoi(v) : 0;
-        }();
-        if (made.Enabled() && render_core && pin_mode != 0) {
-            const std::uint64_t all = made.front | made.back | made.render | made.guest;
-            if (pin_mode == 1) {
-                made.worker = made.render;
-            } else if (pin_mode == 2) {
-                made.render = made.front;
-                made.worker = made.front;
-                made.guest = all & ~(made.front | made.back);
-            } else if (pin_mode == 3) {
-                const std::uint64_t render_slot = made.front;
-                made.render = render_slot;
-                made.worker = render_slot;
-                made.guest = all & ~(render_slot | made.back);
-                made.front = made.guest;
-            }
-            LOG_INFO(HW_GPU,
-                     "[Policy] EDEN_GPU_PIN_MODE={}: front={:#x} back={:#x} render={:#x} worker={:#x} guest={:#x}",
-                     pin_mode, made.front, made.back, made.render, made.worker, made.guest);
-        }
+        const Plan made = MakePlan(topology, render_core);
         LOG_INFO(HW_GPU, "[Policy] gpu_thread_placement=pin: {}", Describe(made, topology));
         if (made.guest != 0) {
             Common::SetGpuExcludedAffinityMask(made.guest);

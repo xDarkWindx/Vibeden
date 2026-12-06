@@ -6155,10 +6155,39 @@ bool RasterizerVulkan::ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::Cach
         counts.posted += verify;
         last_exact_flush_fail = 2;
         return false;
-    case RV::ExactFlushReason::ActiveQuery:
+    case RV::ExactFlushReason::ActiveQuery: {
         counts.active += verify;
+        // Texture is clean and R has no pending posted query packet for [addr, addr + size).
+        // If BufferCache is also clean, signal query-only flush (last_exact_flush_fail = 3) so
+        // FlushRegion can run query_cache.FlushRegion directly without CatchUpRender or cache locks.
+        if (!verify && (!in.buffer || !in.lists_fed ||
+                        !VideoCommon::SessionGpuWrittenPages().Any(addr, size))) {
+            bool buf_dirty = false;
+            if (in.buffer && !in.lists_fed) {
+                std::scoped_lock lock{buffer_cache.mutex};
+                const VideoCommon::RenderThread::CacheLockMark lock_mark;
+                buf_dirty = buffer_cache.IsRegionGpuModified(addr, size);
+            }
+            if (!buf_dirty) {
+                last_exact_flush_fail = 3;
+                return false;
+            }
+            last_exact_flush_fail = 4;
+            return false;
+        }
+        if (!verify && in.buffer) {
+            bool buf_dirty = false;
+            {
+                std::scoped_lock lock{buffer_cache.mutex};
+                const VideoCommon::RenderThread::CacheLockMark lock_mark;
+                buf_dirty = buffer_cache.IsRegionGpuModified(addr, size);
+            }
+            last_exact_flush_fail = buf_dirty ? 4 : 3;
+            return false;
+        }
         last_exact_flush_fail = 3;
         return false;
+    }
     case RV::ExactFlushReason::None:
     case RV::ExactFlushReason::Thread:
         break;
@@ -6220,6 +6249,21 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         }
         if (route == RV::ExactFlushRoute::Skip) {
             VideoCommon::RenderThread::ThrowIfFatalHalt();
+            return;
+        }
+        // Query-only fast path: texture is clean, buffer is clean, and R has no pending posted query
+        // for this range (only an already-registered active query). Run query_cache.FlushRegion directly
+        // without CatchUpRender(MemoryFlush) or locking texture/buffer caches.
+        static const bool query_only_flush = [] {
+            const char* val = std::getenv("EDEN_QUERY_ONLY_FLUSH");
+            const bool on = !(val != nullptr && val[0] == '0');
+            LOG_INFO(Render_Vulkan, "[QueryFlush] EDEN_QUERY_ONLY_FLUSH={}", on ? 1 : 0);
+            return on;
+        }();
+        if (query_only_flush && !verify && route == RV::ExactFlushRoute::CatchUp &&
+            last_exact_flush_fail == 3 && True(which & VideoCommon::CacheType::QueryCache)) {
+            VideoCommon::RenderThread::ThrowIfFatalHalt();
+            query_cache.FlushRegion(addr, size, "FlushRegionQueryOnly");
             return;
         }
         if (route == RV::ExactFlushRoute::Compare) {
@@ -6504,39 +6548,38 @@ void RasterizerVulkan::ReadListSlots(std::span<const u32> slots, std::span<u32> 
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
-    if (render_thread_on && render_thread && render_thread->OnLender() && !render_thread->OnRender() &&
-        !render_thread->CaughtUp()) {
-        static u64 must_flush_behind = 0;
-        const u64 n = ++must_flush_behind;
-        if (n == 16 || (n & 0xFFF) == 0) {
-            LOG_INFO(Render_Vulkan, "[MemFlushCatchUp] MustFlushRegion behind total={} size={} which={:#x}",
-                     n, size, static_cast<u32>(which));
+    const bool check_texture =
+        True(which & VideoCommon::CacheType::TextureCache) &&
+        VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::TextureFlush);
+    // R never mutates BufferCache GPU-modified ranges (E owns all buffer cache write marks before
+    // posting). Skip CatchUpRender when only BufferCache is queried, and fast-out lock-free when
+    // the sticky GPU-written page bitmap shows the range was never written by the GPU.
+    if (True(which & VideoCommon::CacheType::BufferCache)) {
+        const bool maybe_written =
+            !Core::Policy::Session().gpu_written_lists_cut ||
+            VideoCommon::SessionGpuWrittenPages().Any(addr, size);
+        if (maybe_written) {
+            const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
+            std::scoped_lock lock{buffer_cache.mutex};
+            const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+            lock_timer.Acquired();
+            if (buffer_cache.IsRegionGpuModified(addr, size)) {
+                return true;
+            }
         }
     }
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
-    if ((True(which & VideoCommon::CacheType::BufferCache))) {
-        const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
-        std::scoped_lock lock{buffer_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-        lock_timer.Acquired();
-        if (buffer_cache.IsRegionGpuModified(addr, size)) {
-            return true;
-        }
-    }
-    if (!VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::TextureFlush)) {
+    if (!check_texture) {
         return false;
     }
-    if (True(which & VideoCommon::CacheType::TextureCache)) {
-        if (!texture_cache.MayHaveGpuWrites(addr, size)) {
-            return false;
-        }
-        const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
-        std::scoped_lock lock{texture_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-        lock_timer.Acquired();
-        return texture_cache.IsRegionGpuModified(addr, size);
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
+    if (!texture_cache.MayHaveGpuWrites(addr, size)) {
+        return false;
     }
-    return false;
+    const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
+    std::scoped_lock lock{texture_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+    lock_timer.Acquired();
+    return texture_cache.IsRegionGpuModified(addr, size);
 }
 
 VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64 size) {
@@ -7523,17 +7566,27 @@ u64 RasterizerVulkan::LastQueuedFenceOpSeq() const {
 }
 
 void RasterizerVulkan::WaitForFenceSeq(u64 seq) {
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
+    if (seq != 0 && fence_manager.CompletedCommitSeq() >= seq) {
+        return;
+    }
     static u64 wait_calls = 0;
     const u64 next_before = fence_manager.NextCommitSeq();
     const u64 done_before = fence_manager.CompletedCommitSeq();
-    fence_manager.WaitForCommitSeq(seq);
+    if (seq != 0 && seq < next_before) {
+        // Fence `seq` is already committed and queued for GPUFencingThread: wait directly
+        // without parking GPURender so R keeps recording and submitting in parallel.
+        fence_manager.WaitForCommittedSeqOnly(seq);
+    } else {
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
+        fence_manager.WaitForCommitSeq(seq);
+    }
     const u64 n = ++wait_calls;
     if (n <= 8 || (n & 0xFF) == 0) {
         const u64 skipped = next_before > seq + 1 ? next_before - 1 - seq : 0;
         LOG_INFO(Render_Vulkan,
-                 "[QuerySyncSeq] n={} target={} next_before={} done_before={} done_after={} fences_ahead_skipped={}",
-                 n, seq, next_before, done_before, fence_manager.CompletedCommitSeq(), skipped);
+                 "[QuerySyncSeq] n={} target={} next_before={} done_before={} done_after={} fences_ahead_skipped={} parked_r={}",
+                 n, seq, next_before, done_before, fence_manager.CompletedCommitSeq(), skipped,
+                 (seq == 0 || seq >= next_before) ? 1 : 0);
     }
 }
 

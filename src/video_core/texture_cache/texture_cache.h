@@ -147,7 +147,158 @@ TextureCache<P>::TextureCache(Runtime& runtime_, Tegra::MaxwellDeviceMemoryManag
 
 template <class P>
 TextureCache<P>::~TextureCache() {
+    while (!collect_downloads.empty()) {
+        DropCollectDownload(collect_downloads.size() - 1);
+    }
     DiscardWatch::Unpublish();
+}
+
+template <class P>
+bool TextureCache<P>::QueueCollectDownload(ImageId image_id) {
+    if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS && requires { runtime.CurrentTick(); }) {
+        constexpr size_t MaxQueued = 64;
+        constexpr u64 MaxStaging = 256_MiB;
+        Image& image = slot_images[image_id];
+        if (True(image.flags & ImageFlagBits::Sparse)) {
+            return false;
+        }
+        const u64 staging_bytes = image.unswizzled_size_bytes;
+        if (collect_downloads.size() >= MaxQueued ||
+            collect_download_staging + staging_bytes > MaxStaging) {
+            return false;
+        }
+        auto map = runtime.DownloadStagingBuffer(staging_bytes, true);
+        const auto copies = FullDownloadCopies(image.info);
+        image.DownloadMemory(map, copies);
+        const u64 memory_bytes = (image.HasScaled() ? GetScaledImageSizeBytes(image) : 0) +
+                                 AccountedImageSize(image);
+        collect_downloads.push_back(CollectDownload{
+            .image_id = image_id,
+            .map = map,
+            .copies = copies,
+            .tick = runtime.CurrentTick(),
+            .frame = frame_tick,
+            .lru_tick = lru_cache.Tick(image.lru_index),
+            .image_modification = image.modification_tick,
+            .cache_modification = modification_tick,
+            .staging_bytes = staging_bytes,
+            .memory_bytes = memory_bytes,
+            .cpu_modified = True(image.flags & ImageFlagBits::CpuModified),
+        });
+        image.flags |= ImageFlagBits::CollectPending;
+        collect_download_staging += staging_bytes;
+        collect_download_memory += memory_bytes;
+        total_used_memory -= (std::min)(total_used_memory, memory_bytes);
+        ++collect_async_queued;
+        return true;
+    } else {
+        (void)image_id;
+        return false;
+    }
+}
+
+template <class P>
+void TextureCache<P>::DropCollectDownload(size_t index) {
+    CollectDownload& entry = collect_downloads[index];
+    slot_images[entry.image_id].flags &= ~ImageFlagBits::CollectPending;
+    total_used_memory += entry.memory_bytes;
+    collect_download_staging -= entry.staging_bytes;
+    collect_download_memory -= entry.memory_bytes;
+    if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
+        runtime.FreeDeferredStagingBuffer(entry.map);
+    }
+    collect_downloads.erase(collect_downloads.begin() + static_cast<std::ptrdiff_t>(index));
+}
+
+template <class P>
+void TextureCache<P>::DropCollectDownloadForImage(ImageId image_id) {
+    for (size_t i = collect_downloads.size(); i-- > 0;) {
+        if (collect_downloads[i].image_id == image_id) {
+            DropCollectDownload(i);
+            ++collect_async_dropped;
+        }
+    }
+}
+
+template <class P>
+void TextureCache<P>::DropCollectDownloadsIn(DAddr cpu_addr, size_t size) {
+    if (collect_downloads.empty() || size == 0) {
+        return;
+    }
+    for (size_t i = collect_downloads.size(); i-- > 0;) {
+        const ImageBase& image = slot_images[collect_downloads[i].image_id];
+        if (image.cpu_addr < cpu_addr + size && cpu_addr < image.cpu_addr + image.guest_size_bytes) {
+            DropCollectDownload(i);
+            ++collect_async_dropped;
+        }
+    }
+}
+
+template <class P>
+void TextureCache<P>::LandCollectDownloads() {
+    if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS && requires { runtime.CurrentTick(); }) {
+        if (collect_downloads.empty()) {
+            return;
+        }
+        for (size_t i = 0; i < collect_downloads.size();) {
+            CollectDownload& entry = collect_downloads[i];
+            Image& image = slot_images[entry.image_id];
+            if (False(image.flags & ImageFlagBits::Registered) ||
+                lru_cache.Tick(image.lru_index) != entry.lru_tick) {
+                DropCollectDownload(i);
+                ++collect_async_dropped;
+                continue;
+            }
+            bool written = !IsDownloadable(image) ||
+                           image.modification_tick != entry.image_modification;
+            if (!written && !entry.cpu_modified && True(image.flags & ImageFlagBits::CpuModified)) {
+                written = true;
+            }
+            if (!written && runtime.IsFree(entry.tick)) {
+                const ImageId self = entry.image_id;
+                const u64 since = entry.cache_modification;
+                ForEachImageInRegion(image.cpu_addr, image.guest_size_bytes,
+                                     [&](ImageId other_id, ImageBase& other) {
+                                         if (other_id != self && other.modification_tick > since) {
+                                             written = true;
+                                         }
+                                     });
+            }
+            if (written) {
+                DropCollectDownload(i);
+                ++collect_async_dropped;
+                continue;
+            }
+            if (!runtime.IsFree(entry.tick)) {
+                ++i;
+                continue;
+            }
+            const auto download_span = ReadDownload(runtime, entry.map, [] {});
+            const auto swizzle = [&] {
+                SwizzleImage(*gpu_memory, image.gpu_addr, image.info, entry.copies, download_span,
+                             swizzle_data_buffer);
+            };
+            if (external_guest_write) {
+                const auto uniform_write = begin_external_guest_write();
+                NoteMappedGuestWriteChecked(*gpu_memory, image.gpu_addr, image.guest_size_bytes, swizzle,
+                                            external_guest_write, external_guest_write_fallback);
+            } else {
+                swizzle();
+            }
+            const ImageId image_id = entry.image_id;
+            DropCollectDownload(i);
+            ++collect_async_landed;
+            image.flags &= ~ImageFlagBits::GpuModified;
+            if (True(image.flags & ImageFlagBits::Tracked)) {
+                UntrackImage(image, image_id);
+            }
+            UnregisterImage(image_id);
+            if (BackStats::Enabled()) {
+                delete_path_stats = ResolveStats::DeleteCollectorHigh;
+            }
+            DeleteImage(image_id, image.scale_tick > frame_tick + 5);
+        }
+    }
 }
 
 template <class P>
@@ -196,6 +347,9 @@ void TextureCache<P>::RunGarbageCollector() {
             return true;
         }
         auto& image = slot_images[image_id];
+        if (True(image.flags & ImageFlagBits::CollectPending)) {
+            return false; // EXP121: already queued for async download & eviction
+        }
         if (True(image.flags & ImageFlagBits::IsDecoding)) {
             NoteSkipped(2);
             return false;
@@ -210,6 +364,25 @@ void TextureCache<P>::RunGarbageCollector() {
             return false;
         }
         budget.Deleted();
+        static const bool async_gc = [] {
+            const char* val = std::getenv("EDEN_TC_ASYNC_GC");
+            const bool on = !(val != nullptr && val[0] == '0');
+            LOG_INFO(HW_GPU, "[TextureGC] EDEN_TC_ASYNC_GC={}", on ? 1 : 0);
+            return on;
+        }();
+        if (must_download && async_gc && QueueCollectDownload(image_id)) {
+            if (reach_stats) {
+                ++record.downloads;
+            }
+            if (aggressive_mode && total_used_memory < critical_memory) {
+                budget.deletions >>= 2;
+                aggressive_mode = false;
+            } else if (high_priority_mode && total_used_memory < expected_memory) {
+                budget.deletions >>= 1;
+                high_priority_mode = false;
+            }
+            return false;
+        }
         if (must_download) {
             auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
             const auto copies = FullDownloadCopies(image.info);
@@ -503,11 +676,18 @@ template <class P>
 void TextureCache<P>::TickFrame() {
     // PD2-E5-T1: before anything ticks, so that the images and views a deferred framebuffer refers to are still alive.
     DrainPendingFramebufferRemovals();
+    // EXP121: land completed async GC downloads before sizing/running this frame's collector pass.
+    LandCollectDownloads();
     // If we can obtain the memory info, use it instead of the estimate. Without the images deleted in the last frames:
     // the driver counts them until the delayed destruction ring frees them, the estimate already took them out, and
     // counting them again kept the collector deleting for memory that was on its way out (7.10.37).
     if (runtime.CanReportMemoryUsage()) {
-        total_used_memory = sentenced_image_bytes.Exclude(runtime.GetDeviceMemoryUsage());
+        u64 used = sentenced_image_bytes.Exclude(runtime.GetDeviceMemoryUsage());
+        used -= (std::min)(used, collect_download_memory);
+        if constexpr (requires { runtime.PendingAsyncFreeBytes(); }) {
+            used -= (std::min)(used, runtime.PendingAsyncFreeBytes());
+        }
+        total_used_memory = used;
     }
     if (BackStats::Enabled()) {
         // Statistics (P8, metric 7): the memory the collector decides on, as it sees it this frame.
@@ -1293,6 +1473,7 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size, bool from_cpu_
         // writes the final bytes to guest RAM, and mark forced_flushed only for an Owner/Verify CPU read (generic
         // FlushRegion and Blanket must never set forced_flushed here).
         image.flags &= ~ImageFlagBits::GpuModified;
+        DropCollectDownloadsIn(image.cpu_addr, image.guest_size_bytes);
         if (image_read_traps && from_cpu_read) {
             image.info.forced_flushed = true;
         }
@@ -1677,6 +1858,7 @@ void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write, Fallbac
                                      swizzle_data_buffer);
                     },
                     note_guest_write, fallback);
+                DropCollectDownloadsIn(image.cpu_addr, image.guest_size_bytes);
                 if (BackStats::Enabled()) {
                     BackStats::Add(BackStats::shared.delivered_image_guest_bytes_total, image.guest_size_bytes); // D5, a ceiling
                 }
@@ -3562,6 +3744,9 @@ void TextureCache<P>::UntrackImage(ImageBase& image, ImageId image_id) {
 template <class P>
 void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, FramebufferRemoval fb_removal) {
     ImageBase& image = slot_images[image_id];
+    if (True(image.flags & ImageFlagBits::CollectPending)) [[unlikely]] {
+        DropCollectDownloadForImage(image_id);
+    }
     if (BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium)) {
         // VM-0: the class it has when it dies, in accounted bytes.
         BackStats::Add(BackStats::shared.video_memory_deleted_bytes[static_cast<size_t>(ClassOfImage(image))],

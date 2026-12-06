@@ -330,6 +330,29 @@ public:
         return completed_commit_seq.load(std::memory_order_acquire);
     }
 
+    /// Wait for an ALREADY-COMMITTED fence sequence (target_seq < NextCommitSeq()) without touching
+    /// owner-only FenceManager state, allowing the render thread to continue running concurrently.
+    void WaitForCommittedSeqOnly(u64 target_seq) {
+        if constexpr (!can_async_check) {
+            TryReleasePendingFences<true>();
+            return;
+        } else {
+            if (target_seq == 0 ||
+                completed_commit_seq.load(std::memory_order_acquire) >= target_seq) {
+                return;
+            }
+            seq_waiters.fetch_add(1, std::memory_order_seq_cst);
+            {
+                std::unique_lock lk{seq_wait_mutex};
+                seq_wait_cv.wait(lk, [&] {
+                    return completed_commit_seq.load(std::memory_order_seq_cst) >= target_seq ||
+                           seq_stopped.load(std::memory_order_acquire);
+                });
+            }
+            seq_waiters.fetch_sub(1, std::memory_order_relaxed);
+        }
+    }
+
     /// Wait only until fence `target_seq` (and all earlier fences) have finished PopAsyncFlushes and operations.
     /// Does not push a tail marker fence behind unrelated newer fences already queued.
     void WaitForCommitSeq(u64 target_seq) {
@@ -348,18 +371,7 @@ public:
             if (target_seq >= next_commit_seq.load(std::memory_order_relaxed)) {
                 SignalFenceBody([] {}, false);
             }
-            if (completed_commit_seq.load(std::memory_order_acquire) >= target_seq) {
-                return;
-            }
-            seq_waiters.fetch_add(1, std::memory_order_seq_cst);
-            {
-                std::unique_lock lk{seq_wait_mutex};
-                seq_wait_cv.wait(lk, [&] {
-                    return completed_commit_seq.load(std::memory_order_seq_cst) >= target_seq ||
-                           seq_stopped.load(std::memory_order_acquire);
-                });
-            }
-            seq_waiters.fetch_sub(1, std::memory_order_relaxed);
+            WaitForCommittedSeqOnly(target_seq);
         }
     }
 

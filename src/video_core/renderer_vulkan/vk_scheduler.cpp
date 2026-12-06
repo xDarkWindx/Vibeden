@@ -460,11 +460,6 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
     Common::SetCurrentThreadName("VulkanWorker");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
-    if (const char* pin_mode = std::getenv("EDEN_GPU_PIN_MODE");
-        pin_mode != nullptr && std::atoi(pin_mode) != 0) {
-        VideoCommon::GpuThreadPlacement::PinCurrentThread(
-            VideoCommon::GpuThreadPlacement::Role::Worker);
-    }
 
     static const int worker_spin_us = [] {
         const char* text = std::getenv("EDEN_WORKER_SPIN_US");

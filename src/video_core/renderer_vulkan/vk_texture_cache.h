@@ -7,8 +7,12 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <span>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #include "common/container/unordered_set.h"
 #include "video_core/texture_cache/texture_cache_base.h"
@@ -54,6 +58,14 @@ public:
                                  ComputePassDescriptorQueue& compute_pass_descriptor_queue);
 
     void Finish();
+
+    [[nodiscard]] u64 CurrentTick() const noexcept;
+
+    [[nodiscard]] bool IsFree(u64 tick) const noexcept;
+
+    [[nodiscard]] u64 PendingAsyncFreeBytes() const noexcept;
+
+    void FreeImageAsync(vk::Image&& image, u64 bytes);
 
     StagingBufferRef UploadStagingBuffer(size_t size, bool deferred = false);
 
@@ -317,6 +329,39 @@ public:
     u64 image_pool_misses{};
     u64 image_pool_evicts{};
     u64 image_pool_frame_counter{};
+
+    /// Low-priority background thread for destroying retired VkImage / VmaAllocation objects off
+    /// GPUBack and outside texture_cache.mutex (adapted from Fritchii ImageFreeQueue). Declared last
+    /// so it drains and joins before memory_allocator / device are destroyed.
+    class AsyncImageFreeQueue {
+    public:
+        static constexpr u64 MaxPendingBytes = 256ULL << 20;
+
+        explicit AsyncImageFreeQueue(bool enabled_);
+        ~AsyncImageFreeQueue();
+
+        AsyncImageFreeQueue(const AsyncImageFreeQueue&) = delete;
+        AsyncImageFreeQueue& operator=(const AsyncImageFreeQueue&) = delete;
+
+        [[nodiscard]] bool Enabled() const noexcept {
+            return enabled;
+        }
+        [[nodiscard]] u64 PendingBytes() const noexcept {
+            return pending_bytes.load(std::memory_order_acquire);
+        }
+        void Push(vk::Image&& image, u64 bytes);
+
+    private:
+        void Run(std::stop_token stop_token);
+
+        bool enabled{};
+        std::mutex mutex;
+        std::condition_variable_any cv;
+        std::vector<std::pair<vk::Image, u64>> queue;
+        std::atomic<u64> pending_bytes{};
+        std::jthread thread;
+    };
+    AsyncImageFreeQueue async_image_free;
 };
 
 class Framebuffer {

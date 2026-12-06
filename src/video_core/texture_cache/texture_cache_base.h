@@ -431,6 +431,26 @@ private:
     /// Runs the Garbage Collector.
     void RunGarbageCollector();
 
+    /// EXP121: async downloads for garbage-collector evictions (no runtime.Finish() under mutex).
+    struct CollectDownload {
+        ImageId image_id{};
+        AsyncBuffer map{};
+        boost::container::small_vector<BufferImageCopy, 16> copies{};
+        u64 tick{};
+        u64 frame{};
+        u64 lru_tick{};
+        u64 image_modification{};
+        u64 cache_modification{};
+        u64 staging_bytes{};
+        u64 memory_bytes{};
+        bool cpu_modified{};
+    };
+    bool QueueCollectDownload(ImageId image_id);
+    void DropCollectDownload(size_t index);
+    void DropCollectDownloadForImage(ImageId image_id);
+    void DropCollectDownloadsIn(DAddr cpu_addr, size_t size);
+    void LandCollectDownloads();
+
     /// Deletes without a download, once per frame and boundedly, the render targets a newer image of another shape has
     /// superseded (docs/gpu-contract-inventory.md 7.10.37, policy superseded_targets=sweep): each range goes to
     /// `discarded_ranges` first, and a refused record keeps the image.
@@ -817,6 +837,12 @@ private:
     std::vector<AsyncBuffer> uncommitted_async_buffers;
     std::deque<std::vector<AsyncBuffer>> async_buffers;
     std::deque<AsyncBuffer> async_buffers_death_ring;
+    std::vector<CollectDownload> collect_downloads;
+    u64 collect_download_staging = 0;
+    u64 collect_download_memory = 0;
+    u64 collect_async_queued = 0;
+    u64 collect_async_landed = 0;
+    u64 collect_async_dropped = 0;
 
     struct LRUItemParams {
         using ObjectType = ImageId;

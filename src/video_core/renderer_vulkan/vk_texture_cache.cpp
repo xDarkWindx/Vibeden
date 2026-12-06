@@ -16,6 +16,8 @@
 #include <atomic>
 #include <bit>
 #include <cstdlib>
+#include "common/thread.h"
+#include "core/policy_registry.h"
 #include <cstring>
 #include <numeric>
 #include "common/bit_util.h"
@@ -987,7 +989,15 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
                                          ComputePassDescriptorQueue& compute_pass_descriptor_queue)
     : device{device_}, scheduler{scheduler_}, memory_allocator{memory_allocator_},
       staging_buffer_pool{staging_buffer_pool_}, blit_image_helper{blit_image_helper_},
-      render_pass_cache{render_pass_cache_}, resolution{Settings::values.resolution_info} {
+      render_pass_cache{render_pass_cache_}, resolution{Settings::values.resolution_info},
+      async_image_free{[] {
+          // VMA is created thread-safe when render_thread=on (vulkan_device.cpp).
+          if (Core::Policy::Session().render_thread != Core::Policy::RenderThread::On) {
+              return false;
+          }
+          const char* val = std::getenv("EDEN_ASYNC_IMAGE_FREE");
+          return !(val != nullptr && val[0] == '0');
+      }()} {
     const Settings::AstcDecodeMode astc_mode = Settings::values.accelerate_astc.GetValue();
     const Settings::AstcRecompression recompression = Settings::values.astc_recompression.GetValue();
     if (astc_mode == Settings::AstcDecodeMode::Gpu) {
@@ -1065,6 +1075,76 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
 void TextureCacheRuntime::Finish() {
     const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::TextureRuntimeFinish}; // EDEN_LOT_CENSUS (SB1)
     scheduler.Finish();
+}
+
+u64 TextureCacheRuntime::CurrentTick() const noexcept {
+    return scheduler.CurrentTick();
+}
+
+bool TextureCacheRuntime::IsFree(u64 tick) const noexcept {
+    return scheduler.IsFree(tick);
+}
+
+u64 TextureCacheRuntime::PendingAsyncFreeBytes() const noexcept {
+    return async_image_free.PendingBytes();
+}
+
+void TextureCacheRuntime::FreeImageAsync(vk::Image&& image, u64 bytes) {
+    if (!image) {
+        return;
+    }
+    if (async_image_free.Enabled() &&
+        async_image_free.PendingBytes() <= AsyncImageFreeQueue::MaxPendingBytes) {
+        async_image_free.Push(std::move(image), bytes);
+        return;
+    }
+    image = vk::Image{};
+}
+
+TextureCacheRuntime::AsyncImageFreeQueue::AsyncImageFreeQueue(bool enabled_) : enabled{enabled_} {
+    if (!enabled) {
+        return;
+    }
+    LOG_INFO(Render_Vulkan, "[AsyncImageFree] EDEN_ASYNC_IMAGE_FREE=1 (destroying evicted VkImages off GPUBack)");
+    thread = std::jthread([this](std::stop_token stop_token) { Run(stop_token); });
+}
+
+TextureCacheRuntime::AsyncImageFreeQueue::~AsyncImageFreeQueue() {
+    if (thread.joinable()) {
+        thread.request_stop();
+        cv.notify_all();
+        thread.join();
+    }
+}
+
+void TextureCacheRuntime::AsyncImageFreeQueue::Push(vk::Image&& image, u64 bytes) {
+    pending_bytes.fetch_add(bytes, std::memory_order_relaxed);
+    {
+        std::scoped_lock lk{mutex};
+        queue.emplace_back(std::move(image), bytes);
+    }
+    cv.notify_one();
+}
+
+void TextureCacheRuntime::AsyncImageFreeQueue::Run(std::stop_token stop_token) {
+    Common::SetCurrentThreadName("ImageFree");
+    Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
+    std::vector<std::pair<vk::Image, u64>> work;
+    while (true) {
+        {
+            std::unique_lock lk{mutex};
+            cv.wait(lk, stop_token, [this] { return !queue.empty(); });
+            if (queue.empty()) {
+                return;
+            }
+            work.swap(queue);
+        }
+        for (auto& [img, bytes] : work) {
+            img = vk::Image{};
+            pending_bytes.fetch_sub(bytes, std::memory_order_release);
+        }
+        work.clear();
+    }
 }
 
 StagingBufferRef TextureCacheRuntime::UploadStagingBuffer(size_t size, bool deferred) {
@@ -2297,23 +2377,30 @@ vk::Image TextureCacheRuntime::AcquireOrCreateImage(const VideoCommon::ImageInfo
 
 void TextureCacheRuntime::ReturnPooledImage(const PooledImageKey& key, vk::Image&& image,
                                             u64 bytes) {
-    if (!ImagePoolEnabled() || !image || bytes < MIN_POOLED_IMAGE_BYTES) {
+    if (!image) {
         return;
     }
-    std::scoped_lock lk{image_pool_mutex};
-    const u64 cap = ImagePoolCapBytes(GetDeviceLocalMemory());
-    if (image_pool_free_bytes + image_pool_retiring_bytes + bytes > cap) {
+    if (!ImagePoolEnabled() || bytes < MIN_POOLED_IMAGE_BYTES) {
+        FreeImageAsync(std::move(image), bytes);
+        return;
+    }
+    {
+        std::scoped_lock lk{image_pool_mutex};
+        const u64 cap = ImagePoolCapBytes(GetDeviceLocalMemory());
+        if (image_pool_free_bytes + image_pool_retiring_bytes + bytes <= cap) {
+            image_pool_retiring_bytes += bytes;
+            retiring_image_pool.push_back(PooledImageEntry{
+                .key = key,
+                .image = std::move(image),
+                .bytes = bytes,
+                .tick = scheduler.CurrentTick(),
+                .unused_frames = 0,
+            });
+            return;
+        }
         ++image_pool_evicts;
-        return;
     }
-    image_pool_retiring_bytes += bytes;
-    retiring_image_pool.push_back(PooledImageEntry{
-        .key = key,
-        .image = std::move(image),
-        .bytes = bytes,
-        .tick = scheduler.CurrentTick(),
-        .unused_frames = 0,
-    });
+    FreeImageAsync(std::move(image), bytes);
 }
 
 void TextureCacheRuntime::FlushImagePool() {
@@ -2369,7 +2456,7 @@ void TextureCacheRuntime::TickFrame() {
         return scheduler.IsFree(pending.first);
     });
     if (ImagePoolEnabled()) {
-        std::vector<vk::Image> to_destroy;
+        std::vector<std::pair<vk::Image, u64>> to_destroy;
         bool log_stats = false;
         u64 hits_snap = 0;
         u64 misses_snap = 0;
@@ -2392,7 +2479,7 @@ void TextureCacheRuntime::TickFrame() {
                         free_image_pool[key].push_back(std::move(entry));
                     } else {
                         ++image_pool_evicts;
-                        to_destroy.push_back(std::move(entry.image));
+                        to_destroy.emplace_back(std::move(entry.image), entry.bytes);
                     }
                 } else {
                     if (write_idx != i) {
@@ -2417,7 +2504,7 @@ void TextureCacheRuntime::TickFrame() {
                     if (vram_high || ++list[i].unused_frames > ttl) {
                         image_pool_free_bytes -= list[i].bytes;
                         ++image_pool_evicts;
-                        to_destroy.push_back(std::move(list[i].image));
+                        to_destroy.emplace_back(std::move(list[i].image), list[i].bytes);
                     } else {
                         if (keep != i) {
                             list[keep] = std::move(list[i]);
@@ -2441,7 +2528,10 @@ void TextureCacheRuntime::TickFrame() {
                 retiring_snap = image_pool_retiring_bytes;
             }
         }
-        // Destroy evicted VkImages outside the mutex.
+        // Destroy evicted VkImages asynchronously outside the mutex.
+        for (auto& [img, bytes] : to_destroy) {
+            FreeImageAsync(std::move(img), bytes);
+        }
         to_destroy.clear();
         if (log_stats) {
             const u64 total = hits_snap + misses_snap;
@@ -2535,13 +2625,21 @@ Image::~Image() {
         scale_view.reset();
         normal_view.reset();
         storage_image_views.clear();
-        if (original_image && original_pool_bytes != 0) {
-            runtime->ReturnPooledImage(original_pool_key, std::move(original_image),
-                                       original_pool_bytes);
+        if (original_image) {
+            if (original_pool_bytes != 0) {
+                runtime->ReturnPooledImage(original_pool_key, std::move(original_image),
+                                           original_pool_bytes);
+            } else {
+                runtime->FreeImageAsync(std::move(original_image), guest_size_bytes);
+            }
         }
-        if (scaled_image && scaled_pool_bytes != 0) {
-            runtime->ReturnPooledImage(scaled_pool_key, std::move(scaled_image),
-                                       scaled_pool_bytes);
+        if (scaled_image) {
+            if (scaled_pool_bytes != 0) {
+                runtime->ReturnPooledImage(scaled_pool_key, std::move(scaled_image),
+                                           scaled_pool_bytes);
+            } else {
+                runtime->FreeImageAsync(std::move(scaled_image), guest_size_bytes);
+            }
         }
     }
 }
