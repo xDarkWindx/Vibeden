@@ -1257,6 +1257,10 @@ private:
     VideoCommon::GeometryBindingMemo::SyncMemo<> geometry_sync_memo;
     /// BC-S1: the same for the storage bindings, one slot per (stage, index) and the compute positions after them.
     VideoCommon::GeometryBindingMemo::SyncMemo<VideoCommon::GeometryBindingMemo::NumStorageSlots> storage_sync_memo;
+    /// Same clean-range memo for compute uniform buffers (which bypass the graphics uniform pool).
+    VideoCommon::GeometryBindingMemo::SyncMemo<NUM_COMPUTE_UNIFORM_BUFFERS, 128> compute_uniform_sync_memo;
+    std::atomic<u64> compute_uniform_sync_hits{};
+    std::atomic<u64> compute_uniform_sync_misses{};
     /// BC-G1 and BC-S1: SynchronizeBuffer through the memo `sync_memo` at `slot` .
     /// `hits` and `misses` are the counters of the memo's kind (geometry or storage).
     template <class Memo>
@@ -1567,9 +1571,9 @@ private:
     bool immediately_free = false;
 #endif
 
-    static constexpr size_t FIND_PAGE_MEMO_SIZE = 256;
-    static constexpr size_t SINGLE_SEG_MEMO_SIZE = 256;
-    static constexpr size_t BIND_ADDR_MEMO_SIZE = 64;
+    static constexpr size_t FIND_PAGE_MEMO_SIZE = 1024;
+    static constexpr size_t SINGLE_SEG_MEMO_SIZE = 1024;
+    static constexpr size_t BIND_ADDR_MEMO_SIZE = 512;
 
     struct FindPageMemoEntry {
         u64 page{~u64{0}};
@@ -1585,6 +1589,7 @@ private:
         size_t address_space{};
         u64 generation{};
         GPUVAddr gpu_addr{};
+        DAddr device_addr{};
         u32 size{};
         bool valid{};
     };

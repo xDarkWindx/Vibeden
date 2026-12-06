@@ -284,7 +284,7 @@ std::optional<DAddr> BufferCache<P>::TranslateBindGpuAddr(GPUVAddr gpu_addr) {
     const u64 gen = gpu_memory->CommandMapGeneration();
     const u64 gpu_page = gpu_addr >> 12;
     const u64 page_off = gpu_addr & 0xFFFULL;
-    BindAddrMemoEntry& entry = bind_addr_memo[gpu_page & (BIND_ADDR_MEMO_SIZE - 1)];
+    BindAddrMemoEntry& entry = bind_addr_memo[(gpu_page ^ (gpu_page >> 9)) & (BIND_ADDR_MEMO_SIZE - 1)];
     if (entry.valid && entry.address_space == as_id && entry.generation == gen &&
         entry.gpu_page == gpu_page) {
         return entry.cpu_page + page_off;
@@ -3266,45 +3266,166 @@ template <class P>
 void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, bool>> bindings,
                                            std::vector<MultiRangeSegment>& pool) {
     if constexpr (requires { runtime.UseGroupedStorage(); }) {
+        if (bindings.empty()) {
+            return;
+        }
+        size_t valid_count = 0;
+        size_t first_valid = 0;
+        bool any_written = false;
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            auto& [binding, written] = bindings[i];
+            if (binding->gpu_addr > std::numeric_limits<u64>::max() - binding->size)
+                throw Shader::RuntimeError("Storage address range overflow");
+            binding->segment_count = binding->segment_offset = binding->segment_size = 0;
+            binding->segment_written = false;
+            if (binding->gpu_addr != 0 && binding->size != 0) {
+                if (valid_count == 0) {
+                    first_valid = i;
+                }
+                ++valid_count;
+                any_written |= written;
+            }
+        }
+        if (valid_count == 0) {
+            return;
+        }
+        const size_t memo_as_id = gpu_memory->GetID();
+        const u64 memo_gen = gpu_memory->CommandMapGeneration();
+        const auto single_seg_slot = [](GPUVAddr addr, u32 sz) noexcept -> size_t {
+            return static_cast<size_t>(((addr >> 8) ^ (addr >> 18) ^ (u64{sz} * 0x9E3779B97F4A7C15ULL)) &
+                                       (SINGLE_SEG_MEMO_SIZE - 1));
+        };
+        const auto try_single_seg_hit = [&](GPUVAddr addr, u32 sz, DAddr& out_dev) noexcept -> bool {
+            const SingleSegMemoEntry& entry = single_seg_memo[single_seg_slot(addr, sz)];
+            if (entry.valid && entry.address_space == memo_as_id && entry.generation == memo_gen &&
+                entry.gpu_addr == addr && entry.size == sz) {
+                out_dev = entry.device_addr;
+                return true;
+            }
+            return false;
+        };
+        const auto store_single_seg = [&](GPUVAddr addr, DAddr dev_addr, u32 sz) noexcept {
+            // Reader protocol: keep only when no mapping change was in progress or completed during Query.
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (VideoCommon::MapGeneration::Stable(memo_gen) && gpu_memory->CommandMapGeneration() == memo_gen) {
+                single_seg_memo[single_seg_slot(addr, sz)] = SingleSegMemoEntry{
+                    .address_space = memo_as_id,
+                    .generation = memo_gen,
+                    .gpu_addr = addr,
+                    .device_addr = dev_addr,
+                    .size = sz,
+                    .valid = true,
+                };
+            }
+        };
+        if (valid_count == 1) {
+            // Single binding cannot overlap or alias another group: skip sorting, grouping, and alias checks.
+            auto& [binding_ptr, written] = bindings[first_valid];
+            Binding& binding = *binding_ptr;
+            DAddr single_dev = 0;
+            if (try_single_seg_hit(binding.gpu_addr, binding.size, single_dev)) {
+                binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
+                return;
+            }
+            const VirtualSegments* found = virtual_ranges.Query(*gpu_memory, binding.gpu_addr, binding.size);
+            if (!found || found->empty()) throw Shader::RuntimeError("Unmapped grouped storage range");
+            if (found->size() == 1) {
+                store_single_seg(binding.gpu_addr, (*found)[0].device_addr, binding.size);
+                binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
+                return;
+            }
+            const VirtualSegments segments = *found;
+            const u32 first = static_cast<u32>(pool.size());
+            for (const VirtualSegment& segment : segments) {
+                const BufferId id = FindBuffer(segment.device_addr, segment.size, runtime.PrefersSparseSources());
+                if (!id) throw Shader::RuntimeError("Grouped storage segment allocation failed");
+                pool.push_back({id, segment.device_addr, segment.size});
+            }
+            binding.segment_first = first;
+            binding.segment_count = static_cast<u32>(segments.size());
+            binding.segment_offset = 0;
+            binding.segment_size = binding.size;
+            binding.segment_written = written;
+            return;
+        }
         std::vector<StorageAddressRange>& ranges = grouped_ranges;
         ranges.clear();
         for (const auto& [binding, written] : bindings) {
-            if (binding->gpu_addr > std::numeric_limits<u64>::max() - binding->size)
-                throw Shader::RuntimeError("Storage address range overflow");
             ranges.push_back({binding->gpu_addr, binding->size});
-            binding->segment_count = binding->segment_offset = binding->segment_size = 0;
-            binding->segment_written = false;
         }
-        // physical_groups[0, num_physical): reused entries (their segment lists keep their storage).
-        std::vector<std::pair<VirtualSegments, bool>>& physical_groups = grouped_physical;
-        size_t num_physical = 0;
         const size_t num_groups = GroupStorageRanges(ranges, grouped_order, grouped_groups);
+        // Alias checking only ever triggers when at least one group is written and at least two groups exist.
+        const bool check_aliases = any_written && num_groups > 1;
+        struct SinglePhysical {
+            DAddr device_addr;
+            u32 size;
+            bool written;
+        };
+        boost::container::small_vector<SinglePhysical, 16> single_physical;
+        std::vector<std::pair<VirtualSegments, bool>>& multi_physical = grouped_physical;
+        size_t num_multi_physical = 0;
         for (size_t group_index = 0; group_index < num_groups; ++group_index) {
             const StorageRangeGroup& group = grouped_groups[group_index];
             const u64 size = group.end - group.address;
             if (size > std::numeric_limits<u32>::max())
                 throw Shader::RuntimeError("Grouped storage range exceeds supported size");
-            const VirtualSegments* found = virtual_ranges.Query(*gpu_memory, group.address, static_cast<u32>(size));
-            if (!found || found->empty()) throw Shader::RuntimeError("Unmapped grouped storage range");
-            const bool written = std::any_of(group.members.begin(), group.members.end(),
+            const u32 size32 = static_cast<u32>(size);
+            const bool written = any_written && std::any_of(group.members.begin(), group.members.end(),
                 [&](size_t member) { return bindings[member].second; });
-            for (size_t previous_index = 0; previous_index < num_physical; ++previous_index) {
-                const auto& [previous, previous_written] = physical_groups[previous_index];
-                if (!written && !previous_written) continue;
-                for (const auto& a : previous) for (const auto& b : *found)
-                    if (a.device_addr < b.device_addr + b.size && b.device_addr < a.device_addr + a.size)
-                        throw Shader::RuntimeError("Writable storage aliases across disjoint virtual views");
+            DAddr single_dev = 0;
+            bool is_single = try_single_seg_hit(group.address, size32, single_dev);
+            const VirtualSegments* found = nullptr;
+            if (!is_single) {
+                found = virtual_ranges.Query(*gpu_memory, group.address, size32);
+                if (!found || found->empty()) throw Shader::RuntimeError("Unmapped grouped storage range");
+                if (found->size() == 1) {
+                    single_dev = (*found)[0].device_addr;
+                    store_single_seg(group.address, single_dev, size32);
+                    is_single = true;
+                }
             }
-            if (num_physical == physical_groups.size()) physical_groups.emplace_back();
-            physical_groups[num_physical].first = *found;
-            physical_groups[num_physical].second = written;
-            ++num_physical;
-            if (found->size() == 1) {
+            if (is_single) {
+                if (check_aliases) {
+                    const u64 b_end = single_dev + size32;
+                    for (const SinglePhysical& prev : single_physical) {
+                        if (!written && !prev.written) continue;
+                        if (prev.device_addr < b_end && single_dev < prev.device_addr + prev.size)
+                            throw Shader::RuntimeError("Writable storage aliases across disjoint virtual views");
+                    }
+                    for (size_t prev_idx = 0; prev_idx < num_multi_physical; ++prev_idx) {
+                        const auto& [previous, previous_written] = multi_physical[prev_idx];
+                        if (!written && !previous_written) continue;
+                        for (const auto& a : previous)
+                            if (a.device_addr < b_end && single_dev < a.device_addr + a.size)
+                                throw Shader::RuntimeError("Writable storage aliases across disjoint virtual views");
+                    }
+                    single_physical.push_back({single_dev, size32, written});
+                }
                 for (size_t member : group.members) {
                     auto& binding = *bindings[member].first;
                     binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
                 }
                 continue;
+            }
+            if (check_aliases) {
+                for (const SinglePhysical& prev : single_physical) {
+                    if (!written && !prev.written) continue;
+                    const u64 a_end = prev.device_addr + prev.size;
+                    for (const auto& b : *found)
+                        if (prev.device_addr < b.device_addr + b.size && b.device_addr < a_end)
+                            throw Shader::RuntimeError("Writable storage aliases across disjoint virtual views");
+                }
+                for (size_t prev_idx = 0; prev_idx < num_multi_physical; ++prev_idx) {
+                    const auto& [previous, previous_written] = multi_physical[prev_idx];
+                    if (!written && !previous_written) continue;
+                    for (const auto& a : previous) for (const auto& b : *found)
+                        if (a.device_addr < b.device_addr + b.size && b.device_addr < a.device_addr + a.size)
+                            throw Shader::RuntimeError("Writable storage aliases across disjoint virtual views");
+                }
+                if (num_multi_physical == multi_physical.size()) multi_physical.emplace_back();
+                multi_physical[num_multi_physical].first = *found;
+                multi_physical[num_multi_physical].second = written;
+                ++num_multi_physical;
             }
             const VirtualSegments segments = *found;
             const u32 first = static_cast<u32>(pool.size());
@@ -3318,7 +3439,7 @@ void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, b
                 binding.segment_first = first;
                 binding.segment_count = static_cast<u32>(segments.size());
                 binding.segment_offset = static_cast<u32>(binding.gpu_addr - group.address);
-                binding.segment_size = static_cast<u32>(size);
+                binding.segment_size = size32;
                 binding.segment_written = written;
             }
         }
@@ -3361,8 +3482,9 @@ void BufferCache<P>::ResolveMultiRangeStorage(Binding& binding, bool is_written,
         }
         const size_t memo_as_id = gpu_memory->GetID();
         const u64 memo_gen = gpu_memory->CommandMapGeneration();
-        const size_t memo_idx = ((binding.gpu_addr >> 8) ^ (binding.gpu_addr >> 16) ^ binding.size) &
-                                (SINGLE_SEG_MEMO_SIZE - 1);
+        const size_t memo_idx = static_cast<size_t>(
+            ((binding.gpu_addr >> 8) ^ (binding.gpu_addr >> 18) ^ (u64{binding.size} * 0x9E3779B97F4A7C15ULL)) &
+            (SINGLE_SEG_MEMO_SIZE - 1));
         const SingleSegMemoEntry& entry = single_seg_memo[memo_idx];
         if (entry.valid && entry.address_space == memo_as_id && entry.generation == memo_gen &&
             entry.gpu_addr == binding.gpu_addr && entry.size == binding.size) {
@@ -3371,13 +3493,21 @@ void BufferCache<P>::ResolveMultiRangeStorage(Binding& binding, bool is_written,
         const VirtualSegments* found =
             virtual_ranges.Query(*gpu_memory, binding.gpu_addr, binding.size);
         if (!found || found->size() < 2) {
-            single_seg_memo[memo_idx] = SingleSegMemoEntry{
-                .address_space = memo_as_id,
-                .generation = memo_gen,
-                .gpu_addr = binding.gpu_addr,
-                .size = binding.size,
-                .valid = true,
-            };
+            // Only cache valid single-segment entries so PrepareGroupedStorage can trust a hit is mapped.
+            if (found && found->size() == 1) {
+                std::atomic_thread_fence(std::memory_order_acquire);
+                if (VideoCommon::MapGeneration::Stable(memo_gen) &&
+                    gpu_memory->CommandMapGeneration() == memo_gen) {
+                    single_seg_memo[memo_idx] = SingleSegMemoEntry{
+                        .address_space = memo_as_id,
+                        .generation = memo_gen,
+                        .gpu_addr = binding.gpu_addr,
+                        .device_addr = (*found)[0].device_addr,
+                        .size = binding.size,
+                        .valid = true,
+                    };
+                }
+            }
             return;
         }
         const VirtualSegments segments = *found;
@@ -3688,7 +3818,8 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
             }
         }
 
-        SynchronizeBuffer(buffer, binding.device_addr, size);
+        SynchronizeMemoized(compute_uniform_sync_memo, compute_uniform_sync_hits, compute_uniform_sync_misses, index,
+                            buffer, binding.buffer_id, binding.device_addr, size);
 
         buffer.MarkUsage(offset, size);
         if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
@@ -3784,11 +3915,13 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
             UpdateVertexBuffers();
             UpdateTransformFeedbackBuffers();
         }
+        u32 any_storage = 0;
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             if (channel_state->enabled_uniform_buffer_masks[stage] != 0) {
                 UpdateUniformBuffers(stage);
             }
             if (channel_state->enabled_storage_buffers[stage] != 0) {
+                any_storage |= channel_state->enabled_storage_buffers[stage];
                 UpdateStorageBuffers(stage);
             }
             if (channel_state->enabled_texture_buffers[stage] != 0) {
@@ -3799,7 +3932,7 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
             UpdateDrawIndirect();
         }
         if constexpr (requires { runtime.UseGroupedStorage(); }) {
-            if (runtime.UseGroupedStorage()) {
+            if (any_storage != 0 && runtime.UseGroupedStorage()) {
                 std::vector<std::pair<Binding*, bool>>& bindings = grouped_bindings;
                 bindings.clear();
                 for (size_t stage = 0; stage < NUM_STAGES; ++stage)
@@ -3810,7 +3943,9 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
                 PrepareGroupedStorage(bindings, graphics_segments);
             }
         }
-        RefreshMultiRangeSegments(graphics_segments);
+        if (!graphics_segments.empty()) {
+            RefreshMultiRangeSegments(graphics_segments);
+        }
     });
 }
 
@@ -3822,7 +3957,7 @@ void BufferCache<P>::DoUpdateComputeBuffers() {
         UpdateComputeStorageBuffers();
         UpdateComputeTextureBuffers();
         if constexpr (requires { runtime.UseGroupedStorage(); }) {
-            if (runtime.UseGroupedStorage()) {
+            if (!channel_state->enabled_compute_storage_buffers.None() && runtime.UseGroupedStorage()) {
                 std::vector<std::pair<Binding*, bool>>& bindings = grouped_bindings;
                 bindings.clear();
                 ForEachEnabledBit(channel_state->enabled_compute_storage_buffers, [&](u32 index) {
@@ -3832,7 +3967,9 @@ void BufferCache<P>::DoUpdateComputeBuffers() {
                 PrepareGroupedStorage(bindings, compute_segments);
             }
         }
-        RefreshMultiRangeSegments(compute_segments);
+        if (!compute_segments.empty()) {
+            RefreshMultiRangeSegments(compute_segments);
+        }
     });
 }
 
@@ -4015,7 +4152,6 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
         SynchronizeBuffer(buffer, device_addr, size);
         return;
     }
-    auto& counters = BackStats::shared.geometry_bind_memo;
     const bool stats = BackStats::Enabled();
     if (write_keeper) {
         write_keeper->FoldPendingAndRange(device_addr, size);
@@ -4640,7 +4776,7 @@ BufferId BufferCache<P>::FindBuffer(DAddr device_addr, u32 size, bool sparse_com
     }
     const u64 page = device_addr >> CACHING_PAGEBITS;
     BufferId buffer_id{};
-    FindPageMemoEntry& entry = find_page_memo[page & (FIND_PAGE_MEMO_SIZE - 1)];
+    FindPageMemoEntry& entry = find_page_memo[(page ^ (page >> 10)) & (FIND_PAGE_MEMO_SIZE - 1)];
     if (entry.epoch == binding_epoch && entry.page == page) {
         buffer_id = entry.buffer_id;
     } else {
@@ -5677,7 +5813,19 @@ Binding BufferCache<P>::ComputeNativeStorageBinding(GPUVAddr gpu_addr, bool is_w
     if (contiguous == 0) {
         return null_binding(VideoCommon::NativeStorageNull::NoContiguousRun);
     }
-    const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+    std::optional<DAddr> device_addr;
+    if (aligned_gpu_addr == gpu_addr) {
+        device_addr = aligned_device_addr;
+    } else if constexpr (requires { gpu_memory->PageBits(); }) {
+        // Alignment is <= page size; when both addresses fall in the same 4 KiB page their physical offset matches.
+        if (gpu_memory->PageBits() >= 12 && (aligned_gpu_addr >> 12) == (gpu_addr >> 12)) {
+            device_addr = *aligned_device_addr + (gpu_addr - aligned_gpu_addr);
+        } else {
+            device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+        }
+    } else {
+        device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+    }
     ASSERT_MSG(device_addr, "Unaligned storage buffer address not found for gpu_addr {:#x}", gpu_addr);
 
     const u64 gpu_prefix = gpu_addr - aligned_gpu_addr;

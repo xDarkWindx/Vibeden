@@ -58,24 +58,37 @@ struct UpdateKey {
     return MapGeneration::Stable(before) && after == before;
 }
 
-template <class Binding>
+template <class Binding, std::size_t NumBuckets = 512>
 class UpdateMemo {
+    static_assert((NumBuckets & (NumBuckets - 1)) == 0 && NumBuckets > 0);
+
 public:
     [[nodiscard]] const Binding* Find(std::size_t slot, const UpdateKey& key) const {
-        const Entry& entry = entries[slot];
-        return entry.valid && entry.key == key ? &entry.binding : nullptr;
+        const Entry& entry = entries[Bucket(slot, key)];
+        return entry.valid && entry.slot == slot && entry.key == key ? &entry.binding : nullptr;
     }
     void Store(std::size_t slot, const UpdateKey& key, const Binding& binding) {
-        entries[slot] = {key, binding, true};
+        entries[Bucket(slot, key)] = {key, binding, slot, true};
     }
 
 private:
     struct Entry {
         UpdateKey key{};
         Binding binding{};
+        std::size_t slot{};
         bool valid{};
     };
-    std::array<Entry, NumSlots> entries{};
+    // Keyed by (slot, gpu_begin, gpu_end, size) so active slots share all buckets while a newer
+    // epoch or mapping generation for the same slot range overwrites its previous entry in place.
+    [[nodiscard]] static constexpr std::size_t Bucket(std::size_t slot, const UpdateKey& key) noexcept {
+        std::uint64_t h = key.gpu_begin ^ (key.gpu_end * 0x9E3779B97F4A7C15ULL) ^
+                          (key.size * 0xBF58476D1CE4E5B9ULL) ^
+                          (static_cast<std::uint64_t>(slot) * 0x94D049BB133111EBULL);
+        h ^= h >> 30;
+        h *= 0xBF58476D1CE4E5B9ULL;
+        return static_cast<std::size_t>((h >> 27) & (NumBuckets - 1));
+    }
+    std::array<Entry, NumBuckets> entries{};
 };
 
 /// AUD-B1 (docs/draw-path-plan.md 32.52, 32.53 option b, 32.57): FindBuffer is not pure: with the GPU fence behavior
@@ -95,27 +108,57 @@ struct SyncKey {
     bool operator==(const SyncKey&) const = default;
 };
 
-template <std::size_t N = NumSlots>
+template <std::size_t N = NumSlots, std::size_t NumBuckets = 512>
 class SyncMemo {
+    static_assert((NumBuckets & (NumBuckets - 1)) == 0 && NumBuckets > 0);
+
 public:
+    SyncMemo() {
+        slot_epochs.fill(1);
+    }
+
     /// Whether the range was left clean at this key (the sync can be skipped).
     [[nodiscard]] bool Clean(std::size_t slot, const SyncKey& key) const {
-        return slot < N && valid[slot] && keys[slot] == key; // a slot out of range is never clean
+        if (slot >= N) {
+            return false; // a slot out of range is never clean
+        }
+        const Entry& entry = entries[Bucket(slot, key)];
+        return entry.slot_epoch == slot_epochs[slot] && entry.slot == slot && entry.key == key;
     }
     void Store(std::size_t slot, const SyncKey& key) {
         // AUD-D7: the slot layout is tied to N by the static_asserts of buffer_cache_base.h; out of range is a bug.
         assert(slot < N && "SyncMemo slot out of range");
-        keys[slot] = key;
-        valid[slot] = true;
+        entries[Bucket(slot, key)] = {key, slot_epochs[slot], slot};
     }
     void Forget(std::size_t slot) {
         assert(slot < N && "SyncMemo slot out of range");
-        valid[slot] = false;
+        // Bumping the per-slot epoch invalidates all entries for this slot in O(1) without affecting others.
+        if (++slot_epochs[slot] == 0) [[unlikely]] {
+            slot_epochs[slot] = 1;
+            for (Entry& entry : entries) {
+                if (entry.slot == slot) {
+                    entry.slot_epoch = 0;
+                }
+            }
+        }
     }
 
 private:
-    std::array<SyncKey, N> keys{};
-    std::array<bool, N> valid{};
+    struct Entry {
+        SyncKey key{};
+        std::uint64_t slot_epoch{};
+        std::size_t slot{};
+    };
+    [[nodiscard]] static constexpr std::size_t Bucket(std::size_t slot, const SyncKey& key) noexcept {
+        std::uint64_t h = key.device_addr ^ (key.size * 0x9E3779B97F4A7C15ULL) ^
+                          (key.buffer_id * 0xBF58476D1CE4E5B9ULL) ^
+                          (static_cast<std::uint64_t>(slot) * 0x94D049BB133111EBULL);
+        h ^= h >> 30;
+        h *= 0xBF58476D1CE4E5B9ULL;
+        return static_cast<std::size_t>((h >> 27) & (NumBuckets - 1));
+    }
+    std::array<Entry, NumBuckets> entries{};
+    std::array<std::uint64_t, N> slot_epochs{};
 };
 
 /// What a sync does with the memo: skip it (Hit), run it and store the key when the sum did not move during it (Store),

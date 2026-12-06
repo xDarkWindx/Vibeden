@@ -27,7 +27,22 @@ inline size_t GroupStorageRanges(std::span<const StorageAddressRange> ranges, st
             throw std::overflow_error("Storage address range overflow");
         order.push_back(i);
     }
-    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return ranges[a].address < ranges[b].address; });
+    if (order.size() <= 16) {
+        // Insertion sort avoids introsort overhead for the common small per-draw binding counts.
+        for (size_t i = 1; i < order.size(); ++i) {
+            const size_t key = order[i];
+            const u64 key_addr = ranges[key].address;
+            size_t j = i;
+            while (j > 0 && key_addr < ranges[order[j - 1]].address) {
+                order[j] = order[j - 1];
+                --j;
+            }
+            order[j] = key;
+        }
+    } else {
+        std::sort(order.begin(), order.end(),
+                  [&](size_t a, size_t b) { return ranges[a].address < ranges[b].address; });
+    }
     size_t count = 0;
     for (size_t i : order) {
         const u64 address = ranges[i].address, end = address + ranges[i].size;
