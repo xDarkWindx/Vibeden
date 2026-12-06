@@ -40,7 +40,7 @@ inline constexpr std::size_t kKinds = 2;
 inline constexpr std::uint64_t kEverything = (std::numeric_limits<std::uint64_t>::max)();
 
 /// The slots of the render thread's packet ring (render_thread.h RingCapacity; the rasterizer checks they agree).
-inline constexpr std::size_t kSlots = 256;
+inline constexpr std::size_t kSlots = 1024;
 
 /// Set once by the fence thread when it starts (fence_manager.h), its own: a subtraction there acts at the played position.
 inline thread_local bool fence_thread{false};

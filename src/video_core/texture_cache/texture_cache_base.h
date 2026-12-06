@@ -451,6 +451,40 @@ private:
     void DropCollectDownloadsIn(DAddr cpu_addr, size_t size);
     void LandCollectDownloads();
 
+    /// EXP43 / EXP56 / EXP64 / EXP68: general render-target churn elimination.
+    enum RelocationGuard : u8 {
+        GuardSampled = 1, ///< Sampled or copied from in a frame after the GPU wrote it
+        GuardLoaded = 2,  ///< Rendered to without a clear in a frame after the GPU wrote it
+        GuardCpuRead = 4, ///< Read by the CPU (GetFlushArea / DownloadMemory)
+    };
+    [[nodiscard]] static bool RelocationShaped(const ImageInfo& info) noexcept {
+        return info.type == ImageType::e2D && info.resources.levels == 1 &&
+               info.resources.layers == 1 && info.num_samples == 1 && !info.is_sparse;
+    }
+    [[nodiscard]] static u64 RelocationShapeKey(const ImageInfo& info) noexcept {
+        return (u64{static_cast<u32>(info.format) & 0xFF} << 56) |
+               (u64{info.num_samples & 0xF} << 52) |
+               (u64{static_cast<u32>(info.resources.levels) & 0xF} << 48) |
+               (u64{static_cast<u32>(info.resources.layers) & 0xFFF} << 36) |
+               (u64{info.size.width & 0x3FFFF} << 18) | (info.size.height & 0x3FFFF);
+    }
+    [[nodiscard]] static bool RtChurnEnabled() noexcept {
+        static const bool enabled = [] {
+            const char* val = std::getenv("EDEN_TC_RT_CHURN");
+            const bool on = !(val != nullptr && val[0] == '0');
+            LOG_INFO(HW_GPU, "[TextureChurn] EDEN_TC_RT_CHURN={}", on ? 1 : 0);
+            return on;
+        }();
+        return enabled;
+    }
+    void DropOverlapLinks(ImageId image_id);
+    void NoteRelocationGuard(ImageBase& image, RelocationGuard reason);
+    void CheckCrossFrameUse(ImageBase& image, bool is_modification, bool invalidate);
+    [[nodiscard]] ImageId RelocationCandidate(const ImageInfo& new_info, GPUVAddr gpu_addr,
+                                              DAddr cpu_addr);
+    void RelocateImage(ImageId image_id, GPUVAddr gpu_addr, DAddr cpu_addr);
+    u32 RetireSlotPredecessors(const ImageInfo& new_info, GPUVAddr gpu_addr);
+
     /// Deletes without a download, once per frame and boundedly, the render targets a newer image of another shape has
     /// superseded (docs/gpu-contract-inventory.md 7.10.37, policy superseded_targets=sweep): each range goes to
     /// `discarded_ranges` first, and a refused record keeps the image.
@@ -843,6 +877,16 @@ private:
     u64 collect_async_queued = 0;
     u64 collect_async_landed = 0;
     u64 collect_async_dropped = 0;
+
+    // EXP43 / EXP56 / EXP64 / EXP68 state and counters.
+    ::Common::unordered_map<u64, u8> relocation_guarded_shapes;
+    ::Common::unordered_map<GPUVAddr, u8> relocation_guarded_addresses;
+    ::Common::unordered_map<GPUVAddr, std::pair<u32, u32>> clear_exact_pending;
+    ::Common::unordered_set<GPUVAddr> clear_exact_unsafe;
+    u64 rt_churn_relocated = 0;
+    u64 rt_churn_retired = 0;
+    u64 rt_churn_clear_exact = 0;
+    u64 rt_churn_depth_skip = 0;
 
     struct LRUItemParams {
         using ObjectType = ImageId;

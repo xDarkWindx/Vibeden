@@ -715,6 +715,16 @@ void TextureCache<P>::TickFrame() {
 
     runtime.TickFrame();
     ++frame_tick;
+    if ((frame_tick % 600) == 0 &&
+        (rt_churn_relocated != 0 || rt_churn_retired != 0 || rt_churn_clear_exact != 0 ||
+         rt_churn_depth_skip != 0 || collect_async_queued != 0)) {
+        LOG_INFO(HW_GPU,
+                 "[TextureChurn] frame={} relocated={} retired={} clear_exact={} depth_skip={} "
+                 "async_gc(queued={} landed={} dropped={})",
+                 frame_tick, rt_churn_relocated, rt_churn_retired, rt_churn_clear_exact,
+                 rt_churn_depth_skip, collect_async_queued, collect_async_landed,
+                 collect_async_dropped);
+    }
 
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
         for (auto& buffer : async_buffers_death_ring) {
@@ -1474,6 +1484,9 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size, bool from_cpu_
         // FlushRegion and Blanket must never set forced_flushed here).
         image.flags &= ~ImageFlagBits::GpuModified;
         DropCollectDownloadsIn(image.cpu_addr, image.guest_size_bytes);
+        if (RelocationShaped(image.info)) {
+            NoteRelocationGuard(image, GuardCpuRead);
+        }
         if (image_read_traps && from_cpu_read) {
             image.info.forced_flushed = true;
         }
@@ -1524,6 +1537,9 @@ std::optional<VideoCore::RasterizerDownloadArea> TextureCache<P>::GetFlushArea(D
     ForEachImageInRegion(cpu_addr, size, [&](ImageId, ImageBase& image) {
         if (False(image.flags & ImageFlagBits::GpuModified)) {
             return;
+        }
+        if (RelocationShaped(image.info)) {
+            NoteRelocationGuard(image, GuardCpuRead);
         }
         if (!area) {
             area.emplace();
@@ -2845,6 +2861,49 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         }
     }
 
+    // EXP43: a cleared render target that drifted off a same-shape predecessor relocates that
+    // image in-place (keeping its VkImage, views, and framebuffers) instead of churning VRAM.
+    const bool rt_churn = RtChurnEnabled();
+    if (rt_churn && target != nullptr && target->clear != nullptr && !join_bad_overlap_ids.empty() &&
+        join_copies_to_do.empty() && join_left_aliased_ids.empty() &&
+        join_right_aliased_ids.empty() && join_ignore_textures.empty()) {
+        if (const ImageId old_id = RelocationCandidate(new_info, gpu_addr, cpu_addr); old_id) {
+            const ImageBase& candidate = slot_images[old_id];
+            const u64 shape_key = RelocationShapeKey(new_info);
+            const auto shape_it = relocation_guarded_shapes.find(shape_key);
+            const bool guarded =
+                (shape_it != relocation_guarded_shapes.end() && shape_it->second != 0) ||
+                relocation_guarded_addresses.contains(gpu_addr) ||
+                relocation_guarded_addresses.contains(candidate.gpu_addr);
+            if (!guarded && IsCreatedByCoveringClear(target, candidate, false)) {
+                RelocateImage(old_id, gpu_addr, cpu_addr);
+                Image& moved = slot_images[old_id];
+                for (const ImageId other_id : join_bad_overlap_ids) {
+                    if (other_id == old_id) {
+                        continue;
+                    }
+                    ImageBase& other = slot_images[other_id];
+                    other.overlapping_images.push_back(old_id);
+                    moved.overlapping_images.push_back(other_id);
+                    if (other.info.resources.levels == 1 && other.info.block.depth == 0 &&
+                        other.overlapping_images.size() > 1) {
+                        other.flags |= ImageFlagBits::BadOverlap;
+                    }
+                    if (moved.info.resources.levels == 1 && moved.info.block.depth == 0 &&
+                        moved.overlapping_images.size() > 1) {
+                        moved.flags |= ImageFlagBits::BadOverlap;
+                    }
+                }
+                ++rt_churn_relocated;
+                return old_id;
+            }
+        }
+        // EXP64: retire old same-address same-format depth predecessors untouched for >= 16 frames.
+        if (target->is_depth_stencil) {
+            RetireSlotPredecessors(new_info, gpu_addr);
+        }
+    }
+
     const ImageId new_image_id = slot_images.insert(runtime, new_info, gpu_addr, cpu_addr);
     Image& new_image = slot_images[new_image_id];
 
@@ -3291,7 +3350,30 @@ ImageViewId TextureCache<P>::FindDepthBuffer() {
     if (gpu_addr == 0) {
         return ImageViewId{};
     }
-    const ImageInfo info(regs.zeta, regs.zeta_size, regs.anti_alias_samples_mode);
+    ImageInfo info(regs.zeta, regs.zeta_size, regs.anti_alias_samples_mode);
+    // EXP68: self-verifying exact scissor width for depth clears whose register width is padded
+    // to a 64-byte pitch boundary while the clear scissor and subsequent draw use the real width.
+    if (render_target_clear == nullptr) {
+        if (const auto it = clear_exact_pending.find(gpu_addr); it != clear_exact_pending.end()) {
+            if (info.size.width != it->second.first || info.size.height != it->second.second) {
+                clear_exact_unsafe.insert(gpu_addr);
+            }
+            clear_exact_pending.erase(it);
+        }
+    } else if (RtChurnEnabled() && regs.clear_surface.Z && regs.clear_control.use_scissor != 0 &&
+               RelocationShaped(info) && !clear_exact_unsafe.contains(gpu_addr)) {
+        const auto& scissor = regs.scissor_test[0];
+        const u32 bytes = VideoCore::Surface::BytesPerBlock(info.format);
+        const u32 scissor_width = scissor.max_x;
+        if (scissor.min_x == 0 && scissor.min_y == 0 && scissor.max_y >= info.size.height &&
+            scissor_width != 0 && scissor_width < info.size.width && bytes != 0 &&
+            Common::AlignUp(scissor_width * bytes, 64U) ==
+                Common::AlignUp(info.size.width * bytes, 64U)) {
+            info.size.width = scissor_width;
+            clear_exact_pending[gpu_addr] = {info.size.width, info.size.height};
+            ++rt_churn_clear_exact;
+        }
+    }
     return FindRenderTargetView(info, gpu_addr, RenderTargetRequest{render_target_clear, true, 0});
 }
 
@@ -3832,15 +3914,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, Frame
         ASSERT_MSG(num_removed_aliases == 1, "Invalid number of removed aliases: {}",
                    num_removed_aliases);
     }
-    for (const ImageId overlap_id : image.overlapping_images) {
-        ImageBase& other_image = slot_images[overlap_id];
-        [[maybe_unused]] const size_t num_removed_overlaps = std::erase_if(
-            other_image.overlapping_images,
-            [image_id](const ImageId other_overlap_id) { return other_overlap_id == image_id; });
-        other_image.CheckBadOverlapState();
-        ASSERT_MSG(num_removed_overlaps == 1, "Invalid number of removed overlapps: {}",
-                   num_removed_overlaps);
-    }
+    DropOverlapLinks(image_id);
     for (const ImageViewId image_view_id : image_view_ids) {
         if (!immediate_delete) {
             sentenced_image_view.Push(std::move(slot_image_views[image_view_id]));
@@ -3889,6 +3963,240 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, Frame
     has_deleted_images = true;
     ++bank_generation; // Views erased: their ids may be reused
     ++view_generation;
+}
+
+template <class P>
+void TextureCache<P>::DropOverlapLinks(ImageId image_id) {
+    ImageBase& image = slot_images[image_id];
+    for (const ImageId overlap_id : image.overlapping_images) {
+        ImageBase& other_image = slot_images[overlap_id];
+        [[maybe_unused]] const size_t num_removed_overlaps = std::erase_if(
+            other_image.overlapping_images,
+            [image_id](const ImageId other_overlap_id) { return other_overlap_id == image_id; });
+        other_image.CheckBadOverlapState();
+        ASSERT_MSG(num_removed_overlaps == 1, "Invalid number of removed overlapps: {}",
+                   num_removed_overlaps);
+    }
+}
+
+template <class P>
+void TextureCache<P>::NoteRelocationGuard(ImageBase& image, RelocationGuard reason) {
+    image.relocation_guard_noted |= reason;
+    relocation_guarded_addresses[image.gpu_addr] |= reason;
+    relocation_guarded_shapes[RelocationShapeKey(image.info)] |= reason;
+}
+
+template <class P>
+void TextureCache<P>::CheckCrossFrameUse(ImageBase& image, bool is_modification, bool invalidate) {
+    if (image.last_write_frame == ~u64{0} || invalidate || image.last_write_frame == frame_tick) {
+        return;
+    }
+    const RelocationGuard reason = is_modification ? GuardLoaded : GuardSampled;
+    if ((image.relocation_guard_noted & reason) == 0 && RelocationShaped(image.info)) {
+        NoteRelocationGuard(image, reason);
+    }
+}
+
+template <class P>
+ImageId TextureCache<P>::RelocationCandidate(const ImageInfo& new_info, GPUVAddr gpu_addr,
+                                             DAddr cpu_addr) {
+    if (!RelocationShaped(new_info)) {
+        return ImageId{};
+    }
+    const auto same_shape = [&new_info](const ImageInfo& info) {
+        return RelocationShaped(info) && info.format == new_info.format &&
+               info.size.width == new_info.size.width &&
+               info.size.height == new_info.size.height &&
+               info.size.depth == new_info.size.depth && info.block == new_info.block &&
+               info.layer_stride == new_info.layer_stride &&
+               info.maybe_unaligned_layer_stride == new_info.maybe_unaligned_layer_stride &&
+               info.tile_width_spacing == new_info.tile_width_spacing &&
+               info.native_tiling == new_info.native_tiling &&
+               info.rescaleable == new_info.rescaleable &&
+               info.downscaleable == new_info.downscaleable &&
+               info.is_sparse == new_info.is_sparse;
+    };
+    ImageId old_id{};
+    for (const ImageId overlap_id : join_bad_overlap_ids) {
+        const ImageBase& overlap = slot_images[overlap_id];
+        if (!same_shape(overlap.info) || overlap.last_write_frame == frame_tick) {
+            continue;
+        }
+        if (!old_id || overlap.modification_tick > slot_images[old_id].modification_tick) {
+            old_id = overlap_id;
+        }
+    }
+    if (!old_id) {
+        return ImageId{};
+    }
+    const ImageBase& old = slot_images[old_id];
+    if (old.info.forced_flushed || old.info.dma_downloaded) {
+        return ImageId{};
+    }
+    constexpr ImageFlagBits excluded =
+        ImageFlagBits::Sparse | ImageFlagBits::Converted | ImageFlagBits::AsynchronousDecode |
+        ImageFlagBits::IsDecoding | ImageFlagBits::Remapped | ImageFlagBits::Alias |
+        ImageFlagBits::CostlyLoad | ImageFlagBits::Rescaled | ImageFlagBits::CollectPending;
+    if (True(old.flags & excluded) || False(old.flags & ImageFlagBits::Registered) ||
+        old.HasScaled() || !old.aliased_images.empty()) {
+        return ImageId{};
+    }
+    const u64 distance =
+        gpu_addr > old.gpu_addr ? gpu_addr - old.gpu_addr : old.gpu_addr - gpu_addr;
+    constexpr DAddr StandInBase = ~(1ULL << 40);
+    if (distance == 0 || distance >= old.guest_size_bytes || cpu_addr >= StandInBase ||
+        old.cpu_addr >= StandInBase) {
+        return ImageId{};
+    }
+    const auto& gpu_pages = *channel_state->gpu_page_table;
+    const auto page = gpu_pages.find(old.gpu_addr >> YUZU_PAGEBITS);
+    if (page == gpu_pages.end() ||
+        std::ranges::find(page->second, old_id) == page->second.end()) {
+        return ImageId{};
+    }
+    if (HasPendingImageDownload(old_id, uncommitted_downloads, committed_downloads)) {
+        return ImageId{};
+    }
+    const auto& regs = maxwell3d->regs;
+    for (u32 index = 0; index < regs.rt_control.count && index < NUM_RT; ++index) {
+        const auto& rt = regs.rt[index];
+        const GPUVAddr address = rt.Address();
+        if (address != 0 && address != gpu_addr && rt.format != Tegra::RenderTargetFormat::NONE &&
+            old.OverlapsGPU(address, 1)) {
+            return ImageId{};
+        }
+    }
+    if (regs.zeta_enable && regs.zeta.Address() != 0 && regs.zeta.Address() != gpu_addr &&
+        old.OverlapsGPU(regs.zeta.Address(), 1)) {
+        return ImageId{};
+    }
+    return old_id;
+}
+
+template <class P>
+void TextureCache<P>::RelocateImage(ImageId image_id, GPUVAddr gpu_addr, DAddr cpu_addr) {
+    Image& image = slot_images[image_id];
+    if (True(image.flags & ImageFlagBits::Tracked)) {
+        UntrackImage(image, image_id);
+    }
+    UnregisterImage(image_id);
+    // RegisterImage below counts AccountedImageSize(image) again.
+    total_used_memory -= (std::min)(total_used_memory, AccountedImageSize(image));
+    DropOverlapLinks(image_id);
+    image.overlapping_images.clear();
+    image.CheckBadOverlapState();
+    if (const auto alloc_it = image_allocs_table.find(image.gpu_addr);
+        alloc_it != image_allocs_table.end()) {
+        const ImageAllocId alloc_id = alloc_it->second;
+        std::vector<ImageId>& alloc_images = slot_image_allocs[alloc_id].images;
+        std::erase(alloc_images, image_id);
+        if (alloc_images.empty()) {
+            image_allocs_table.erase(alloc_it);
+            slot_image_allocs.erase(alloc_id);
+        }
+    }
+    for (const ImageViewId image_view_id : image.image_view_ids) {
+        std::ranges::replace(render_targets.color_buffer_ids, image_view_id, ImageViewId{});
+        if (render_targets.depth_buffer_id == image_view_id) {
+            render_targets.depth_buffer_id = ImageViewId{};
+        }
+    }
+    RemoveImageViewReferences(image.image_view_ids);
+    image.gpu_addr = gpu_addr;
+    image.cpu_addr = cpu_addr;
+    image.cpu_addr_end = cpu_addr + image.guest_size_bytes;
+    for (const ImageViewId image_view_id : image.image_view_ids) {
+        slot_image_views[image_view_id].gpu_addr = gpu_addr;
+    }
+    image.flags &= ~(ImageFlagBits::GpuModified | ImageFlagBits::CpuModified);
+    image.last_write_frame = ~u64{0};
+    image.relocation_guard_noted = 0;
+    ArmQuietPages(image_id, image);
+    TrackImage(image, image_id);
+    RegisterImage(image_id);
+    auto& dirty = maxwell3d->dirty.flags;
+    DrawSplit::WriteFlag(dirty, Dirty::RenderTargets, true, DrawSides::Site::DirtyImageDeleted);
+    DrawSplit::WriteFlag(dirty, Dirty::ZetaBuffer, true, DrawSides::Site::DirtyImageDeleted);
+    for (size_t rt = 0; rt < NUM_RT; ++rt) {
+        DrawSplit::WriteFlag(dirty, Dirty::ColorBuffer0 + rt, true, DrawSides::Site::DirtyImageDeleted);
+    }
+    for (size_t c : active_channel_ids) {
+        auto& channel_info = channel_storage[c];
+        channel_info.graphics_image_table.Invalidate();
+        channel_info.compute_image_table.Invalidate();
+    }
+    ++bank_generation;
+    ++view_generation;
+    has_deleted_images = true;
+}
+
+template <class P>
+u32 TextureCache<P>::RetireSlotPredecessors(const ImageInfo& new_info, GPUVAddr gpu_addr) {
+    if (!RelocationShaped(new_info)) {
+        return 0;
+    }
+    const auto type = VideoCore::Surface::GetFormatType(new_info.format);
+    if (type != VideoCore::Surface::SurfaceType::Depth &&
+        type != VideoCore::Surface::SurfaceType::Stencil &&
+        type != VideoCore::Surface::SurfaceType::DepthStencil) {
+        return 0;
+    }
+    constexpr ImageFlagBits excluded =
+        ImageFlagBits::Sparse | ImageFlagBits::Converted | ImageFlagBits::AsynchronousDecode |
+        ImageFlagBits::IsDecoding | ImageFlagBits::Remapped | ImageFlagBits::CostlyLoad |
+        ImageFlagBits::Rescaled | ImageFlagBits::CollectPending;
+    const auto bound = [this](const ImageBase& image) {
+        return std::ranges::any_of(image.image_view_ids, [this](ImageViewId view) {
+            return render_targets.depth_buffer_id == view ||
+                   std::ranges::find(render_targets.color_buffer_ids, view) !=
+                       render_targets.color_buffer_ids.end();
+        });
+    };
+    constexpr u64 MinAgeFrames = 16;
+    boost::container::small_vector<ImageId, 8> retire;
+    for (const ImageId overlap_id : join_bad_overlap_ids) {
+        const Image& old = slot_images[overlap_id];
+        if (old.gpu_addr != gpu_addr || old.info.format != new_info.format ||
+            !RelocationShaped(old.info) ||
+            (old.info.size.width == new_info.size.width &&
+             old.info.size.height == new_info.size.height)) {
+            continue;
+        }
+        if (True(old.flags & excluded) || False(old.flags & ImageFlagBits::Registered) ||
+            old.HasScaled() || old.last_write_frame == frame_tick ||
+            frame_tick - lru_cache.Tick(old.lru_index) < MinAgeFrames) {
+            continue;
+        }
+        const auto shape_it = relocation_guarded_shapes.find(RelocationShapeKey(old.info));
+        const u8 guard = shape_it != relocation_guarded_shapes.end() ? shape_it->second : 0;
+        constexpr u8 read_later = GuardSampled | GuardCpuRead;
+        if (old.info.forced_flushed || old.info.dma_downloaded ||
+            ((guard | old.relocation_guard_noted) & read_later) != 0) {
+            continue;
+        }
+        if (bound(old) || HasPendingImageDownload(overlap_id, uncommitted_downloads, committed_downloads)) {
+            continue;
+        }
+        retire.push_back(overlap_id);
+    }
+    for (const ImageId old_id : retire) {
+        Image& old = slot_images[old_id];
+        if (True(old.flags & ImageFlagBits::Tracked)) {
+            UntrackImage(old, old_id);
+        }
+        UnregisterImage(old_id);
+        DeleteImage(old_id);
+    }
+    if (!retire.empty()) {
+        join_bad_overlap_ids.erase(
+            std::remove_if(join_bad_overlap_ids.begin(), join_bad_overlap_ids.end(),
+                           [&retire](ImageId id) {
+                               return std::ranges::find(retire, id) != retire.end();
+                           }),
+            join_bad_overlap_ids.end());
+        rt_churn_retired += retire.size();
+    }
+    return static_cast<u32>(retire.size());
 }
 
 template <class P>
@@ -3955,6 +4263,7 @@ void TextureCache<P>::MarkModification(ImageBase& image, ImageId image_id) noexc
     }
     image.flags |= ImageFlagBits::GpuModified;
     image.modification_tick = ++modification_tick;
+    image.last_write_frame = frame_tick;
     if (image_read_traps && !was_modified) [[unlikely]] {
         ArmImageReadTraps(image_id, image);
     }
@@ -4186,6 +4495,7 @@ template <class P>
 void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool invalidate) {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcPrepareImage);
     Image& image = slot_images[image_id];
+    CheckCrossFrameUse(image, is_modification, invalidate);
     if (invalidate) {
         if (True(image.flags & ImageFlagBits::CpuModified)) {
             ArmQuietPages(image_id, image); // docs/draw-path-plan.md 20.1, as in RefreshContents
@@ -4728,7 +5038,15 @@ bool TextureCache<P>::IsCreatedByCoveringClear(const RenderTargetRequest* target
         .layers = static_cast<u32>(info.resources.layers),
         .samples = info.num_samples,
     };
-    const ClearCover::Verdict verdict = ClearCover::Evaluate(*target->clear, ClearCoverArea(), facts);
+    ClearCover::Verdict verdict = ClearCover::Evaluate(*target->clear, ClearCoverArea(), facts);
+    // EXP56: a depth target larger than bound color targets still gets its whole contents
+    // overwritten by a full depth clear whose own scissor reaches the depth target's full area.
+    if (verdict == ClearCover::Verdict::Area && target->is_depth_stencil && RtChurnEnabled() &&
+        ClearCover::Evaluate(*target->clear, ClearCover::Area{facts.width, facts.height}, facts) ==
+            ClearCover::Verdict::Covers) {
+        verdict = ClearCover::Verdict::Covers;
+        ++rt_churn_depth_skip;
+    }
     const bool covers = verdict == ClearCover::Verdict::Covers && !receives_contents;
     if (!stats) {
         return covers;
