@@ -53,6 +53,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/common/thread_budget.h`, `src/common/thread_budget.cpp` | linhas de thread do overlay: registro por nome, giro carimbado nas bordas da espera, fração de CPU por `Take` (porte próprio do `frame_budget` do Fritchii) |
 | `src/common/thread_budget_view.h` | linhas de thread do overlay: amostra → ms por quadro, trabalho = CPU − giro, "limited by", texto do overlay e do `[ThreadBudget]`; puro |
 | `src/common/policy.h` | L4: tipos comuns das políticas (fronteira de aplicação, origem do valor, nível de log); base de `core/policy_registry.h` |
+| `src/common/spin_recursive_mutex.h` | `Common::SpinRecursiveMutex`: mutex recursivo com spin adaptativo curto (MWAITX/pause) antes de fallback em `std::recursive_mutex` para locks quentes de cache |
 
 ### `src/core/`
 
@@ -382,6 +383,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/renderer_vulkan/pipeline_cache_owner.h` | V3.1 item 4 (docs/speed-round.md): quem guarda o cache dos pipelines no Vulkan, pela política `vk_pipeline_cache=auto/app` (`auto`: o driver nos proprietários NVIDIA e AMD), e a linha de log do valor efetivo; ids conferidos por `static_assert` em `vk_pipeline_cache.cpp`; porte próprio do Fritchii `70b39fe1` |
 | `src/video_core/renderer_vulkan/pipeline_key_registers.h` | 18.2 item 1: registradores que `FixedPipelineState::Refresh` lê (terceira tabela suja, flag `Dirty::PipelineKey`) e as entradas que não são registrador |
 | `src/video_core/renderer_vulkan/query_value_copy.h` | The dependency between two copies of query values (inventory 7.5.40 part 2, 7.5-B9): a transfer write that |
+| `src/video_core/renderer_vulkan/vk_side_queue.h`, `src/video_core/renderer_vulkan/vk_side_queue.cpp` | `Vulkan::SideQueue`: fila auxiliar Vulkan dedicada para cópias de read-back assíncronas (`EDEN_READ_SIDE_COPY`) sincronizadas por timeline semaphore fora da fila principal |
 
 ### `src/video_core/texture_cache/`
 
