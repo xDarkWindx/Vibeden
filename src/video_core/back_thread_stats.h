@@ -683,6 +683,7 @@ struct Shared {
     /// Inventory 7.9.37 (P4, 7.9-D25): uniform binds kept by the memo of their slot, and those translated while the memo
     /// was in use. Separate from P2 and P3: the memo only pays when a game binds the same range again on every draw.
     std::atomic<u64> uniform_memo_hits{}, uniform_memo_misses{};
+    u64 uniform_memo_hits_last{}, uniform_memo_misses_last{};
     /// docs/speed-round.md V10.3 item 2: those misses by the first part of the key that differed.
     DrawPathStats::UniformMissCounters uniform_misses;
     /// docs/speed-round.md V10.3 item 4: FlushCaching's accumulator additions by origin, and its batches by origin and
@@ -1115,6 +1116,11 @@ private:
 
 inline void Add(std::atomic<u64>& counter, u64 value) {
     counter.fetch_add(value, std::memory_order_relaxed);
+}
+
+/// Monotonic single-writer increment (plain load+add+store, no LOCK XADD) for counters read via delta.
+inline void AddSingleWriter(std::atomic<u64>& counter, u64 value) noexcept {
+    counter.store(counter.load(std::memory_order_relaxed) + value, std::memory_order_relaxed);
 }
 
 /// D3: one register write applied to the 3D engine, `repeat` when the register already held the value.

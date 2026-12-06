@@ -3540,7 +3540,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         }
     }
     if (BackStats::Enabled()) {
-        RV::CheckCounters::Add(RV::checks.handle_words, slot.capture.Size());
+        RV::CheckCounters::AddSingleWriter(RV::checks.handle_words, slot.capture.Size());
     }
     if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium D4 line (3.38)
         NoteOcclLeanCandidate(*pipeline); // PD2-E5-D1: a posted draw is counted here, by E
@@ -3671,7 +3671,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     const bool took_carried = !posted.pending_carried.Empty();
     if (took_carried) {
         posted.pending_carried.TakeAll(slot.carried);
-        RV::CheckCounters::Add(RV::checks.carried_in_draws, slot.carried.Size());
+        if (BackStats::Enabled()) {
+            RV::CheckCounters::AddSingleWriter(RV::checks.carried_in_draws, slot.carried.Size());
+        }
     } else {
         slot.carried.Clear();
     }
@@ -3688,7 +3690,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
             RV::CheckCounters::Add(RV::checks.mesh_posted_after_index_lookup, 1);
         }
     }
-    RV::CheckCounters::Add(RV::checks.posted, 1);
+    if (BackStats::Enabled()) {
+        RV::CheckCounters::AddSingleWriter(RV::checks.posted, 1);
+    }
     // After the draw on R: the scatter of written storage records into the scheduler, after this packet's draw. PD2-E4-B2:
     // the wait for the render thread it needs happens with no cache lock held (a catch-up first), never under the lock.
     if (scatter) {
@@ -3712,7 +3716,9 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number, bool force_flu
     // Only with nothing posted after this packet (their stamped ticks would complete before their commands are recorded)
     // and E not preparing one (the gate); otherwise held, counted, and a later packet or a catch-up entry submits.
     if (!submit_gate.TryBeginSubmit()) {
-        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::RenderView::CheckCounters::AddSingleWriter(VideoCommon::RenderView::checks.flushes_held, 1);
+        }
         ++draw_counter;
         return;
     }
@@ -3727,7 +3733,9 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number, bool force_flu
             FlushWork();
         }
     } else {
-        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::RenderView::CheckCounters::AddSingleWriter(VideoCommon::RenderView::checks.flushes_held, 1);
+        }
         ++draw_counter;
     }
     submit_gate.EndSubmit();
@@ -4156,7 +4164,9 @@ bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
     op.kind = RV::CarriedKind::ResetCounter;
     op.query.type = static_cast<std::uint16_t>(type);
     CarryOp(op);
-    RV::CheckCounters::Add(RV::checks.posted_resets, 1);
+    if (VideoCommon::BackStats::Enabled()) {
+        RV::CheckCounters::AddSingleWriter(RV::checks.posted_resets, 1);
+    }
     census.Accepted();
     return true;
 }
@@ -4197,7 +4207,9 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
         posted_draws->RecordPendingRenderTargets(*gpu_memory, maxwell3d->regs, slot->number);
     }
     EndPostedPacket(*slot);
-    VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.posted_clears, 1);
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::RenderView::CheckCounters::AddSingleWriter(VideoCommon::RenderView::checks.posted_clears, 1);
+    }
     census.Accepted();
     return true;
 }
@@ -4227,7 +4239,7 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
         return false;
     }
     if (!samples_budget.LastQuerySpentPacket() && VideoCommon::BackStats::Enabled()) {
-        RV::CheckCounters::Add(RV::checks.samples_reports_no_packet, 1);
+        RV::CheckCounters::AddSingleWriter(RV::checks.samples_reports_no_packet, 1);
     }
     // PD2-E5-B1: the value and, with a timestamp, the timestamp after it (query_cache.h CounterReportAt). Marked now, at
     // acceptance: E's later write to the page catches R up first (and drains the carried report) whatever carries it.
@@ -4257,7 +4269,9 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
         // split's front waits up to it (list_cut_render_wait). Not when CarryOp ran it here.
         render_thread->PublishGuestWriteMark(render_thread->Posted() + 1);
     }
-    RV::CheckCounters::Add(RV::checks.posted_queries, 1);
+    if (VideoCommon::BackStats::Enabled()) {
+        RV::CheckCounters::AddSingleWriter(RV::checks.posted_queries, 1);
+    }
     census.Accepted();
     return true;
 }
@@ -8057,11 +8071,11 @@ bool RasterizerVulkan::AccelerateConditionalRendering() {
     const u32 render_mode = static_cast<u32>(regs.render_enable.mode);
     if (VideoCommon::BackStats::Enabled()) { // PD2-E5-A1: one read of the flag per call when the statistics are off
         switch (RV::ClassifyAcrKind(override_mode, render_mode)) {
-        case RV::AcrKind::Override: RV::CheckCounters::Add(RV::checks.acr_override, 1); break;
-        case RV::AcrKind::True: RV::CheckCounters::Add(RV::checks.acr_true, 1); break;
-        case RV::AcrKind::False: RV::CheckCounters::Add(RV::checks.acr_false, 1); break;
-        case RV::AcrKind::Conditional: RV::CheckCounters::Add(RV::checks.acr_conditional, 1); break;
-        case RV::AcrKind::CompareValues: RV::CheckCounters::Add(RV::checks.acr_compare_values, 1); break;
+        case RV::AcrKind::Override: RV::CheckCounters::AddSingleWriter(RV::checks.acr_override, 1); break;
+        case RV::AcrKind::True: RV::CheckCounters::AddSingleWriter(RV::checks.acr_true, 1); break;
+        case RV::AcrKind::False: RV::CheckCounters::AddSingleWriter(RV::checks.acr_false, 1); break;
+        case RV::AcrKind::Conditional: RV::CheckCounters::AddSingleWriter(RV::checks.acr_conditional, 1); break;
+        case RV::AcrKind::CompareValues: RV::CheckCounters::AddSingleWriter(RV::checks.acr_compare_values, 1); break;
         case RV::AcrKind::Unknown: break; // answered by the slow path's default: false
         }
     }
@@ -8071,7 +8085,7 @@ bool RasterizerVulkan::AccelerateConditionalRendering() {
         switch (RV::ClassifyAcr(override_mode, render_mode, hcr_may_be_active)) {
         case RV::AcrPath::FastSkipNoOp:
             if (VideoCommon::BackStats::Enabled()) {
-                RV::CheckCounters::Add(RV::checks.acr_fast_skipped, 1);
+                RV::CheckCounters::AddSingleWriter(RV::checks.acr_fast_skipped, 1);
             }
             return false;
         case RV::AcrPath::FastPostEnd:
@@ -8080,7 +8094,7 @@ bool RasterizerVulkan::AccelerateConditionalRendering() {
                 EndPostedPacket(*slot);
                 hcr_may_be_active = false;
                 if (VideoCommon::BackStats::Enabled()) {
-                    RV::CheckCounters::Add(RV::checks.acr_fast_posted, 1);
+                    RV::CheckCounters::AddSingleWriter(RV::checks.acr_fast_posted, 1);
                 }
                 return false;
             }
@@ -8667,7 +8681,18 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                             return false;
                         }
                         const auto [p_addr, p_size] = PageRange(inline_device, copy_size);
+                        static u64 miss_gpu_written = 0, miss_image = 0, miss_query = 0, miss_total = 0;
+                        const auto note_miss = [&](u64& bucket) {
+                            ++bucket;
+                            const u64 m = ++miss_total;
+                            if (m == 1024 || (m & 0xFFFF) == 0) {
+                                LOG_INFO(Render_Vulkan,
+                                         "[InlineSkip] misses={} (gpu_written={} image={} query={})",
+                                         m, miss_gpu_written, miss_image, miss_query);
+                            }
+                        };
                         if (p_size == 0 || VideoCommon::SessionGpuWrittenPages().Any(p_addr, p_size)) {
+                            note_miss(miss_gpu_written);
                             return false;
                         }
                         const bool has_image =
@@ -8676,9 +8701,17 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
                                       *live_images, *pending_pos, inline_device, copy_size,
                                       render_thread->Played())
                                 : posted_draws->marks.AnyImage(inline_device, copy_size);
-                        if (has_image ||
-                            query_cache.HasActiveQueryInRange(inline_device, copy_size) ||
-                            posted_draws->marks.AnyQuery(inline_device, copy_size)) {
+                        if (has_image) {
+                            note_miss(miss_image);
+                            return false;
+                        }
+                        const bool has_posted_query =
+                            exact_query_flush != ExactQueryFlushMode::Off
+                                ? posted_draws->posted_queries.HasPending(inline_device, copy_size,
+                                                                          render_thread->Played())
+                                : posted_draws->marks.AnyQuery(inline_device, copy_size);
+                        if (query_cache.HasActiveQueryInRange(inline_device, copy_size) || has_posted_query) {
+                            note_miss(miss_query);
                             return false;
                         }
                         need_invalidate = true;
@@ -8805,7 +8838,13 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         }
         VideoCommon::QuietPages* const seg_tex_quiet =
             VideoCommon::SessionOwnerQuietPages(VideoCommon::QuietOwner::Texture);
-        if (classify || seg_tex_quiet == nullptr || !seg_tex_quiet->AllQuiet(seg_device, seg_size)) {
+        const VideoCommon::LiveImagePages* const seg_live_images =
+            VideoCommon::session_page_ledger.LiveImages();
+        const bool skip_texture_write =
+            !classify &&
+            ((seg_tex_quiet != nullptr && seg_tex_quiet->AllQuiet(seg_device, seg_size)) ||
+             (seg_live_images != nullptr && !seg_live_images->Any(seg_device, seg_size)));
+        if (!skip_texture_write) {
             std::scoped_lock lock_texture{texture_cache.mutex};
             const VideoCommon::RenderThread::CacheLockMark lock_texture_mark; // PD2-E4-B2: waits for R check it
             quiet.image = classify && texture_cache.WriteMemoryWouldMark(page_addr, page_size);

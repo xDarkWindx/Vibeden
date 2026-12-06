@@ -1152,8 +1152,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 wide_nulls = Take(shared.wide_compute_storage_nulls);
         const u64 resolve_hits = Take(shared.storage_resolve_memo_hits);
         const u64 resolve_misses = Take(shared.storage_resolve_memo_misses);
-        const u64 uniform_hits = Take(shared.uniform_memo_hits);
-        const u64 uniform_misses = Take(shared.uniform_memo_misses);
+        const auto take_mono = [](const std::atomic<u64>& value, u64& prev) noexcept {
+            const u64 now = value.load(std::memory_order_relaxed);
+            const u64 delta = now >= prev ? now - prev : now;
+            prev = now;
+            return delta;
+        };
+        const u64 uniform_hits = take_mono(shared.uniform_memo_hits, shared.uniform_memo_hits_last);
+        const u64 uniform_misses = take_mono(shared.uniform_memo_misses, shared.uniform_memo_misses_last);
         const auto mismatch_total = [](BindingMemoKind kind) {
             return binding_memo_mismatches[static_cast<size_t>(kind)].load(std::memory_order_relaxed);
         };

@@ -3931,10 +3931,12 @@ struct CheckCounters {
         handle_diffs{};
     std::atomic<std::uint64_t> compared{}, seeds{}, resyncs{}, pairs{}, handle_words{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> forecast{};
-    std::atomic<std::uint64_t> posted{}, played_failed{}, flushes_held{}, e_wait_holding_lock{}, room_catch_ups{},
+    std::atomic<std::uint64_t> posted{}, played_failed{}, e_wait_holding_lock{}, room_catch_ups{},
         scatter_catch_ups{}, waits_without_cap{}, retire_deferred{}, guard_remap_retries{},
         front_catch_ups{};
-    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
+    /// Separate cache line for R-only hot counter so R's MaybeSubmitAfterPlay never false-shares with E's posted draws.
+    alignas(64) std::atomic<std::uint64_t> flushes_held{};
+    alignas(64) std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{};
     std::atomic<std::uint64_t> posted_clears{}, posted_queries{}, posted_resets{}, posted_fragment_barriers{}, samples_budget_refused{},
         samples_drains_posted{};
@@ -3963,9 +3965,21 @@ struct CheckCounters {
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
     }
+    /// Single-writer monotonic increment: compiles to plain load+add+store (no LOCK XADD) while staying
+    /// data-race-free with Take()'s monotonic delta read (works identically alongside Add()).
+    static void AddSingleWriter(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
+        counter.store(counter.load(std::memory_order_relaxed) + value, std::memory_order_relaxed);
+    }
+    CheckSnapshot last_taken{};
     /// The window's values (the must-be-0 totals are not taken).
     [[nodiscard]] CheckSnapshot Take() {
         const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        const auto take_mono = [](const std::atomic<std::uint64_t>& value, std::uint64_t& prev) noexcept {
+            const std::uint64_t now = value.load(std::memory_order_relaxed);
+            const std::uint64_t delta = now >= prev ? now - prev : now;
+            prev = now;
+            return delta;
+        };
         CheckSnapshot s;
         s.word_diffs = word_diffs.load(std::memory_order_relaxed);
         s.flag_diffs = flag_diffs.load(std::memory_order_relaxed);
@@ -3977,14 +3991,14 @@ struct CheckCounters {
         s.seeds = take(seeds);
         s.resyncs = take(resyncs);
         s.pairs = take(pairs);
-        s.handle_words = take(handle_words);
+        s.handle_words = take_mono(handle_words, last_taken.handle_words);
         for (std::size_t i = 0; i < forecast.size(); ++i) {
             s.forecast[i] = take(forecast[i]);
             s.lends[i] = take(lends[i]);
         }
-        s.posted = take(posted);
+        s.posted = take_mono(posted, last_taken.posted);
         s.played_failed = take(played_failed);
-        s.flushes_held = take(flushes_held);
+        s.flushes_held = take_mono(flushes_held, last_taken.flushes_held);
         s.e_wait_holding_lock = e_wait_holding_lock.load(std::memory_order_relaxed);
         s.room_catch_ups = take(room_catch_ups);
         s.scatter_catch_ups = take(scatter_catch_ups);
@@ -3995,19 +4009,19 @@ struct CheckCounters {
         for (std::size_t i = 0; i < catch_up_sites.size(); ++i) {
             s.catch_up_sites[i] = take(catch_up_sites[i]);
         }
-        s.posted_clears = take(posted_clears);
-        s.posted_queries = take(posted_queries);
-        s.posted_resets = take(posted_resets);
+        s.posted_clears = take_mono(posted_clears, last_taken.posted_clears);
+        s.posted_queries = take_mono(posted_queries, last_taken.posted_queries);
+        s.posted_resets = take_mono(posted_resets, last_taken.posted_resets);
         s.posted_fragment_barriers = take(posted_fragment_barriers);
         s.samples_budget_refused = take(samples_budget_refused);
         s.samples_drains_posted = samples_drains_posted.load(std::memory_order_relaxed);
-        s.acr_override = take(acr_override);
-        s.acr_true = take(acr_true);
-        s.acr_false = take(acr_false);
-        s.acr_conditional = take(acr_conditional);
-        s.acr_compare_values = take(acr_compare_values);
-        s.acr_fast_posted = take(acr_fast_posted);
-        s.acr_fast_skipped = take(acr_fast_skipped);
+        s.acr_override = take_mono(acr_override, last_taken.acr_override);
+        s.acr_true = take_mono(acr_true, last_taken.acr_true);
+        s.acr_false = take_mono(acr_false, last_taken.acr_false);
+        s.acr_conditional = take_mono(acr_conditional, last_taken.acr_conditional);
+        s.acr_compare_values = take_mono(acr_compare_values, last_taken.acr_compare_values);
+        s.acr_fast_posted = take_mono(acr_fast_posted, last_taken.acr_fast_posted);
+        s.acr_fast_skipped = take_mono(acr_fast_skipped, last_taken.acr_fast_skipped);
         for (std::size_t i = 0; i < catch_up_sleep_ticks.size(); ++i) {
             s.catch_up_sleep_ticks[i] = take(catch_up_sleep_ticks[i]);
         }
@@ -4038,7 +4052,7 @@ struct CheckCounters {
         s.wfi_sync_target_misses = wfi_sync_target_misses.load(std::memory_order_relaxed);
         s.mesh_posted_after_index_lookup = take(mesh_posted_after_index_lookup);
         s.vertex_lent_after_index_lookup = take(vertex_lent_after_index_lookup);
-        s.carried_in_draws = take(carried_in_draws);
+        s.carried_in_draws = take_mono(carried_in_draws, last_taken.carried_in_draws);
         s.carried_in_clears = take(carried_in_clears);
         s.carried_in_other = take(carried_in_other);
         s.carried_alone = take(carried_alone);
@@ -4048,8 +4062,8 @@ struct CheckCounters {
         s.carried_drained_on_e = take(carried_drained_on_e);
         s.carried_drain_reentries = take(carried_drain_reentries);
         s.sync_view_skipped = take(sync_view_skipped);
-        s.samples_reports_no_packet = take(samples_reports_no_packet);
-        s.exact_flush_clean = take(exact_flush_clean);
+        s.samples_reports_no_packet = take_mono(samples_reports_no_packet, last_taken.samples_reports_no_packet);
+        s.exact_flush_clean = take_mono(exact_flush_clean, last_taken.exact_flush_clean);
         s.exact_flush_uncovered = take(exact_flush_uncovered);
         s.exact_flush_compared = take(exact_flush_compared);
         s.payload_verify_compared = take(payload_verify_compared);

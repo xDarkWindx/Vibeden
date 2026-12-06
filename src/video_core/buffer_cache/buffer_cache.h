@@ -2306,7 +2306,7 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
     const UniformBindMemoValue* const found = use_memo ? memo.Find(key) : nullptr;
     const bool hit = found != nullptr;
     if (use_memo && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
-        BackStats::Add(hit ? BackStats::shared.uniform_memo_hits : BackStats::shared.uniform_memo_misses, 1);
+        BackStats::AddSingleWriter(hit ? BackStats::shared.uniform_memo_hits : BackStats::shared.uniform_memo_misses, 1);
         if (!hit && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                       VideoCommon::BackStatsSelection::Level::Full)) {
             // V10.3 item 2 (docs/speed-round.md): why it missed (V10.7: only for the line that prints it).
@@ -4450,7 +4450,7 @@ Binding BufferCache<P>::GeometryBinding(size_t slot, VideoCommon::GeometryBindin
     const Binding* const kept = geometry_update_memo.Find(slot, key);
     if (kept != nullptr) {
         if (stats) {
-            BackStats::Add(counters.update_hits, 1);
+            BackStats::AddSingleWriter(counters.update_hits, 1);
         }
         // AUD-B1: the wait FindBuffer makes with Accurate fences, which the memo skips (32.53, option b). Declared
         // residue (32.57): this call has no test that kills its removal; msvc-check and the diff's reading prove it.
@@ -4461,7 +4461,7 @@ Binding BufferCache<P>::GeometryBinding(size_t slot, VideoCommon::GeometryBindin
     }
     const Binding computed = compute();
     if (stats) {
-        BackStats::Add(counters.update_misses, 1);
+        BackStats::AddSingleWriter(counters.update_misses, 1);
     }
     // Kept for the buffer set as it is now (the computation may have made a buffer), and only when no mapping change
     // overlapped the translation.
@@ -4500,7 +4500,7 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     const u64 global_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
     if (sync_memo.FastClean(slot, buffer_id.index, binding_epoch, device_addr, size, global_gen)) [[likely]] {
         if (stats) {
-            BackStats::Add(hits, 1);
+            BackStats::AddSingleWriter(hits, 1);
         }
         return;
     }
@@ -4510,13 +4510,13 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
                    .size = size, .dirty_sum = before};
     if (have_before && sync_memo.Clean(slot, key, global_gen)) {
         if (stats) {
-            BackStats::Add(hits, 1);
+            BackStats::AddSingleWriter(hits, 1);
         }
         return;
     }
     SynchronizeBuffer(buffer, device_addr, size);
     if (stats) {
-        BackStats::Add(misses, 1);
+        BackStats::AddSingleWriter(misses, 1);
     }
     // The sync leaves the range without CPU bits; kept when none was set while it ran.
     u64 after = 0;

@@ -231,20 +231,30 @@ enum class SyncStep : std::uint8_t { Hit, Store, Run };
     return have_before && have_after && before == after ? SyncStep::Store : SyncStep::Run;
 }
 
+struct Totals {
+    std::uint64_t update_hits{}, update_misses{}, sync_hits{}, sync_misses{};
+    std::uint64_t storage_sync_hits{}, storage_sync_misses{};
+};
 /// The counters of the "Geometry bind memo" line (relaxed; the binding threads write under the buffer cache mutex).
 struct Counters {
     std::atomic<std::uint64_t> update_hits{}, update_misses{}, sync_hits{}, sync_misses{};
     /// BC-S1: the storage bindings' syncs, apart from the geometry ones.
     std::atomic<std::uint64_t> storage_sync_hits{}, storage_sync_misses{};
-};
-struct Totals {
-    std::uint64_t update_hits{}, update_misses{}, sync_hits{}, sync_misses{};
-    std::uint64_t storage_sync_hits{}, storage_sync_misses{};
+    Totals last_taken{};
 };
 [[nodiscard]] inline Totals Take(Counters& c) {
-    const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
-    return {take(c.update_hits), take(c.update_misses), take(c.sync_hits), take(c.sync_misses),
-            take(c.storage_sync_hits), take(c.storage_sync_misses)};
+    const auto take_mono = [](const std::atomic<std::uint64_t>& value, std::uint64_t& prev) noexcept {
+        const std::uint64_t now = value.load(std::memory_order_relaxed);
+        const std::uint64_t delta = now >= prev ? now - prev : now;
+        prev = now;
+        return delta;
+    };
+    return {take_mono(c.update_hits, c.last_taken.update_hits),
+            take_mono(c.update_misses, c.last_taken.update_misses),
+            take_mono(c.sync_hits, c.last_taken.sync_hits),
+            take_mono(c.sync_misses, c.last_taken.sync_misses),
+            take_mono(c.storage_sync_hits, c.last_taken.storage_sync_hits),
+            take_mono(c.storage_sync_misses, c.last_taken.storage_sync_misses)};
 }
 [[nodiscard]] inline std::string Format(const Totals& t, double seconds) {
     std::ostringstream out;
