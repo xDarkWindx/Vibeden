@@ -441,7 +441,10 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool engine_write)
     if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(device_addr, size)) {
         VideoCommon::GpuWrittenList::NoteCpuOverwrite();
     }
-    const bool was_gpu = IsRegionGpuModified(device_addr, size);
+    // EXP85: sticky GPU-written page bitmap skips gpu_modified_ranges lookup on never-GPU-written pages.
+    const bool never_gpu_written =
+        gpu_written_lists && !VideoCommon::SessionGpuWrittenPages().Any(device_addr, size);
+    const bool was_gpu = !never_gpu_written && IsRegionGpuModified(device_addr, size);
     if (was_gpu) {
         ClearDownload(device_addr, size);
         gpu_modified_ranges.Subtract(device_addr, size);

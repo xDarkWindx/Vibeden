@@ -668,21 +668,38 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
         key_reusable = false;
         return nullptr;
     }
+    const bool collapse_topology =
+        dynamic_features.has_extended_dynamic_state && dynamic_features.has_extended_dynamic_state_2;
+    const u32 effective_topology = static_cast<u32>(FixedPipelineState::KeyTopology(
+        maxwell3d->draw_manager.draw_state.topology, collapse_topology));
     const DrawShortcuts::PipelineKeyReuse reuse{
         .pipeline_valid = key_reusable && current_pipeline != nullptr,
         .same_channel = key_engine == maxwell3d,
         .registers_clean = !maxwell3d->dirty.flags[Dirty::PipelineKey],
         .shaders_clean = previous_hashes == graphics_key.unique_hashes,
-        .topology_same = static_cast<u32>(maxwell3d->draw_manager.draw_state.topology) == key_topology &&
+        .topology_same = effective_topology == key_topology &&
                          static_cast<u32>(maxwell3d->engine_state) == key_engine_state,
         .settings_same = Settings::values.use_squashed_iterated_blend == key_squashed_blend,
     };
+    const bool full_verify = VideoCommon::BackStats::Probes(
+        VideoCommon::BackStatsSelection::Group::Descriptors, VideoCommon::BackStatsSelection::Level::Full);
     if (!DrawShortcuts::MaySkipPipelineKey(reuse)) {
+        // EXP52: when only shader programs changed and all fixed-pipeline state inputs are clean,
+        // graphics_key.state already holds the exact fixed-pipeline state; skip Refresh() and
+        // look up the transition directly.
+        if (!full_verify && reuse.pipeline_valid && reuse.same_channel && reuse.registers_clean &&
+            reuse.topology_same && reuse.settings_same) {
+            if (GraphicsPipeline* const next = current_pipeline->Next(graphics_key);
+                next != nullptr) {
+                current_pipeline = next;
+                return BuiltPipeline(current_pipeline);
+            }
+            return CurrentGraphicsPipelineSlowPath();
+        }
         return LookupCurrentKey();
     }
     GraphicsPipeline* const held{current_pipeline};
-    if (!VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors,
-                                        VideoCommon::BackStatsSelection::Level::Full)) {
+    if (!full_verify) {
         return BuiltPipeline(held);
     }
     // Self-check: the old path runs as well and its result is the one used. The key it builds is the key the shortcut
@@ -708,8 +725,11 @@ GraphicsPipeline* PipelineCache::LookupCurrentKey() {
     // this thread between here and the next draw) would set it again.
     key_reusable = false;
     maxwell3d->dirty.flags[Dirty::PipelineKey] = false;
+    const bool collapse_topology =
+        dynamic_features.has_extended_dynamic_state && dynamic_features.has_extended_dynamic_state_2;
     key_engine = maxwell3d;
-    key_topology = static_cast<u32>(maxwell3d->draw_manager.draw_state.topology);
+    key_topology = static_cast<u32>(FixedPipelineState::KeyTopology(
+        maxwell3d->draw_manager.draw_state.topology, collapse_topology));
     key_engine_state = static_cast<u32>(maxwell3d->engine_state);
     key_squashed_blend = Settings::values.use_squashed_iterated_blend;
     graphics_key.state.Refresh(*maxwell3d, dynamic_features);

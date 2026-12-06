@@ -101,6 +101,16 @@ void RefreshXfbState(VideoCommon::TransformFeedbackState& state, const Maxwell& 
 }
 } // Anonymous namespace
 
+Maxwell::PrimitiveTopology FixedPipelineState::KeyTopology(Maxwell::PrimitiveTopology topology_,
+                                                           bool collapse_class) noexcept {
+    if (!collapse_class) {
+        return topology_;
+    }
+    const size_t idx = static_cast<size_t>(topology_);
+    return idx < TOPOLOGY_CLASS_REPRESENTATIVE_LUT.size() ? TOPOLOGY_CLASS_REPRESENTATIVE_LUT[idx]
+                                                          : topology_;
+}
+
 void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFeatures& features) {
     const Maxwell& regs = maxwell3d.regs;
     const auto topology_ = maxwell3d.draw_manager.draw_state.topology;

@@ -233,9 +233,7 @@ inline thread_local const void* render_of{nullptr};
 /// Pauses before a waiting side sleeps (about the split's 8192 between the front and the back).
 inline constexpr std::uint32_t DefaultSpins = 8192;
 /// The emulator's ring: E2 holds at most one packet; E4's run-ahead window will be bounded by it.
-/// 1024 slots prevents GPUBack from stalling on draw-slot waits while GPURender performs periodic
-/// synchronous handle-table readbacks (e.g. ~700 draws queued during a 3.8 ms stall).
-inline constexpr std::size_t RingCapacity = 1024;
+inline constexpr std::size_t RingCapacity = 256;
 
 /// BC1-B5: a failed carry leaves no valid continuation of the accepted stream.
 inline std::atomic<bool> fatal_halt{false};

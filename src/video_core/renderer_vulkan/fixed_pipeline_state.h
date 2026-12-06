@@ -42,6 +42,9 @@ struct DynamicFeatures {
 
 struct FixedPipelineState {
     static u32 PackComparisonOp(Maxwell::ComparisonOp op) noexcept;
+    static Maxwell::PrimitiveTopology KeyTopology(Maxwell::PrimitiveTopology topology,
+                                                  bool collapse_class) noexcept;
+
     static Maxwell::ComparisonOp UnpackComparisonOp(u32 packed) noexcept;
 
     static u32 PackStencilOp(Maxwell::StencilOp::Op op) noexcept;
