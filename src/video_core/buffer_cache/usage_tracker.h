@@ -61,6 +61,8 @@ public:
             dirty_full_begin = (std::numeric_limits<size_t>::max)();
             dirty_full_end = 0;
         }
+        covered_begin = (std::numeric_limits<size_t>::max)();
+        covered_end = 0;
     }
 
     void Track(u64 offset, u64 size) noexcept {
@@ -79,6 +81,9 @@ public:
         last_size = size;
         const size_t first = static_cast<size_t>(blocks.first_page);
         const size_t last = static_cast<size_t>((std::min<u64>)(blocks.last_page, pages.size() - 1));
+        if (first >= covered_begin && last < covered_end) {
+            return;
+        }
         const u64 first_mask = FirstMask(blocks);
         const u64 last_mask = LastMask(blocks, last);
         if (first == last) {
@@ -212,8 +217,8 @@ private:
         return ((full[word >> 6] >> (word & 63)) & 1) != 0;
     }
 
-    /// Marks the words [begin, end) as whole; nothing when begin >= end.
-    void SetFull(size_t begin, size_t end) noexcept {
+    /// Sets bits [begin, end) directly in `full` without watermark checks.
+    void SetFullRaw(size_t begin, size_t end) noexcept {
         if (begin >= end) {
             return;
         }
@@ -235,6 +240,36 @@ private:
         std::fill(full.begin() + static_cast<std::ptrdiff_t>(first) + 1,
                   full.begin() + static_cast<std::ptrdiff_t>(last), ~u64{0});
         full[last] |= last_mask;
+    }
+
+    /// Marks the words [begin, end) as whole; nothing when begin >= end.
+    /// Uses the contiguous [covered_begin, covered_end) watermark to skip redundant memset fills
+    /// on repeated large storage-buffer bindings within a frame.
+    void SetFull(size_t begin, size_t end) noexcept {
+        if (begin >= end) {
+            return;
+        }
+        if (covered_begin < covered_end) {
+            if (begin >= covered_begin && end <= covered_end) [[likely]] {
+                return;
+            }
+            if (begin <= covered_end && end >= covered_begin) {
+                if (begin < covered_begin) {
+                    SetFullRaw(begin, covered_begin);
+                    covered_begin = begin;
+                }
+                if (end > covered_end) {
+                    SetFullRaw(covered_end, end);
+                    covered_end = end;
+                }
+                return;
+            }
+        }
+        SetFullRaw(begin, end);
+        if (covered_begin >= covered_end || (end - begin) > (covered_end - covered_begin)) {
+            covered_begin = begin;
+            covered_end = end;
+        }
     }
 
     struct Range {
@@ -264,6 +299,9 @@ private:
     size_t dirty_end{};
     size_t dirty_full_begin{(std::numeric_limits<size_t>::max)()};
     size_t dirty_full_end{};
+    /// Largest contiguous [covered_begin, covered_end) range already marked in `full` since Reset.
+    size_t covered_begin{(std::numeric_limits<size_t>::max)()};
+    size_t covered_end{};
 };
 
 } // namespace VideoCommon
