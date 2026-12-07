@@ -457,18 +457,26 @@ void Maxwell3D::ConsumeSinkImpl(Core::System& system) {
     if (!method_sink.empty()) {
         ++view_epoch;
     }
+    const bool full_probes = VideoCommon::BackStats::Probes(
+        VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full);
+    const auto apply_quiet = [&](u32 method, u32 value) {
+        if (!full_probes && regs.reg_array[method] == value && !draw_manager.HasDeferredDraw()) {
+            return;
+        }
+        ProcessDirtyRegisters(method, value);
+    };
     const auto control = shadow_state.shadow_ram_control;
     if (control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter) {
         for (auto [method, value] : method_sink) {
             shadow_state.reg_array[method] = value;
-            ProcessDirtyRegisters(method, value);
+            apply_quiet(method, value);
         }
     } else if (control == Regs::ShadowRamControl::Replay) {
         for (auto [method, value] : method_sink)
-            ProcessDirtyRegisters(method, shadow_state.reg_array[method]);
+            apply_quiet(method, shadow_state.reg_array[method]);
     } else {
         for (auto [method, value] : method_sink)
-            ProcessDirtyRegisters(method, value);
+            apply_quiet(method, value);
     }
     method_sink.clear();
 }
@@ -477,7 +485,13 @@ void Maxwell3D::ApplyQuietMacroWrite(u32 method, u32 value) {
     ++view_epoch; // PD2-SYNC-DIRTY: the render thread's view may differ from the engine from here on
     // CallMethod for a method that executes nothing is these two calls and then ProcessMethodCall, whose switch and the draw
     // manager's find no label for it (src/tests/video_core/front_method_class.cpp pins that every label is executable).
-    ProcessDirtyRegisters(method, ProcessShadowRam(method, value));
+    const u32 resolved = ProcessShadowRam(method, value);
+    if (regs.reg_array[method] == resolved && !draw_manager.HasDeferredDraw() &&
+        !VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
+                                        VideoCommon::BackStatsSelection::Level::Full)) {
+        return;
+    }
+    ProcessDirtyRegisters(method, resolved);
 }
 
 void Maxwell3D::ApplyQuietMacroWrites(std::span<const u64> packed_writes) {
@@ -519,8 +533,8 @@ void Maxwell3D::ApplyQuietMacroWrites(std::span<const u64> packed_writes) {
             if (written != nullptr) [[likely]] {
                 written->Note(method);
             }
+            dirty.SetMethodDirty(method);
         }
-        dirty.SetMethodDirty(method);
     }
 }
 
