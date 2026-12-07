@@ -49,6 +49,12 @@ struct KeplerCompute::FrontQmd {
     u64 table_id{};
     u64 split_starts{};
     std::optional<std::pair<u64, u64>> upload_range;
+    GPUVAddr upload_gpu_addr{};
+    u64 upload_device_addr{};
+    u64 upload_size{};
+    u64 upload_offset{};
+    bool upload_contiguous{};
+    bool upload_patched{};
     bool upload_pending{}; ///< a data word was sent the back may hold for a partial flush (FrontNoteFlush)
 };
 
@@ -800,6 +806,18 @@ std::unordered_map<u64, std::unique_ptr<SharedFrontQmd>>& SharedFrontQmds() {
     return views;
 }
 
+bool FrontQmdUploadPatchEnabled() {
+    static const bool on = [] {
+        const char* val = std::getenv("EDEN_QMD_UPLOAD_PATCH");
+        const bool enabled = val == nullptr || val[0] != '0';
+        LOG_INFO(HW_GPU,
+                 "[FrontQmd] EDEN_QMD_UPLOAD_PATCH={} (patch queued inline QMD overlays from contiguous compute data_upload)",
+                 enabled ? "on" : "off");
+        return enabled;
+    }();
+    return on;
+}
+
 bool FrontQmdGapFixEnabled() {
     static const bool on = [] {
         const char* val = std::getenv("EDEN_QMD_VIEW_GAP_FIX");
@@ -926,6 +944,12 @@ KeplerCompute::FrontQmd& KeplerCompute::FrontQmdOf(VideoCommon::GpuSplit& split,
         q.table_id = tid;
         q.split_starts = starts;
         q.upload_range.reset();
+        q.upload_gpu_addr = 0;
+        q.upload_device_addr = 0;
+        q.upload_size = 0;
+        q.upload_offset = 0;
+        q.upload_contiguous = false;
+        q.upload_patched = false;
         q.upload_pending = false;
     }
     // Retake the back's table once the back ran everything sent (it runs nothing then, and its writes are visible
@@ -958,8 +982,14 @@ void KeplerCompute::FrontNoteFlush(VideoCommon::GpuSplit& split, FrontState& fs,
     send();
     // Upload::State::FlushPartial writes what a partial upload held back, inside the current upload.
     if (q.upload_pending) {
-        view.PlaceUploadRange(q.upload_range, split.CommandCapturePosition());
+        const u64 flush_pos = split.CommandCapturePosition();
+        if (q.upload_patched && q.upload_offset != 0) {
+            view.ExtendUploadOverlays(q.upload_device_addr, q.upload_offset, split.ConsumedNow(), flush_pos);
+        } else {
+            view.PlaceUploadRange(q.upload_range, flush_pos);
+        }
         q.upload_pending = false;
+        q.upload_patched = false;
     }
     view.EndEntry(split.CommandCapturePosition());
 }
@@ -1005,13 +1035,39 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
     if (!signal) {
         if (method == KEPLER_COMPUTE_REG_INDEX(exec_upload)) {
             q.upload_range = UploadDeviceRange(memory_manager, fs.registers.data());
+            Upload::Registers upload;
+            std::memcpy(&upload, fs.registers.data() + KEPLER_COMPUTE_REG_INDEX(upload), sizeof(upload));
+            const bool linear = (fs.registers[KEPLER_COMPUTE_REG_INDEX(exec_upload)] & 1) != 0;
+            const bool packed = linear && (upload.line_count == 1 || upload.dest.pitch == upload.line_length_in);
+            q.upload_gpu_addr = upload.dest.Address();
+            q.upload_contiguous = packed && q.upload_range.has_value();
+            q.upload_device_addr = q.upload_range ? q.upload_range->first : 0;
+            q.upload_size = q.upload_range ? (q.upload_range->second - q.upload_range->first) : 0;
+            q.upload_offset = 0;
+            q.upload_patched = false;
             q.upload_pending = false;
         }
         send();
         const u64 position = split.CommandCapturePosition();
         if (method == KEPLER_COMPUTE_REG_INDEX(data_upload)) {
             // ProcessData writes at the method's last word, or holds the words for a partial flush.
-            view.PlaceUploadRange(q.upload_range, position);
+            const u64 chunk_bytes =
+                q.upload_contiguous && q.upload_offset < q.upload_size
+                    ? (std::min)(static_cast<u64>(words.size()) * sizeof(u32), q.upload_size - q.upload_offset)
+                    : 0;
+            if (FrontQmdUploadPatchEnabled() && chunk_bytes != 0 && chunk_bytes <= 4096) {
+                static const bool lists_fed = Core::Policy::Session().gpu_written_lists_cut;
+                const FrontQmdEnv env{memory_manager, split.ConsumedNow(), lists_fed};
+                const bool overlaid = view.PatchUploadBytes(
+                    env, q.upload_gpu_addr + q.upload_offset, q.upload_device_addr + q.upload_offset,
+                    reinterpret_cast<const u8*>(words.data()), chunk_bytes, position);
+                q.upload_offset += chunk_bytes;
+                q.upload_patched = (q.upload_offset == chunk_bytes) ? overlaid : (q.upload_patched && overlaid);
+            } else {
+                q.upload_contiguous = false;
+                q.upload_patched = false;
+                view.PlaceUploadRange(q.upload_range, position);
+            }
             q.upload_pending = true;
         } else if (inline_mapped) {
             if (const auto device = memory_manager.GpuToCpuAddress(inline_address)) {

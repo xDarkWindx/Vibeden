@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <vector>
 
@@ -150,6 +151,115 @@ public:
             PlaceWrite(range->first, range->second - range->first, position);
         } else {
             PlaceUnplaced(position);
+        }
+    }
+    /// Patches `size` uploaded bytes at linear contiguous (`gpu_addr`, `device_addr`) into any matching queued
+    /// inline QMD overlays (or creates an overlay from guest memory when no unrun write sits ahead of the granule
+    /// and its page is not GPU-written). Keeps `inline_writes` strictly sorted by ring `position`.
+    template <class Env>
+    bool PatchUploadBytes(const Env& env, Address gpu_addr, std::uint64_t device_addr, const std::uint8_t* data,
+                          std::uint64_t size, std::uint64_t position) {
+        if (size == 0) {
+            return true;
+        }
+        if ((gpu_addr & (sizeof(Descriptor) - 1)) != (device_addr & (sizeof(Descriptor) - 1))) {
+            PlaceWrite(device_addr, size, position);
+            return false;
+        }
+        const std::uint64_t consumed = env.Consumed();
+        bool all_overlaid = true;
+        std::uint64_t offset = 0;
+        while (offset < size) {
+            const std::uint64_t cur_dev = device_addr + offset;
+            const std::uint64_t gran_dev = cur_dev & ~std::uint64_t{sizeof(Descriptor) - 1};
+            const std::uint64_t in_gran = cur_dev - gran_dev;
+            const std::uint64_t chunk = (std::min)(size - offset, std::uint64_t{sizeof(Descriptor)} - in_gran);
+            const Address gran_gpu = gpu_addr + offset - in_gran;
+            const std::uint64_t old_target = Target(gran_dev >> GranuleBits, consumed);
+
+            const InlineWrite* found = nullptr;
+            bool found_is_newest = false;
+            const std::size_t count = (std::min)(inline_count, inline_writes.size());
+            for (std::size_t i = 1; i <= count; ++i) {
+                const InlineWrite& written = inline_writes[(inline_count - i) % inline_writes.size()];
+                if (written.position <= consumed) {
+                    break;
+                }
+                if (written.device == gran_dev) {
+                    if (written.position == old_target) {
+                        found = &written;
+                        found_is_newest = (i == 1);
+                    }
+                    break;
+                }
+            }
+            if (found != nullptr) {
+                if (found_is_newest) {
+                    InlineWrite& newest = inline_writes[(inline_count - 1) % inline_writes.size()];
+                    std::memcpy(reinterpret_cast<std::uint8_t*>(newest.qmd.data()) + in_gran, data + offset,
+                                static_cast<std::size_t>(chunk));
+                    newest.position = position;
+                    PlaceWrite(gran_dev, sizeof(Descriptor), position);
+                } else {
+                    Descriptor patched = found->qmd;
+                    std::memcpy(reinterpret_cast<std::uint8_t*>(patched.data()) + in_gran, data + offset,
+                                static_cast<std::size_t>(chunk));
+                    PlaceInline(gran_dev, patched, position);
+                }
+            } else if (old_target <= consumed && env.Readable(gran_dev) && env.Mapped(gran_gpu, sizeof(Descriptor))) {
+                Descriptor qmd{};
+                if (in_gran != 0 || chunk != sizeof(Descriptor)) {
+                    env.Read(gran_gpu, qmd);
+                }
+                std::memcpy(reinterpret_cast<std::uint8_t*>(qmd.data()) + in_gran, data + offset,
+                            static_cast<std::size_t>(chunk));
+                PlaceInline(gran_dev, qmd, position);
+            } else {
+                PlaceWrite(gran_dev, sizeof(Descriptor), position);
+                all_overlaid = false;
+            }
+            offset += chunk;
+        }
+        return all_overlaid;
+    }
+    /// Advances any active inline QMD overlays overlapping `[device_addr, device_addr + size)` to `position`
+    /// when a deferred partial upload flushes to guest memory at `position` (keeping overlays live past flush).
+    void ExtendUploadOverlays(std::uint64_t device_addr, std::uint64_t size, std::uint64_t consumed,
+                              std::uint64_t position) {
+        if (size == 0) {
+            return;
+        }
+        const std::uint64_t first_gran = device_addr & ~std::uint64_t{sizeof(Descriptor) - 1};
+        const std::uint64_t last_gran = (device_addr + size - 1) & ~std::uint64_t{sizeof(Descriptor) - 1};
+        for (std::uint64_t gran = first_gran; gran <= last_gran; gran += sizeof(Descriptor)) {
+            const std::uint64_t old_target = Target(gran >> GranuleBits, consumed);
+            const InlineWrite* found = nullptr;
+            bool found_is_newest = false;
+            const std::size_t count = (std::min)(inline_count, inline_writes.size());
+            for (std::size_t i = 1; i <= count; ++i) {
+                const InlineWrite& written = inline_writes[(inline_count - i) % inline_writes.size()];
+                if (written.position <= consumed) {
+                    break;
+                }
+                if (written.device == gran) {
+                    if (written.position == old_target) {
+                        found = &written;
+                        found_is_newest = (i == 1);
+                    }
+                    break;
+                }
+            }
+            if (found != nullptr) {
+                if (found_is_newest) {
+                    inline_writes[(inline_count - 1) % inline_writes.size()].position = position;
+                    PlaceWrite(gran, sizeof(Descriptor), position);
+                } else {
+                    const Descriptor copy = found->qmd;
+                    PlaceInline(gran, copy, position);
+                }
+            } else {
+                PlaceWrite(gran, sizeof(Descriptor), position);
+            }
         }
     }
 
@@ -307,7 +417,7 @@ private:
     std::uint64_t known_end{};
     std::uint64_t last_unplaced{};
     std::array<Cell, std::size_t{1} << SlotBits> cells{};
-    std::array<InlineWrite, 64> inline_writes{};
+    std::array<InlineWrite, 128> inline_writes{};
     std::size_t inline_count{};
     std::optional<std::pair<std::uint64_t, std::uint64_t>> upload_range;
     std::vector<Release> releases;
