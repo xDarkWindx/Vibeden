@@ -165,7 +165,11 @@ inline void FillDynamic(Table& table, u8 flag, const DynamicFeatures& features) 
     PKD_REG(alpha_test_ref);
     PKD_REG(mandated_early_z);
     PKD_REG(zeta_enable);
-    PKD_REG(zeta.format); // Refresh reads zeta.format only (not address)
+    // Whole zeta and rt structures, as in Fill: Refresh reads only their format words, but with the format words alone
+    // the EXP52/55 shortcut kept a stale color_formats[0] (NONE against the register's format) on the PC AMD (RX,
+    // EDS2, dynamic vertex input) and Fortune's Weave lost its sun light and shadows (bisected to aee35175). Which write
+    // reaches the format without its own word raising the flag is not found yet; the writes of the other words do.
+    PKD_REG(zeta);
     PKD_REG(window_origin);
     PKD_REG(provoking_vertex);
     PKD_REG(conservative_raster_enable);
@@ -176,12 +180,7 @@ inline void FillDynamic(Table& table, u8 flag, const DynamicFeatures& features) 
     PKD_REG(transform_feedback);
     PKD_REG(stream_out_layout);
 
-    // Per-slot format word of each render target (skip address/width/height/tile_mode).
-    constexpr std::size_t rt_words = sizeof(Maxwell3D::Regs::RenderTargetConfig) / sizeof(u32);
-    constexpr std::size_t rt_format_base = MAXWELL3D_REG_INDEX(rt[0].format);
-    for (std::size_t i = 0; i < Maxwell3D::Regs::NumRenderTargets; ++i) {
-        table[rt_format_base + i * rt_words] = flag;
-    }
+    PKD_REG(rt); // whole structures: see zeta above
 
     // Per-slot swizzle word of each viewport transform (skip scale_x/y/z and translate_x/y/z).
     constexpr std::size_t vp_words = sizeof(Maxwell3D::Regs::ViewportTransform) / sizeof(u32);
