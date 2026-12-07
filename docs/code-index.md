@@ -357,6 +357,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/host_shaders/convert_abgr8_to_x8d24.frag` | A8B8G8R8_UNORM -> X8_D24_UNORM (bytes 0 to 2 as the 24 depth bits), ported from Frizti/Fritchii 4f5c531 |
 | `src/video_core/host_shaders/convert_x8d24_to_abgr8.frag` | X8_D24_UNORM -> A8B8G8R8_UNORM, the inverse, ported from Frizti/Fritchii 4f5c531 |
 | `src/video_core/host_shaders/queries_segment_sum.comp` | version 450 |
+| `src/video_core/host_shaders/vulkan_occl_flag.frag` | Early-fragment-tests BDA occlusion flag writer (`EDEN_OCCL_FLAG`) |
 
 ### `src/video_core/list_diag/`
 

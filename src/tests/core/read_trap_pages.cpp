@@ -1982,10 +1982,12 @@ TEST_CASE("GR2 source contracts: TextureCache image completion, RasterizerVulkan
     const std::string mark_cached_body =
         ExtractBetween(mem_source, "void RasterizerMarkRegionCached(u64 vaddr, u64 size, bool cached) {",
                        "void ClearReadTrapPages(u64 first, u64 end) {");
-    const std::size_t uncache_block = mark_cached_body.find("if (!cached) {");
+    const std::size_t uncache_block = mark_cached_body.find("u64 uncached_first = num_pages;");
     REQUIRE(uncache_block != std::string::npos);
-    const std::size_t clear_call = mark_cached_body.find("ClearReadTrapPages(first_page, first_page + num_pages);", uncache_block);
-    const std::size_t rw_protect = mark_cached_body.find("Common::MemoryPermission::Read | Common::MemoryPermission::Write", uncache_block);
+    const std::size_t clear_call =
+        mark_cached_body.find("ClearReadTrapPages(clear_first, clear_first + clear_count);", uncache_block);
+    const std::size_t rw_protect =
+        mark_cached_body.find("Common::MemoryPermission::Read | Common::MemoryPermission::Write", uncache_block);
     REQUIRE(clear_call != std::string::npos);
     REQUIRE(rw_protect != std::string::npos);
     CHECK(clear_call < rw_protect);
@@ -2013,8 +2015,8 @@ TEST_CASE("GR2 source contracts: TextureCache image completion, RasterizerVulkan
 
     // 5. Selective recache never transiently grants Read to an already-armed page.
     const std::size_t recache_guard = mark_cached_body.find("if (ReadTraps::ReprotectAfterCache(");
-    const std::size_t recache_traps = mark_cached_body.find("ProtectCachedRegionWithTraps(vaddr, size, perm);");
-    const std::size_t recache_direct = mark_cached_body.find("host_buffer->Protect(vaddr, size, perm);");
+    const std::size_t recache_traps = mark_cached_body.find("ProtectCachedRegionWithTraps(protect_vaddr, protect_size, perm);");
+    const std::size_t recache_direct = mark_cached_body.find("host_buffer->Protect(protect_vaddr, protect_size, perm);");
     REQUIRE(recache_guard != std::string::npos);
     REQUIRE(recache_traps != std::string::npos);
     REQUIRE(recache_direct != std::string::npos);
