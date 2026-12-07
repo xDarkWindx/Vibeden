@@ -6,12 +6,17 @@
 
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include "common/container/unordered_map.h"
 #include <utility>
+#include <vector>
 
 #include "common/assert.h"
 #include "common/bit_field.h"
@@ -187,6 +192,80 @@ public:
     [[nodiscard]] bool HasActiveQueryInRange(DAddr addr, u64 size) const noexcept;
 
 protected:
+    /// O(1) bitmask-indexed page table for cached queries within a single 4 KiB device page.
+    /// Avoids O(N) hash-table scans in IterateCache/FlushRegion when hundreds of occlusion
+    /// queries share one page while keeping exact support for arbitrary unaligned offsets.
+    struct QueryPageTable {
+        static_assert(Core::DEVICE_PAGESIZE == 4096, "QueryPageTable assumes 4 KiB device pages");
+        static constexpr u32 AlignedWords = 1024;
+        static constexpr u32 MaskChunks = AlignedWords / 64;
+        using Entry = std::pair<u32, QueryLocation>;
+        using iterator = Entry*;
+
+        std::array<u64, MaskChunks> aligned_mask{};
+        std::unique_ptr<std::array<Entry, AlignedWords>> aligned_entries;
+        std::vector<Entry> unaligned;
+
+        [[nodiscard]] iterator end() noexcept {
+            return nullptr;
+        }
+
+        [[nodiscard]] iterator find(u32 offset) noexcept {
+            if ((offset & 3U) == 0 && offset < Core::DEVICE_PAGESIZE) [[likely]] {
+                const u32 idx = offset >> 2;
+                if (aligned_entries && ((aligned_mask[idx >> 6] >> (idx & 63U)) & 1ULL) != 0) {
+                    return &(*aligned_entries)[idx];
+                }
+                return nullptr;
+            }
+            for (auto& entry : unaligned) {
+                if (entry.first == offset) {
+                    return &entry;
+                }
+            }
+            return nullptr;
+        }
+
+        void insert_or_assign(u32 offset, QueryLocation loc) {
+            if ((offset & 3U) == 0 && offset < Core::DEVICE_PAGESIZE) [[likely]] {
+                if (!aligned_entries) [[unlikely]] {
+                    aligned_entries = std::make_unique<std::array<Entry, AlignedWords>>();
+                }
+                const u32 idx = offset >> 2;
+                (*aligned_entries)[idx] = {offset, loc};
+                aligned_mask[idx >> 6] |= u64{1} << (idx & 63U);
+                return;
+            }
+            for (auto& entry : unaligned) {
+                if (entry.first == offset) {
+                    entry.second = loc;
+                    return;
+                }
+            }
+            unaligned.emplace_back(offset, loc);
+        }
+
+        void erase(iterator it) noexcept {
+            if (it == nullptr) {
+                return;
+            }
+            const u32 offset = it->first;
+            if ((offset & 3U) == 0 && offset < Core::DEVICE_PAGESIZE && aligned_entries) [[likely]] {
+                const u32 idx = offset >> 2;
+                if (it == &(*aligned_entries)[idx]) [[likely]] {
+                    aligned_mask[idx >> 6] &= ~(u64{1} << (idx & 63U));
+                    return;
+                }
+            }
+            for (auto iter = unaligned.begin(); iter != unaligned.end(); ++iter) {
+                if (&(*iter) == it) {
+                    unaligned.erase(iter);
+                    return;
+                }
+            }
+        }
+    };
+
     template <bool remove_from_cache, typename Func>
     void IterateCache(VAddr addr, std::size_t size, Func&& func) {
         // invoke_result_t: the struct itself (invoke_result) never equals bool, so no callback stopped the walk
@@ -203,39 +282,97 @@ protected:
             QueryPublication::CachePageRange(addr_begin, size, Core::DEVICE_PAGEBITS);
         std::scoped_lock lock(cache_mutex);
         for (u64 page = page_begin; page <= page_end; ++page) {
+            const auto it = cached_queries.find(page);
+            if (it == std::end(cached_queries)) {
+                continue;
+            }
             const u64 page_start = page << Core::DEVICE_PAGEBITS;
+            // Every report spans at most kLongReportBytes (16 bytes), so only offsets in
+            // [min_off, max_off) can possibly overlap [addr_begin, addr_end).
+            constexpr u64 max_span_minus_1 = QueryPublication::kLongReportBytes - 1;
+            const u32 min_off = addr_begin > page_start + max_span_minus_1
+                                    ? static_cast<u32>((std::min<u64>)(Core::DEVICE_PAGESIZE,
+                                                                       addr_begin - page_start - max_span_minus_1))
+                                    : 0U;
+            const u32 max_off =
+                addr_end > page_start
+                    ? static_cast<u32>((std::min<u64>)(Core::DEVICE_PAGESIZE, addr_end - page_start))
+                    : 0U;
+            if (min_off >= max_off) {
+                continue;
+            }
             const auto in_range = [this, page_start, addr_begin, addr_end](
                                       const u32 query_offset, const QueryLocation location) {
                 return QueryPublication::ReportOverlaps(
                     page_start + query_offset, QueryHasTimestamp(location), addr_begin, addr_end);
             };
-            const auto& it = cached_queries.find(page);
-            if (it == std::end(cached_queries)) {
-                continue;
-            }
             auto& contents = it->second;
-            for (auto& query : contents) {
-                if (!in_range(query.first, query.second)) {
-                    continue;
-                }
-                if constexpr (RETURNS_BOOL) {
-                    if (func(query.second)) {
-                        return;
+            if (contents.aligned_entries) [[likely]] {
+                const u32 first_word = (min_off + 3U) >> 2;
+                const u32 end_word = (max_off + 3U) >> 2;
+                if (first_word < end_word) {
+                    const u32 first_chunk = first_word >> 6;
+                    const u32 last_chunk = (end_word - 1U) >> 6;
+                    for (u32 chunk = first_chunk; chunk <= last_chunk; ++chunk) {
+                        u64 mask = contents.aligned_mask[chunk];
+                        if (chunk == first_chunk) {
+                            mask &= (~u64{0}) << (first_word & 63U);
+                        }
+                        if (chunk == last_chunk) {
+                            const u32 rem = end_word & 63U;
+                            if (rem != 0) {
+                                mask &= (u64{1} << rem) - 1U;
+                            }
+                        }
+                        while (mask != 0) {
+                            const u32 bit = static_cast<u32>(std::countr_zero(mask));
+                            mask &= mask - 1U;
+                            const u32 word_idx = (chunk << 6) | bit;
+                            auto& query = (*contents.aligned_entries)[word_idx];
+                            if (!in_range(query.first, query.second)) {
+                                continue;
+                            }
+                            const QueryLocation loc = query.second;
+                            if constexpr (remove_from_cache) {
+                                contents.aligned_mask[chunk] &= ~(u64{1} << bit);
+                            }
+                            if constexpr (RETURNS_BOOL) {
+                                if (func(loc)) {
+                                    return;
+                                }
+                            } else {
+                                func(loc);
+                            }
+                        }
                     }
-                } else {
-                    func(query.second);
                 }
             }
-            if constexpr (remove_from_cache) {
-                const auto in_range2 = [&](const auto& pair) {
-                    return in_range(pair.first, pair.second);
-                };
-                erase_if(contents, in_range2);
+            if (!contents.unaligned.empty()) [[unlikely]] {
+                for (size_t i = 0; i < contents.unaligned.size();) {
+                    auto& query = contents.unaligned[i];
+                    if (!in_range(query.first, query.second)) {
+                        ++i;
+                        continue;
+                    }
+                    const QueryLocation loc = query.second;
+                    if constexpr (remove_from_cache) {
+                        contents.unaligned.erase(contents.unaligned.begin() + static_cast<std::ptrdiff_t>(i));
+                    } else {
+                        ++i;
+                    }
+                    if constexpr (RETURNS_BOOL) {
+                        if (func(loc)) {
+                            return;
+                        }
+                    } else {
+                        func(loc);
+                    }
+                }
             }
         }
     }
 
-    using ContentCache = ::Common::unordered_map<u64, ::Common::unordered_map<u32, QueryLocation>>;
+    using ContentCache = ::Common::unordered_map<u64, QueryPageTable>;
 
     void InvalidateQuery(QueryLocation location);
     bool QueryHasTimestamp(QueryLocation location) const;
@@ -261,7 +398,7 @@ protected:
     void FinishCounterReport(bool is_synced, Streamer* streamer, Query* query_base, QueryLocation query_location,
                              u8* pointer, u8* pointer_timestamp, u64 early_page, u32 early_offset);
 
-    ::Common::unordered_map<u64, ::Common::unordered_map<u32, QueryLocation>> cached_queries;
+    ::Common::unordered_map<u64, QueryPageTable> cached_queries;
     std::mutex cache_mutex;
 
     struct QueryCacheBaseImpl;

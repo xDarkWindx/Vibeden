@@ -118,6 +118,13 @@ struct Maxwell3D::BackMacroState {
     TuringMacroInterpreter interpreter;
     VideoCommon::MacroOnBack::EscapeLog escapes;
     VideoCommon::MacroOnBack::BackRecord record;
+    struct BackHleEntry {
+        u32 start{};
+        NativeMacroHle::Id id{NativeMacroHle::Id::None};
+        bool known{};
+    };
+    u64 hle_generation{~u64{0}};
+    std::array<BackHleEntry, 8> hle_cache{};
 };
 
 /// The ring payload of a back-run call; DeferWords packs the call's write set, then its parameters, after it.
@@ -1824,7 +1831,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             if (NativeMacroHle::Run(hle_id, ctx)) {
                 ++fs.hle_hits;
                 const u64 total = fs.hle_hits + fs.hle_declined + fs.hle_unmatched;
-                if (total == 100000 || total - fs.hle_last_logged >= 1000000) [[unlikely]] {
+                if (total == 100000 || total - fs.hle_last_logged >= 25000000) [[unlikely]] {
                     fs.hle_last_logged = total;
                     LOG_INFO(HW_GPU, "[NativeMacroHle] hits={} declined={} unmatched={}",
                              fs.hle_hits, fs.hle_declined, fs.hle_unmatched);
@@ -2119,8 +2126,76 @@ void Maxwell3D::RunOnBack(Core::System& system, BackMacroState& back, u32 start,
         return ok;
     };
     const MemoryReadView memory_read{memory_read_fn};
+    static const int back_hle_mode = [] {
+        const char* const env = std::getenv("EDEN_NATIVE_MACRO_HLE");
+        return env != nullptr ? std::atoi(env) : 1;
+    }();
+    NativeMacroHle::Id back_hle_id = NativeMacroHle::Id::None;
+    if (back_hle_mode == 1) {
+        if (back.hle_generation != back.generation) [[unlikely]] {
+            back.hle_generation = back.generation;
+            back.hle_cache = {};
+        }
+        bool found_slot = false;
+        for (const auto& e : back.hle_cache) {
+            if (e.known && e.start == start) {
+                back_hle_id = e.id;
+                found_slot = true;
+                break;
+            }
+        }
+        if (!found_slot) [[unlikely]] {
+            const u64 hash = NativeMacroHle::HashMacro(back.code, start);
+            const auto* const found = NativeMacroHle::Find(hash);
+            back_hle_id = found != nullptr ? found->id : NativeMacroHle::Id::None;
+            for (auto& e : back.hle_cache) {
+                if (!e.known) {
+                    e = {start, back_hle_id, true};
+                    break;
+                }
+            }
+        }
+    }
     const auto result = [&] {
         const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's, as CallMacroMethod's
+        if (back_hle_id != NativeMacroHle::Id::None) [[likely]] {
+            static_assert(sizeof(back.interpreter.dram) == NativeMacroHle::DataRamWords * sizeof(u32));
+            struct BackHleContext {
+                std::span<const u32> params;
+                u32* dram;
+                const decltype(emit)& emit_fn;
+                const MemoryReadView& read_mem;
+                const char* error{nullptr};
+
+                [[nodiscard]] u32 Count() const noexcept {
+                    return static_cast<u32>(params.size());
+                }
+                [[nodiscard]] u32 Param(u32 i) const noexcept {
+                    return params[i];
+                }
+                [[nodiscard]] u32* Dram() const noexcept {
+                    return dram;
+                }
+                void Emit(u32 m, u32 v) {
+                    if (!emit_fn(m, v) && error == nullptr) {
+                        error = "unsupported emitted method";
+                    }
+                }
+                [[nodiscard]] bool ReadMemory(u64 address, std::span<u32> words) const {
+                    return static_cast<bool>(read_mem) && read_mem(address, words);
+                }
+                void Fail(const char* msg) noexcept {
+                    if (error == nullptr) {
+                        error = msg;
+                    }
+                }
+            } ctx{parameters, back.interpreter.dram.data(), emit, memory_read};
+            if (NativeMacroHle::Run(back_hle_id, ctx)) {
+                return TuringMacroInterpreter::Result{
+                    ctx.error == nullptr, start, parameters.size(),
+                    ctx.error != nullptr ? std::string_view{ctx.error} : std::string_view{}};
+            }
+        }
 #ifdef ARCHITECTURE_x86_64
         if (TuringMacroJitEnabled()) {
             if (!back.jit) {
