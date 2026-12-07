@@ -455,6 +455,10 @@ public:
     }
 
     /// An already-held cache mutex does not prevent a core from publishing a new claim.
+    [[nodiscard]] bool HasInFlightClaims() const noexcept {
+        return states->HasInFlightClaims();
+    }
+
     void FoldPendingClaims() {
         const auto target = states->ClaimedEpoch();
         if (target == folded_epoch) [[likely]] {

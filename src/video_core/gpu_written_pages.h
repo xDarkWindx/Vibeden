@@ -34,6 +34,8 @@ public:
     static constexpr std::uint64_t AddressBits = 34;
     static constexpr std::uint64_t Pages = std::uint64_t{1} << (AddressBits - PageBits);
     static constexpr std::size_t Words = static_cast<std::size_t>(Pages / 64);
+    static constexpr std::size_t SummaryWords = Words / 64;
+    static constexpr std::size_t SuperSummaryWords = SummaryWords / 64;
 
     /// Marks every page [address, address + size) touches. Past the address space: the pages up to its end. Returns
     /// the words of the bitmap read (15.9 item 1, statistics). `order` is the order of the read-modify-write that sets a
@@ -51,14 +53,42 @@ public:
         const std::uint64_t end = address + size - 1;
         // An end that wraps around the 64-bit range marks up to the end of the space.
         const std::uint64_t last = end < address ? Pages - 1 : (std::min)(end >> PageBits, Pages - 1);
-        // A word at a time: a storage binding of many MiB covers thousands of pages.
+        // A word at a time, skipping already-full 256 KiB words and 16 MiB superblocks via L1-resident summaries.
         for (std::uint64_t page = first; page <= last;) {
-            const std::uint64_t first_bit = page % 64;
+            const std::uint64_t first_bit = page & 63;
+            const std::size_t word_idx = static_cast<std::size_t>(page >> 6);
+            if (first_bit == 0) {
+                const std::uint64_t remaining = last - page + 1;
+                if (remaining >= 4096 && (word_idx & 63) == 0) {
+                    const std::size_t sum_idx = word_idx >> 6;
+                    if (((super_summary[sum_idx >> 6] >> (sum_idx & 63)) & 1) != 0) {
+                        read += 64;
+                        page += 4096;
+                        continue;
+                    }
+                }
+                if (remaining >= 64) {
+                    if (((summary[word_idx >> 6] >> (word_idx & 63)) & 1) != 0) {
+                        ++read;
+                        page += 64;
+                        continue;
+                    }
+                }
+            } else if (((summary[word_idx >> 6] >> (word_idx & 63)) & 1) != 0) {
+                const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);
+                ++read;
+                page += bits;
+                continue;
+            }
             const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);
             const std::uint64_t mask = (bits == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1) << first_bit;
-            auto& word = words[static_cast<std::size_t>(page / 64)];
-            if ((word.load(std::memory_order_relaxed) & mask) != mask) {
-                word.fetch_or(mask, order);
+            auto& word = words[word_idx];
+            std::uint64_t cur = word.load(std::memory_order_relaxed);
+            if ((cur & mask) != mask) {
+                cur = word.fetch_or(mask, order) | mask;
+            }
+            if (cur == ~std::uint64_t{0}) {
+                SetSummaryFull(word_idx);
             }
             ++read;
             page += bits;
@@ -176,9 +206,11 @@ public:
             const std::uint64_t first_bit = page % 64;
             const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);
             const std::uint64_t mask = RunMask(first_bit, bits);
-            auto& word = words[static_cast<std::size_t>(page / 64)];
+            const std::size_t word_idx = static_cast<std::size_t>(page / 64);
+            auto& word = words[word_idx];
             if ((word.load(std::memory_order_relaxed) & mask) != 0) {
                 word.fetch_and(~mask, std::memory_order_relaxed);
+                ClearSummaryFull(word_idx);
             }
             read += 1;
             page += bits;
@@ -190,12 +222,16 @@ public:
     /// aligned like these). `index` past the bitmap is ignored.
     void MarkWord(std::size_t index, std::uint64_t mask) {
         if (index < Words && mask != 0) {
-            words[index].fetch_or(mask, std::memory_order_relaxed);
+            const std::uint64_t after = words[index].fetch_or(mask, std::memory_order_relaxed) | mask;
+            if (after == ~std::uint64_t{0}) {
+                SetSummaryFull(index);
+            }
         }
     }
     void UnmarkWord(std::size_t index, std::uint64_t mask) {
         if (index < Words && mask != 0) {
             words[index].fetch_and(~mask, std::memory_order_relaxed);
+            ClearSummaryFull(index);
         }
     }
 
@@ -204,6 +240,8 @@ public:
         for (auto& word : words) {
             word.store(0, std::memory_order_relaxed);
         }
+        summary.fill(0);
+        super_summary.fill(0);
     }
 
     /// The raw word, for tests.
@@ -217,7 +255,25 @@ private:
         return (~std::uint64_t{0} >> (64 - bits)) << first_bit; // bits is 1..64
     }
 
+    void SetSummaryFull(std::size_t word_idx) noexcept {
+        const std::size_t sum_idx = word_idx >> 6;
+        const std::uint64_t next = summary[sum_idx] | (std::uint64_t{1} << (word_idx & 63));
+        summary[sum_idx] = next;
+        if (next == ~std::uint64_t{0}) {
+            super_summary[sum_idx >> 6] |= std::uint64_t{1} << (sum_idx & 63);
+        }
+    }
+
+    void ClearSummaryFull(std::size_t word_idx) noexcept {
+        const std::size_t sum_idx = word_idx >> 6;
+        summary[sum_idx] &= ~(std::uint64_t{1} << (word_idx & 63));
+        super_summary[sum_idx >> 6] &= ~(std::uint64_t{1} << (sum_idx & 63));
+    }
+
     std::array<std::atomic<std::uint64_t>, Words> words{};
+    // Writer-private exact all-1s summaries (8 KiB + 128 B): a set bit guarantees every underlying page bit is 1.
+    std::array<std::uint64_t, SummaryWords> summary{};
+    std::array<std::uint64_t, SuperSummaryWords> super_summary{};
 };
 
 /// 15.9 item 1 and 15.13 step 2: the ranges (address, size) a sticky, idempotent set (the bits above, the provenance of

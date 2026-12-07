@@ -2369,7 +2369,15 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
         .gpu_addr = gpu_addr,
         .size = size,
     };
-    const UniformBindMemoValue* const found = use_memo ? memo.Find(key) : nullptr;
+    const UniformBindMemoValue* found = use_memo ? memo.Find(key) : nullptr;
+    UniformBindMemoValue global_found_val{};
+    if (!found && use_memo) {
+        if (const auto* g = uniform_bind_global_memo.Find(key.address_space, generation, binding_epoch, gpu_addr, size)) {
+            global_found_val = UniformBindMemoValue{g->device_addr, g->buffer_id};
+            memo.Store(key, global_found_val);
+            found = &global_found_val;
+        }
+    }
     const bool hit = found != nullptr;
     if (use_memo && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::AddSingleWriter(hit ? BackStats::shared.uniform_memo_hits : BackStats::shared.uniform_memo_misses, 1);
@@ -2441,6 +2449,10 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
     };
     if (use_memo) {
         memo.Store(key, UniformBindMemoValue{*device_addr, BufferId{}});
+        if (VideoCommon::MapGeneration::Stable(generation) && gpu_memory->CommandMapGeneration() == generation) {
+            uniform_bind_global_memo.Store(key.address_space, generation, binding_epoch, gpu_addr, size, *device_addr,
+                                           BufferId{});
+        }
     } else {
         memo.Clear();
     }
@@ -3185,6 +3197,42 @@ void BufferCache<P>::BindHostVertexBuffers() {
     if (use_optimized_vertex_buffers) {
         auto& flags = maxwell3d->dirty.flags;
         u32 enabled_mask = enabled_vertex_buffers_mask;
+        if (enabled_mask == 0) {
+            return;
+        }
+        const bool um_probes = VideoCommon::BackStats::UnifiedMemoryProbes();
+        bool vbs_pre_clean = false;
+        u64 cur_dirty_gen = ~u64{0};
+        if (!Settings::IsGPULevelHigh() && !um_probes) [[likely]] {
+            const bool in_flight = write_keeper ? write_keeper->HasInFlightClaims() : false;
+            if (write_keeper) {
+                write_keeper->FoldPendingClaims();
+            }
+            cur_dirty_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
+            vbs_pre_clean = !in_flight && vb_clean_channel == channel_state && vb_clean_mask == enabled_mask &&
+                            vb_clean_dirty_gen == cur_dirty_gen && vb_clean_binding_epoch == binding_epoch &&
+                            vb_clean_frame_tick == frame_tick;
+            if (vbs_pre_clean) {
+                u32 scan = enabled_mask;
+                bool any_dirty = false;
+                while (scan != 0) {
+                    const u32 idx = std::countr_zero(scan);
+                    scan &= (scan - 1);
+                    if (DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + idx)) {
+                        any_dirty = true;
+                        break;
+                    }
+                }
+                if (!any_dirty) {
+                    if (VideoCommon::BackStats::Enabled()) {
+                        VideoCommon::BackStats::AddSingleWriter(
+                            VideoCommon::BackStats::shared.geometry_bind_memo.sync_hits,
+                            static_cast<u64>(std::popcount(enabled_mask)));
+                    }
+                    return;
+                }
+            }
+        }
         // Default-initialize instead of aggregate `{}` to avoid zeroing 1 KiB of static_vector storage per draw.
         HostBindings<Buffer> bindings;
         u32 last_index = (std::numeric_limits<u32>::max)();
@@ -3205,14 +3253,25 @@ void BufferCache<P>::BindHostVertexBuffers() {
         while (enabled_mask != 0) {
             const u32 index = std::countr_zero(enabled_mask);
             enabled_mask &= (enabled_mask - 1);
+            const bool is_dirty = DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + index);
+            if (vbs_pre_clean && !is_dirty) {
+                if (VideoCommon::BackStats::Enabled()) {
+                    VideoCommon::BackStats::AddSingleWriter(
+                        VideoCommon::BackStats::shared.geometry_bind_memo.sync_hits, 1);
+                }
+                flush_bindings();
+                continue;
+            }
             const Binding& binding = VertexBufferSlot(index);
             Buffer& buffer = slot_buffers[binding.buffer_id];
             TouchBuffer(buffer, binding.buffer_id);
             SynchronizeGeometry(index, buffer, binding.buffer_id, binding.device_addr, binding.size);
             // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: every enabled vertex buffer, each draw.
-            NoteUnifiedMemoryBinding(VideoCommon::UnifiedMemory::Kind::Vertex, binding.buffer_id != NULL_BUFFER_ID,
-                                     binding.device_addr, binding.size);
-            if (!DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + index)) {
+            if (um_probes) [[unlikely]] {
+                NoteUnifiedMemoryBinding(VideoCommon::UnifiedMemory::Kind::Vertex, binding.buffer_id != NULL_BUFFER_ID,
+                                         binding.device_addr, binding.size);
+            }
+            if (!is_dirty) {
                 flush_bindings();
                 continue;
             }
@@ -3233,6 +3292,16 @@ void BufferCache<P>::BindHostVertexBuffers() {
             last_index = index;
         }
         flush_bindings();
+        if (!Settings::IsGPULevelHigh() && !um_probes) [[likely]] {
+            const bool in_flight_after = write_keeper ? write_keeper->HasInFlightClaims() : false;
+            if (!in_flight_after) {
+                vb_clean_channel = channel_state;
+                vb_clean_mask = enabled_vertex_buffers_mask;
+                vb_clean_dirty_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
+                vb_clean_binding_epoch = binding_epoch;
+                vb_clean_frame_tick = frame_tick;
+            }
+        }
     } else {
         HostBindings<typename P::Buffer> host_bindings;
         bool any_valid{false};
@@ -3400,9 +3469,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         has_host_buffer, offset, alignment, size, channel_state->uniform_buffer_skip_cache_size,
         [&] { return UniformMaybeGpuModified(device_addr, size); }, IS_OPENGL);
     // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: the binding as this draw uses it, before the paths split.
-    NoteUnifiedMemoryBinding(use_fast_buffer ? VideoCommon::UnifiedMemory::Kind::FastUniform
-                                             : VideoCommon::UnifiedMemory::Kind::CachedUniform,
-                             has_host_buffer, device_addr, size);
+    if (VideoCommon::BackStats::UnifiedMemoryProbes()) [[unlikely]] {
+        NoteUnifiedMemoryBinding(use_fast_buffer ? VideoCommon::UnifiedMemory::Kind::FastUniform
+                                                 : VideoCommon::UnifiedMemory::Kind::CachedUniform,
+                                 has_host_buffer, device_addr, size);
+    }
     if (use_fast_buffer) {
         if constexpr (IS_OPENGL) {
             if (runtime.HasFastBufferSubData()) {
@@ -4709,6 +4780,8 @@ void BufferCache<P>::UpdateUniformBuffers(size_t stage) {
                 if (k.epoch == epoch_before && v.device_addr == binding.device_addr &&
                     k.size == binding.size) {
                     v.buffer_id = binding.buffer_id;
+                    uniform_bind_global_memo.PatchBufferId(k.address_space, k.generation, k.epoch, k.gpu_addr, k.size,
+                                                           binding.device_addr, binding.buffer_id);
                     return true;
                 }
                 return false;
@@ -4828,7 +4901,8 @@ void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u3
         quiet->Arm(device_addr, size);
     }
     gpu_modified_ranges.Add(device_addr, size);
-    QueueDownload(device_addr, size);
+    // write_keeper->Revoke(device_addr, size) already ran above; avoid a second 2048-page scan inside QueueDownload.
+    QueueDownload(device_addr, size, false);
     NoteGpuWrite(device_addr, size);
     // LW-2 (32.42): a compute dispatch's or a DMA's write is a producer (its copy follows); a draw's is not.
     NoteListPageBufferMutation(device_addr, size,
@@ -4964,27 +5038,56 @@ u64 BufferCache<P>::SnapshotGpuWrittenLists(u64 epoch, VideoCommon::GpuWrittenLi
     const bool any_served = ServeListPagesFromCopies();
     // docs/gpu-produced-data-plan.md 15.59 (LW-1): what is still dirty over every known list page, not only the entry's,
     // so that the next entries of this cut find their bytes in the snapshot.
-    gpu_written_registry.ForEachListRun([&](u64 begin, u64 end) {
-        if (!any_served) {
-            downloaded_bytes += DownloadMemory(begin, end - begin);
-            return;
-        }
-        // The run without its served pages, joined (as many downloads as gaps between served pages).
-        constexpr u64 page_size = VideoCommon::ListPageCopies::PageSize;
-        u64 from = begin;
-        for (u64 page_addr = begin & ~(page_size - 1); page_addr < end; page_addr += page_size) {
-            if (!IsListPageServed(page_addr / page_size)) {
-                continue;
+    // Batch every unserved list run into ONE staging copy and ONE runtime.Finish() instead of one Finish() per run.
+    if constexpr (USE_MEMORY_MAPS) {
+        ReadCopies copies;
+        gpu_written_registry.ForEachListRun([&](u64 begin, u64 end) {
+            if (!any_served) {
+                downloaded_bytes += CollectReadCopies(begin, end - begin, copies);
+                return;
             }
-            if (from < page_addr) {
-                downloaded_bytes += DownloadMemory(from, page_addr - from);
+            // The run without its served pages, joined (as many downloads as gaps between served pages).
+            constexpr u64 page_size = VideoCommon::ListPageCopies::PageSize;
+            u64 from = begin;
+            for (u64 page_addr = begin & ~(page_size - 1); page_addr < end; page_addr += page_size) {
+                if (!IsListPageServed(page_addr / page_size)) {
+                    continue;
+                }
+                if (from < page_addr) {
+                    downloaded_bytes += CollectReadCopies(from, page_addr - from, copies);
+                }
+                from = (std::min)(end, page_addr + page_size);
             }
-            from = (std::min)(end, page_addr + page_size);
+            if (from < end) {
+                downloaded_bytes += CollectReadCopies(from, end - from, copies);
+            }
+        });
+        if (!copies.copies.empty()) {
+            LandReadCopies(copies);
         }
-        if (from < end) {
-            downloaded_bytes += DownloadMemory(from, end - from);
-        }
-    });
+    } else {
+        gpu_written_registry.ForEachListRun([&](u64 begin, u64 end) {
+            if (!any_served) {
+                downloaded_bytes += DownloadMemory(begin, end - begin);
+                return;
+            }
+            // The run without its served pages, joined (as many downloads as gaps between served pages).
+            constexpr u64 page_size = VideoCommon::ListPageCopies::PageSize;
+            u64 from = begin;
+            for (u64 page_addr = begin & ~(page_size - 1); page_addr < end; page_addr += page_size) {
+                if (!IsListPageServed(page_addr / page_size)) {
+                    continue;
+                }
+                if (from < page_addr) {
+                    downloaded_bytes += DownloadMemory(from, page_addr - from);
+                }
+                from = (std::min)(end, page_addr + page_size);
+            }
+            if (from < end) {
+                downloaded_bytes += DownloadMemory(from, end - from);
+            }
+        });
+    }
     // Under the lock, as every bump of the generation: a CPU write over GPU words after this moves it.
     const u64 generation = VideoCommon::GpuWrittenList::CpuOverwriteGeneration();
     snapshot.Build(

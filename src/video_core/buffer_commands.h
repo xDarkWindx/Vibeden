@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <initializer_list>
 #include <span>
@@ -213,34 +214,54 @@ private:
         commands.push_back(command);
     }
     void ReservePayload(std::size_t words) {
-        if (payload.size() + words > payload.capacity()) {
+        if (payload.size() + words > payload.capacity()) [[unlikely]] {
             ++grows;
+            const std::size_t doubled = payload.capacity() * 2;
+            const std::size_t needed = payload.size() + words;
+            payload.reserve(doubled > needed ? doubled : needed);
         }
     }
     void PutCopies(Command& command, std::span<const Copy> copies) {
         command.count = static_cast<std::uint32_t>(copies.size());
-        command.payload = static_cast<std::uint32_t>(payload.size());
-        ReservePayload(copies.size() * 3);
+        const std::size_t base = payload.size();
+        command.payload = static_cast<std::uint32_t>(base);
+        const std::size_t words = copies.size() * 3;
+        if (words == 0) {
+            return;
+        }
+        ReservePayload(words);
+        payload.resize(base + words);
+        std::uint64_t* dst = payload.data() + base;
         for (const Copy& copy : copies) {
-            payload.push_back(copy.src_offset);
-            payload.push_back(copy.dst_offset);
-            payload.push_back(copy.size);
+            *dst++ = copy.src_offset;
+            *dst++ = copy.dst_offset;
+            *dst++ = copy.size;
         }
     }
     void PutArrays(Command& command, std::span<const std::uint64_t> buffers,
                    std::initializer_list<std::span<const std::uint64_t>> rest) {
         for (const auto& array : rest) {
-            if (array.size() != buffers.size()) {
+            if (array.size() != buffers.size()) [[unlikely]] {
                 // A binding without its offset (or size, stride) would replay garbage: refuse, loudly.
                 throw std::invalid_argument("BufferCommands: binding arrays of different lengths");
             }
         }
-        command.count = static_cast<std::uint32_t>(buffers.size());
-        command.payload = static_cast<std::uint32_t>(payload.size());
-        ReservePayload(buffers.size() * (1 + rest.size()));
-        payload.insert(payload.end(), buffers.begin(), buffers.end());
+        const std::size_t count = buffers.size();
+        command.count = static_cast<std::uint32_t>(count);
+        const std::size_t base = payload.size();
+        command.payload = static_cast<std::uint32_t>(base);
+        if (count == 0) {
+            return;
+        }
+        const std::size_t total = count * (1 + rest.size());
+        ReservePayload(total);
+        payload.resize(base + total);
+        std::uint64_t* dst = payload.data() + base;
+        std::memcpy(dst, buffers.data(), count * sizeof(std::uint64_t));
+        dst += count;
         for (const auto& array : rest) {
-            payload.insert(payload.end(), array.begin(), array.end());
+            std::memcpy(dst, array.data(), count * sizeof(std::uint64_t));
+            dst += count;
         }
     }
 

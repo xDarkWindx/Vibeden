@@ -1545,7 +1545,7 @@ private:
 
     /// Queues the parts of a GPU write to [addr, addr + size) that are copied back at the next
     /// fence.
-    void QueueDownload(DAddr addr, u64 size) {
+    void QueueDownload(DAddr addr, u64 size, bool revoke_write_keeper = true) {
         if (size == 0) {
             return;
         }
@@ -1561,7 +1561,7 @@ private:
                 ++write_tick_head;
             }
         }
-        if (write_keeper) {
+        if (revoke_write_keeper && write_keeper) {
             // BW3: a page receiving a queued download must immediately leave Clean/Quiet.
             write_keeper->Revoke(addr, size);
         }
@@ -1950,6 +1950,115 @@ private:
                           NUM_GRAPHICS_UNIFORM_BUFFERS>,
                NUM_STAGES>
         uniform_bind_memo{};
+    /// Compact 16 KiB 2-way global uniform bind memo (256 sets x 2 ways x 32 B = 1 cache line/set).
+    /// O(1) lazy stamp invalidation on (address_space, generation, binding_epoch) changes.
+    struct UniformBindGlobalMemo {
+        static constexpr size_t NumSets = 256;
+        struct Entry {
+            GPUVAddr gpu_addr{};
+            DAddr device_addr{};
+            u32 size{};
+            BufferId buffer_id{};
+            u32 stamp{};
+            u32 pad{};
+        };
+        static_assert(sizeof(Entry) == 32);
+        struct alignas(64) Set {
+            Entry ways[2]{};
+        };
+        static_assert(sizeof(Set) == 64);
+
+        std::array<Set, NumSets> sets{};
+        size_t active_as{static_cast<size_t>(-1)};
+        u64 active_gen{~u64{0}};
+        u64 active_epoch{~u64{0}};
+        u32 current_stamp{1};
+
+        static size_t SetIndex(GPUVAddr gpu_addr, u32 size) noexcept {
+            const u64 h = (gpu_addr >> 8) ^ (gpu_addr >> 18) ^ (u64{size} * 0x9E3779B97F4A7C15ULL);
+            return static_cast<size_t>(h & (NumSets - 1));
+        }
+
+        void SyncContext(size_t as_id, u64 gen, u64 epoch) noexcept {
+            if (active_as == as_id && active_gen == gen && active_epoch == epoch) [[likely]] {
+                return;
+            }
+            active_as = as_id;
+            active_gen = gen;
+            active_epoch = epoch;
+            if (++current_stamp == 0) [[unlikely]] {
+                for (auto& set : sets) {
+                    set.ways[0].stamp = 0;
+                    set.ways[1].stamp = 0;
+                }
+                current_stamp = 1;
+            }
+        }
+
+        [[nodiscard]] const Entry* Find(size_t as_id, u64 gen, u64 epoch, GPUVAddr gpu_addr, u32 size) noexcept {
+            SyncContext(as_id, gen, epoch);
+            auto& w = sets[SetIndex(gpu_addr, size)].ways;
+            const u32 st = current_stamp;
+            if (w[0].stamp == st && w[0].gpu_addr == gpu_addr && w[0].size == size) [[likely]] {
+                return &w[0];
+            }
+            if (w[1].stamp == st && w[1].gpu_addr == gpu_addr && w[1].size == size) {
+                std::swap(w[0], w[1]);
+                return &w[0];
+            }
+            return nullptr;
+        }
+
+        void Store(size_t as_id, u64 gen, u64 epoch, GPUVAddr gpu_addr, u32 size, DAddr device_addr,
+                   BufferId buffer_id) noexcept {
+            SyncContext(as_id, gen, epoch);
+            auto& w = sets[SetIndex(gpu_addr, size)].ways;
+            const u32 st = current_stamp;
+            if (w[0].stamp == st && w[0].gpu_addr == gpu_addr && w[0].size == size) {
+                w[0].device_addr = device_addr;
+                w[0].buffer_id = buffer_id;
+                return;
+            }
+            if (w[1].stamp == st && w[1].gpu_addr == gpu_addr && w[1].size == size) {
+                w[1].device_addr = device_addr;
+                w[1].buffer_id = buffer_id;
+                std::swap(w[0], w[1]);
+                return;
+            }
+            w[1] = w[0];
+            w[0] = Entry{
+                .gpu_addr = gpu_addr,
+                .device_addr = device_addr,
+                .size = size,
+                .buffer_id = buffer_id,
+                .stamp = st,
+                .pad = 0,
+            };
+        }
+
+        void PatchBufferId(size_t as_id, u64 gen, u64 epoch, GPUVAddr gpu_addr, u32 size, DAddr device_addr,
+                           BufferId buffer_id) noexcept {
+            if (active_as != as_id || active_gen != gen || active_epoch != epoch) {
+                return;
+            }
+            auto& w = sets[SetIndex(gpu_addr, size)].ways;
+            const u32 st = current_stamp;
+            for (auto& e : w) {
+                if (e.stamp == st && e.gpu_addr == gpu_addr && e.size == size && e.device_addr == device_addr) {
+                    e.buffer_id = buffer_id;
+                    return;
+                }
+            }
+        }
+    };
+    UniformBindGlobalMemo uniform_bind_global_memo{};
+    /// Per-draw vertex-buffer clean-skip state: when no dirty VB flag is set and none of these changed,
+    /// all enabled VBs were already touched on this frame_tick and synced at this dirty_gen/binding_epoch.
+    const ChannelInfo* vb_clean_channel{};
+    u32 vb_clean_mask{};
+    u64 vb_clean_dirty_gen{~u64{0}};
+    u64 vb_clean_binding_epoch{~u64{0}};
+    u64 vb_clean_frame_tick{~u64{0}};
     /// Inventory 7.9.37 (P3): the buffer the last resolution of each storage position found when it found a single
     /// range (no segments). Row NUM_STAGES is compute (7.9.50: NUM_COMPUTE_STORAGE_BUFFERS wide, graphics as before).
     std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey, BufferId, 4>,
