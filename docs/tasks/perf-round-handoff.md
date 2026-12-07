@@ -9,6 +9,9 @@ Metas da rodada: **Ocarina ≥ 60 FPS (`~16,7 ms`)** ou **FE ≥ 50 FPS (`~20,0 
 
 ## 1. Estado Atual Estável (Pronto na `dev` e Implantado)
 
+- **Atualização (rodada seguinte, `dev` em `3e281d55`, implantado):** `27d55981` política `feedback_barrier=written` (padrão novo): draw que amostra a profundidade ligada só fecha o render pass se o pass escreveu profundidade/estêncil desde o início. Ocarina `40,4 → ~51,4 FPS` (mesmo build, 2ª execução), `>40 ms` `0–3/min`; FE sem mudança. A/B em Bananza e Pokopia devido antes do `main`. Diagnósticos novos: `EDEN_GPU_TIME=1` e `EDEN_RP_BREAKS=1` (`docs/tools.md`).
+- **Gargalo atual:** `GPUBack` (Ocarina ~17,6–18,6 ms/quadro, ~96% ocupado, perfil plano: `TryPostDraw` ~39%, `BindHostGraphicsUniformBuffer` 8–10%, compute ~13%). FE: GPU 70,7% ocupada, `GPUBack` 78%, 9.224 dispatches/s e 8.215 render passes/s; o FE não está limitado pela GPU.
+
 - **HEAD estável:** `643f13e7` (código do emulador em `d36def89`, Wave 21A; `+2` commits só de testes/índice: `11be9f84`, `643f13e7`).
 - **Binário implantado:** `E:\EmuRoms\Emuladores\Vibeden\vibeden.exe` (`d36def8932`, 100% limpo).
 - **Verificações verdes no HEAD:**
@@ -50,6 +53,10 @@ Metas da rodada: **Ocarina ≥ 60 FPS (`~16,7 ms`)** ou **FE ≥ 50 FPS (`~20,0 
 | `EDEN_FLUSH_DRAWS=4096` | Ocarina caiu `40,89 → 36,87 FPS` | Mata sobreposição CPU/GPU; manter `NATIVE_FLUSH_DRAWS = 128`. |
 | `download_lots=positional` / `render_marks=ledger` | FE caiu `43,43 → 40,59 FPS` / `+1,5 ms/fr` em `Back` | Overhead maior que o ganho. |
 | `vk_scheduler` worker spin > 0 (`227d0bab`) | Sem ganho / contenção SMT | Revertido para `0 µs`. |
+| `EDEN_DISPATCH_BARRIER=off` (teto: sem barreira antes de dispatch) | FE `42,2/41,7` contra `42,0 FPS` na mesma sessão | A GPU não limita o FE; cortar barreiras de GPU não move o quadro. |
+| `EDEN_WFI_LAZY` (pular barreira de WFI sem escrita pendente) | Só 14% dos WFIs evitáveis | Sem ganho mensurável. |
+| `posted_dispatch=on` (+ `compute_sides=split`) | Ocarina para de apresentar quadros após ~1:26 | Trava; beco em `docs/status.md`. |
+| Pausa do laço próprio do JIT, cerca adiantada, `LIST_END_LAZY`, `GPU_CEIL`, `HELD_TRACKED` | Sem ganho ≥ 1 ms | Descartados (experimentos de `getenv`). |
 | `RingCapacity = 1024` (Wave 5D) / `InlineSkip` ramo `locked-clean` (Wave 5H) / `EDEN_GPU_PIN_MODE=1` | Regressões de `1,3–2,1 FPS` | Mantido `RingCapacity=256`, apenas `InlineSkip` lock-free, e `gpu_thread_placement=pin`. |
 
 ---
@@ -80,7 +87,7 @@ Perfis salvos: Ocarina (`steps/4326/output.txt`, `GPU 88,5%`, `CPUCore_0 59,6%` 
    - `EXP85` (`InlineSkipsCaches`, `fritchii-v65/src/video_core/renderer_vulkan/vk_rasterizer.cpp:10544`): pular `buffer_cache.mutex` e `CatchUpRender` em `AccelerateInlineToMemory` para páginas nunca marcadas GPU-written (`12.273/s` inline caught-up no Ocarina; `3.870/s` no FE).
    - `EXP88` (`WriteReachesBuffers`, `fritchii-v65/src/video_core/buffer_cache/buffer_cache_base.h:285`): pular `buffer_cache.mutex` em `InnerInvalidation`/`WriteMemory` quando nenhuma página do intervalo saiu do estado CPU-modified ou foi escrita pela GPU.
 3. **Atacar os 3 maiores ganhos do Ocarina vs Fritchii (`40,9 → 53+ FPS`):**
-   - **Read back (`710,7 ms/s`!):** `125/s` leituras que dão flush esperando **`5,69 ms` cada** (`host GPU = 4,93 ms`, `85/s` pegando early copy em voo). Investigar `EXP86` (espelhos lock-free de leitura em `fritchii-v65/src/video_core/buffer_cache/buffer_cache_base.h:846`) e por que `host GPU` leva `4,93 ms` (WFI `4.296/s` + `RecordDispatchBarrier` `5.523/s` + `238` imagens criadas/s).
+   - **Read back (`710,7 ms/s`!):** `125/s` leituras que dão flush esperando **`5,69 ms` cada** (`host GPU = 4,93 ms`, `85/s` pegando early copy em voo). Investigar `EXP86` (espelhos lock-free de leitura em `fritchii-v65/src/video_core/buffer_cache/buffer_cache_base.h:846`) e por que `host GPU` leva `4,93 ms` (WFI `4.296/s` + `RecordDispatchBarrier` `5.523/s` + `238` imagens criadas/s; barreiras de WFI e dispatch já testadas sem ganho, seção 3).
    - **Split drains (`234 ms/s`, `143/s`, `5,7 ms/fr` no Front):** `semaphore acquire 104/s (190,5 ms/s)`, `equal acquires not met com alvo já publicado = 538/s`. Comparar `fritchii-v65` `EXP12=4/5/6` (`puller.cpp:719`) e `EXP13=4`.
    - **Churn de texturas no Ocarina (`238` criadas/s, `202` deletadas/s, `bad-overlap` `331 MiB/s`, `clear 4,0%`):** descobrir por que `[TextureChurn]` logou `relocated=0 retired=0 clear_exact=0 depth_skip=0` mesmo com `EDEN_TC_RT_CHURN=1`.
 4. **Atacar `GPUBack` e `CPUCore_0` no FE (`43,3 → 50 FPS`, faltam `~3 ms`):**
