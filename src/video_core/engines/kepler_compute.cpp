@@ -116,10 +116,12 @@ struct ListCallContext {
     LI::SlotTable& slot_table;
     VideoCommon::GpuSplit& split;
     VideoCore::RasterizerInterface* rasterizer;
-    EngineInterface* engine;
+    KeplerCompute* engine;
+    void* front_state;
     std::array<u32, 0x1000>& front_registers;
     std::array<u32, 0x1000>& engine_registers; ///< Written directly once the split stopped
     const EmitFunc& emit;
+    void (*send_owed)(KeplerCompute*, VideoCommon::GpuSplit&, void*, u32);
 
     void Emit(u32 method, u32 value) const {
         emit(method, value);
@@ -144,9 +146,7 @@ struct ListCallContext {
     }
     void SendOwed(u32 placeholder) const {
         // Right after the data word's write in the ring: the back flushed the word already (DefersPartialFlush).
-        split.DeferUnranged([compute = static_cast<KeplerCompute*>(engine), placeholder] {
-            compute->LandListWord(placeholder);
-        });
+        send_owed(engine, split, front_state, placeholder);
     }
 };
 
@@ -970,6 +970,29 @@ KeplerCompute::FrontQmd& KeplerCompute::FrontQmdOf(VideoCommon::GpuSplit& split,
     return q;
 }
 
+void KeplerCompute::FrontSendOwed(VideoCommon::GpuSplit& split, FrontState& fs, u32 placeholder) {
+    const auto land = [this, placeholder] { LandListWord(placeholder); };
+    if (!split.AllReleaseNotes()) {
+        split.DeferUnranged(land);
+        return;
+    }
+    FrontQmd& q = FrontQmdOf(split, fs);
+    auto& view = *q.view;
+    if (FrontQmdGapFixEnabled()) {
+        const auto ranges = split.ExternalQmdRanges();
+        view.BeginEntryWithRanges(split.CommandCapturePosition(), split.LastExternalQmdWriterPos(),
+                                  split.ExternalQmdRangeSeq(), ranges.data(), ranges.size(), split.ConsumedNow());
+    } else {
+        view.BeginEntry(split.CommandCapturePosition());
+    }
+    // LandListWord only overwrites the carried word inside the current upload range, never unrelated QMDs.
+    split.DeferUnrangedNoQmd(land);
+    const u64 pos = split.CommandCapturePosition();
+    view.PlaceUploadRange(q.upload_range, pos);
+    q.upload_patched = false;
+    view.EndEntry(pos);
+}
+
 template <class Send>
 void KeplerCompute::FrontNoteFlush(VideoCommon::GpuSplit& split, FrontState& fs, Send&& send) {
     FrontQmd& q = FrontQmdOf(split, fs);
@@ -1453,9 +1476,15 @@ bool KeplerCompute::FrontRunCarried(VideoCommon::GpuSplit& split, FrontState& fs
                                   split,
                                   rasterizer,
                                   this,
+                                  &fs,
                                   fs.registers,
                                   native_registers,
-                                  emit};
+                                  emit,
+                                  [](KeplerCompute* compute, VideoCommon::GpuSplit& s, void* state,
+                                     u32 placeholder) {
+                                      compute->FrontSendOwed(
+                                          s, *static_cast<FrontState*>(state), placeholder);
+                                  }};
     bool concretized{};
     LI::ReadBack reason{};
     if (list_front->Run(context, concretized, reason)) {

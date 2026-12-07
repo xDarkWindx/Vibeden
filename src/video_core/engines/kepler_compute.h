@@ -358,6 +358,8 @@ private:
                         Send&& send);
     template <class Send>
     void FrontNoteFlush(VideoCommon::GpuSplit& split, FrontState& state, Send&& send);
+    /// SL-4 + SL-5: notes a deferred LandListWord into the current inline upload range without poisoning all QMDs.
+    void FrontSendOwed(VideoCommon::GpuSplit& split, FrontState& state, u32 placeholder);
     struct FrontQmd;
     FrontQmd& FrontQmdOf(VideoCommon::GpuSplit& split, FrontState& state);
     std::unique_ptr<FrontState> front;
