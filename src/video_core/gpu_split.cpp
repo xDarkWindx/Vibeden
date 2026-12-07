@@ -1083,6 +1083,109 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
         u64 last_store = read_position;
         const u64 store_step = consumed_early ? ConsumedEarlyStep : 4096;
         const u64* const ring_ptr = ring.get();
+        // Fast inline dispatch loop for the common non-diagnostic, non-full-probe path: avoids per-entry
+        // Execute() call overhead, entry_start checks, and ConsumeSinkTimed() calls on quiet/sink-empty writes.
+        if constexpr (!Diagnostic) {
+            if (!held_full && !ring_probes) [[likely]] {
+                while (read_position != available) {
+                    const size_t index = read_position & RingMask;
+                    const u64 head = ring_ptr[index];
+                    if (publishing) [[likely]] {
+                        Tegra::Engines::AcquireAnswer::back_entry_position = read_position;
+                    }
+                    const Kind kind = static_cast<Kind>(head & 0xf);
+                    bool word_held = false;
+                    size_t size = 0;
+                    if (kind == Kind::Method) [[likely]] {
+                        const u32 method = static_cast<u32>((head >> 8) & 0xffff);
+                        const u32 argument = static_cast<u32>(head >> 32);
+                        auto* const engine = back_engine;
+                        if ((head & Direct) != 0) {
+                            if (!engine->method_sink.empty()) [[unlikely]] {
+                                engine->ConsumeSink(*system);
+                            }
+                            if (VideoCommon::RingShortcuts::RouteQuietMacroWrite(
+                                    (head & Quiet) != 0, engine->execution_mask[method], method,
+                                    static_cast<u32>(Tegra::Engines::Maxwell3D::Regs::NUM_REGS))) [[likely]] {
+                                static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrite(method, argument);
+                                size = (head & HasSegment) != 0 ? 2 : 1;
+                            } else {
+                                static constexpr u64 kSameNonQuietDirectMask = u64{0xFFFF0FULL} | Direct | Quiet;
+                                const u64* const next =
+                                    upload_runs && read_position + 1 != available
+                                        ? &ring_ptr[(read_position + 1) & RingMask]
+                                        : nullptr;
+                                if (next != nullptr && ((*next ^ head) & kSameNonQuietDirectMask) == 0 &&
+                                    HoldMacroWord(engine, method, *next)) [[unlikely]] {
+                                    word_held = true;
+                                    engine->CallMethod(*system, method, argument, false);
+                                } else {
+                                    engine->CallMethod(*system, method, argument, true);
+                                }
+                                size = (head & HasSegment) != 0 ? 2 : 1;
+                            }
+                        } else if (!engine->execution_mask[method]) {
+                            engine->method_sink.emplace_back(method, argument);
+                            size = (head & HasSegment) != 0 ? 2 : 1;
+                        } else {
+                            if (!engine->method_sink.empty()) [[unlikely]] {
+                                engine->ConsumeSink(*system);
+                            }
+                            if ((head & HasSegment) != 0) [[unlikely]] {
+                                engine->current_dma_segment = ring_ptr[index + 1];
+                            }
+                            engine->CallMethod(*system, method, argument, (head & IsLast) != 0);
+                            ClearNativeFailuresFast(engine);
+                            size = (head & HasSegment) != 0 ? 2 : 1;
+                        }
+                    } else if (kind == Kind::Regs) {
+                        const u32 count = static_cast<u32>((head >> 8) & 0xffffff);
+                        auto* const engine = back_engine;
+                        if ((head & Direct) != 0) {
+                            if (!engine->method_sink.empty()) [[unlikely]] {
+                                engine->ConsumeSink(*system);
+                            }
+                            static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrites(
+                                std::span<const u64>{&ring_ptr[index] + 1, count});
+                        } else {
+                            auto& sink = engine->method_sink;
+                            if (sink.capacity() < sink.size() + count) [[unlikely]] {
+                                sink.reserve(sink.size() + count);
+                            }
+                            const u64* const p = &ring_ptr[index];
+                            for (u32 i = 1; i <= count; ++i) {
+                                const u64 write = p[i];
+                                sink.emplace_back(static_cast<u32>(write >> 32), static_cast<u32>(write));
+                            }
+                        }
+                        size = 1 + count;
+                    } else if (kind == Kind::MacroEnd) {
+                        ClearNativeFailuresFast(reinterpret_cast<Tegra::Engines::EngineInterface*>(ring_ptr[index + 1]));
+                        size = 2;
+                    } else if (kind == Kind::Engine) {
+                        back_engine = reinterpret_cast<Tegra::Engines::EngineInterface*>(ring_ptr[index + 1]);
+                        size = 2;
+                    } else if (kind == Kind::Wrap) {
+                        size = 0;
+                    } else {
+                        size = ExecuteSlow(&ring_ptr[index], head);
+                    }
+                    read_position += size != 0 ? size : RingWords - index;
+                    const u64 run = read_position - last_store;
+                    if (run >= store_step && read_position != available && !word_held &&
+                        (run >= 4096 || (consumed_early && front_wants_cut.load(std::memory_order_relaxed)))) [[unlikely]] {
+                        StoreConsumed(read_position);
+                        last_store = read_position;
+                    }
+                }
+                StoreConsumed(read_position);
+                if (busy_start != 0) {
+                    idle_start = BackStats::Stamp();
+                    BackStats::draw_thread.back_busy += idle_start - busy_start;
+                }
+                continue;
+            }
+        }
         // 3.38: a stamp per ring entry only while the full ring lines print (ring_probes); busy and idle stay basic.
         u64 entry_start = ring_probes ? busy_start : 0;
         while (read_position != available) {

@@ -4827,6 +4827,37 @@ void BufferCache<P>::UpdateVertexBufferFast(u32 index, bool native, u64 map_gen,
         return;
     }
     const u32 address_size = static_cast<u32>(gpu_addr_end - gpu_addr_begin);
+    const bool use_vertex_memo =
+        binding_memos_enabled && !Settings::IsGPUFenceBehaviorAccurate() && gpu_memory->PageBits() >= 12 &&
+        address_size != 0 && address_size < 64_MiB && gpu_memory->IsWithinGPUAddressRange(gpu_addr_end);
+    if (use_vertex_memo) [[likely]] {
+        if (const auto hit = vertex_range_memo.Find(as_id, map_gen, binding_epoch, gpu_addr_begin, address_size)) {
+            bool keep = true;
+            if (VideoCommon::BackStats::VerifyBindingMemos()) [[unlikely]] {
+                const std::optional<DAddr> fresh = gpu_memory->GpuToCpuAddress(gpu_addr_begin);
+                keep = fresh && *fresh == hit->device_addr &&
+                       FindBuffer(*fresh, address_size, false) == hit->buffer_id;
+                static std::atomic<bool> logged_vertex_mismatch{};
+                if (!keep && !logged_vertex_mismatch.exchange(true, std::memory_order_relaxed)) {
+                    LOG_ERROR(HW_GPU,
+                              "binding memo mismatch (vertex_range): slot {} gpu_addr={:#x} size={:#x}: kept "
+                              "device_addr={:#x} buffer {}, translated {}",
+                              index, gpu_addr_begin, address_size, hit->device_addr, hit->buffer_id.index,
+                              fresh ? fmt::format("{:#x}", *fresh) : std::string{"nothing"});
+                }
+            }
+            if (keep) [[likely]] {
+                if (VideoCommon::BackStats::Enabled()) {
+                    VideoCommon::BackStats::AddSingleWriter(
+                        VideoCommon::BackStats::shared.geometry_bind_memo.update_hits, 1);
+                }
+                channel_state->vertex_buffers[index] = *hit;
+                UpdateVertexBufferSlot(index, *hit);
+                return;
+            }
+        }
+    }
+    const u64 epoch_before = binding_epoch;
     // BC-G1: every input of the binding below is in the key.
     const VideoCommon::GeometryBindingMemo::UpdateKey key{
         .binding_epoch = binding_epoch,
@@ -4854,6 +4885,16 @@ void BufferCache<P>::UpdateVertexBufferFast(u32 index, bool native, u64 map_gen,
     });
     channel_state->vertex_buffers[index] = binding;
     UpdateVertexBufferSlot(index, binding);
+    if (use_vertex_memo && binding.buffer_id != NULL_BUFFER_ID && binding.device_addr != 0 &&
+        binding_epoch == epoch_before && VideoCommon::MapGeneration::Stable(map_gen) &&
+        gpu_memory->CommandMapGeneration() == map_gen) [[likely]] {
+        const Buffer& buf = slot_buffers[binding.buffer_id];
+        const DAddr dev_page = binding.device_addr & ~0xFFFULL;
+        const DAddr buf_end = buf.CpuAddr() + buf.SizeBytes();
+        if (buf.CpuAddr() <= dev_page && dev_page <= buf_end) [[likely]] {
+            vertex_range_memo.Store(as_id, map_gen, binding_epoch, gpu_addr_begin, dev_page, binding.buffer_id, buf_end);
+        }
+    }
 }
 
 template <class P>
@@ -5449,6 +5490,11 @@ bool BufferCache<P>::ServeListPagesFromCopies() {
         namespace BackStats = VideoCommon::BackStats;
         static_assert(C::NumMutationKinds == std::tuple_size_v<decltype(BackStats::shared.gpu_lists.copy_fallbacks_stale)>);
         if (!gpu_written_lists || list_page_copies.PageCount() == 0) {
+            return false;
+        }
+        if (list_page_copies.CopyCount() == 0 &&
+            !BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                               VideoCommon::BackStatsSelection::Level::Full)) [[likely]] {
             return false;
         }
         const bool stats = BackStats::Enabled();

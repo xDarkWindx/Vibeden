@@ -4018,21 +4018,40 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number, bool force_flu
     if (force_flush) {
         pending_early_flush = true;
     }
-    // Fast-reject before touching SubmitGate when E already posted a later packet (monotone: once > number, never == number).
-    if (render_thread->PostedPublished() != number) [[likely]] {
+    // Mid-stream non-capping GPU submission (SB3 rule 4): when E stays ahead of R for hundreds of draws
+    // (e.g. between GPU-written list cuts), flush recorded work to the GPU without publishing capped_ticks
+    // so E's stamped ticks stay protected while the GPU renders in parallel instead of stalling at Finish().
+    static const u32 mid_flush_cap = [] {
+        const char* const value = std::getenv("EDEN_MID_FLUSH_DRAWS");
+        if (value != nullptr) {
+            const unsigned long parsed = std::strtoul(value, nullptr, 10);
+            LOG_INFO(Render_Vulkan, "[MidStreamFlush] EDEN_MID_FLUSH_DRAWS={}", parsed);
+            return static_cast<u32>(parsed);
+        }
+        return 384U;
+    }();
+    const auto note_held_and_maybe_flush = [&]() {
         if (VideoCommon::BackStats::Enabled()) {
             VideoCommon::RenderView::CheckCounters::AddSingleWriter(VideoCommon::RenderView::checks.flushes_held, 1);
         }
         ++draw_counter;
+        if (mid_flush_cap != 0 && draw_counter >= 128U) [[unlikely]] {
+            const bool is_native = maxwell3d != nullptr && maxwell3d->GetNativeMacroEngine().native_turing;
+            if (is_native && (draw_counter >= mid_flush_cap || !scheduler.IsRenderPassActive())) {
+                draw_counter = 0;
+                scheduler.Flush();
+            }
+        }
+    };
+    // Fast-reject before touching SubmitGate when E already posted a later packet (monotone: once > number, never == number).
+    if (render_thread->PostedPublished() != number) [[likely]] {
+        note_held_and_maybe_flush();
         return;
     }
     // Only with nothing posted after this packet (their stamped ticks would complete before their commands are recorded)
     // and E not preparing one (the gate); otherwise held, counted, and a later packet or a catch-up entry submits.
     if (!submit_gate.TryBeginSubmit()) {
-        if (VideoCommon::BackStats::Enabled()) {
-            VideoCommon::RenderView::CheckCounters::AddSingleWriter(VideoCommon::RenderView::checks.flushes_held, 1);
-        }
-        ++draw_counter;
+        note_held_and_maybe_flush();
         return;
     }
     if (render_thread->PostedPublished() == number) {
@@ -4046,10 +4065,7 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number, bool force_flu
             FlushWork();
         }
     } else {
-        if (VideoCommon::BackStats::Enabled()) {
-            VideoCommon::RenderView::CheckCounters::AddSingleWriter(VideoCommon::RenderView::checks.flushes_held, 1);
-        }
-        ++draw_counter;
+        note_held_and_maybe_flush();
     }
     submit_gate.EndSubmit();
 }

@@ -384,34 +384,7 @@ bool DmaPusher::Step() {
                 NoteReachedEntry(dma_state.dma_get, *entry_pages.reach_page);
             }
         }
-        {
-            const EntryStart entry_start = ClassifyEntryStart();
-            if (entry_start == EntryStart::MacroData || entry_start == EntryStart::InlineData) {
-                const size_t words = std::min<size_t>(dma_state.method_count, header.size);
-                auto* const engine_state = subchannels[dma_state.subchannel];
-                if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
-                    // Exact fast path: with gpu_written_lists cut active and TextureFlush off,
-                    // MustFlushRegion checks only BufferCache guarded by SessionGpuWrittenPages,
-                    // which ClassifyGpuWrittenEntry above already checked after WaitListCut.
-                    const bool need_dirty_check =
-                        !lists_cut || entry_pages.written ||
-                        VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::TextureFlush);
-                    if (need_dirty_check) {
-                        subchannel_dirty_maybe[dma_state.subchannel] = true;
-                        // The caches behind IsMemoryDirty belong to the split's back thread.
-                        split.Defer([engine_state, memory = &memory_manager,
-                                     address = GPUVAddr{dma_state.dma_get}, bytes = words * sizeof(u32)] {
-                            engine_state->current_dirty = memory->IsMemoryDirty(address, bytes);
-                        });
-                    } else if (subchannel_dirty_maybe[dma_state.subchannel]) {
-                        subchannel_dirty_maybe[dma_state.subchannel] = false;
-                        split.Defer([engine_state] { engine_state->current_dirty = false; });
-                    }
-                } else {
-                    engine_state->current_dirty = memory_manager.IsMemoryDirty(dma_state.dma_get, words * sizeof(u32));
-                }
-            }
-        }
+        const EntryStart entry_start = ClassifyEntryStart();
         const bool gpu_written = entry_pages.written;
         bool carried = false;
         if (gpu_written && lists_indirect) [[unlikely]] {
@@ -430,6 +403,37 @@ bool DmaPusher::Step() {
             if (!carried) {
                 NoteIndirectFallBack(reason);
             }
+        }
+        const auto schedule_dirty_check = [&](bool force_dirty_check) {
+            if (entry_start != EntryStart::MacroData && entry_start != EntryStart::InlineData) {
+                return;
+            }
+            const size_t words = std::min<size_t>(dma_state.method_count, header.size);
+            auto* const engine_state = subchannels[dma_state.subchannel];
+            if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
+                // Exact fast path: with gpu_written_lists cut active and TextureFlush off, MustFlushRegion checks
+                // only BufferCache guarded by SessionGpuWrittenPages. Entries composed by ProcessGpuWrittenEntry
+                // already supply fresh GPU words directly, so skipping split.Defer(IsMemoryDirty) avoids both
+                // 20k/s deferred checks on GPUBack and a redundant second back-thread drain on every cut.
+                const bool need_dirty_check =
+                    force_dirty_check || !lists_cut ||
+                    VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::TextureFlush);
+                if (need_dirty_check) {
+                    subchannel_dirty_maybe[dma_state.subchannel] = true;
+                    split.Defer([engine_state, memory = &memory_manager,
+                                 address = GPUVAddr{dma_state.dma_get}, bytes = words * sizeof(u32)] {
+                        engine_state->current_dirty = memory->IsMemoryDirty(address, bytes);
+                    });
+                } else if (subchannel_dirty_maybe[dma_state.subchannel]) {
+                    subchannel_dirty_maybe[dma_state.subchannel] = false;
+                    split.Defer([engine_state] { engine_state->current_dirty = false; });
+                }
+            } else {
+                engine_state->current_dirty = memory_manager.IsMemoryDirty(dma_state.dma_get, words * sizeof(u32));
+            }
+        };
+        if (!(gpu_written && !carried && lists_cut && !use_safe)) {
+            schedule_dirty_check(entry_pages.written);
         }
         if (!carried && std::exchange(indirect_cut_skipped, false)) [[unlikely]] {
             // SL-5: read as cut after all: the wait skipped above (the entry's page bits were set already).
@@ -534,21 +538,30 @@ bool DmaPusher::Step() {
             const std::span<const CommandHeader> commands{command_headers.data(), header.size};
             command_resume_offset += ProcessCommands(commands, 0);
         } else if (gpu_written && ProcessGpuWrittenEntry(command_list, header)) {
-            // Processed from the composed words.
-        } else if (submitted) {
-            const std::span<const CommandHeader> commands{
-                command_list.submitted_words.data() +
-                    command_list.submitted_offsets[dma_pushbuffer_subindex],
-                header.size};
-            command_resume_offset += ProcessCommands(commands, 0);
-        } else if (use_safe) {
-            Tegra::Memory::GpuGuestMemory<Tegra::CommandHeader, Tegra::Memory::GuestMemoryFlags::SafeRead>headers(memory_manager, dma_state.dma_get, header.size, &command_headers);
-            const std::span<const CommandHeader> commands{headers.data(), headers.size()};
-            command_resume_offset += ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
+            // Processed from the composed words; clear stale current_dirty only if a prior entry set it.
+            if (subchannel_dirty_maybe[dma_state.subchannel]) [[unlikely]] {
+                schedule_dirty_check(false);
+            }
         } else {
-            Tegra::Memory::GpuGuestMemory<Tegra::CommandHeader, Tegra::Memory::GuestMemoryFlags::UnsafeRead>headers(memory_manager, dma_state.dma_get, header.size, &command_headers);
-            const std::span<const CommandHeader> commands{headers.data(), headers.size()};
-            command_resume_offset += ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
+            if (gpu_written && lists_cut && !use_safe) [[unlikely]] {
+                // ProcessGpuWrittenEntry returned false (unavailable fallback): restore legacy dirty check.
+                schedule_dirty_check(true);
+            }
+            if (submitted) {
+                const std::span<const CommandHeader> commands{
+                    command_list.submitted_words.data() +
+                        command_list.submitted_offsets[dma_pushbuffer_subindex],
+                    header.size};
+                command_resume_offset += ProcessCommands(commands, 0);
+            } else if (use_safe) {
+                Tegra::Memory::GpuGuestMemory<Tegra::CommandHeader, Tegra::Memory::GuestMemoryFlags::SafeRead>headers(memory_manager, dma_state.dma_get, header.size, &command_headers);
+                const std::span<const CommandHeader> commands{headers.data(), headers.size()};
+                command_resume_offset += ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
+            } else {
+                Tegra::Memory::GpuGuestMemory<Tegra::CommandHeader, Tegra::Memory::GuestMemoryFlags::UnsafeRead>headers(memory_manager, dma_state.dma_get, header.size, &command_headers);
+                const std::span<const CommandHeader> commands{headers.data(), headers.size()};
+                command_resume_offset += ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
+            }
         }
     }
 

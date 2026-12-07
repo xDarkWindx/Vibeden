@@ -288,6 +288,9 @@ private:
     TuringMacroInterpreter native_interpreter;
     bool native_mode{};
     NativeMacroContext* native_context{};
+    const NativeMacroContext* cached_back_ctx{};
+    u64 cached_back_as_id{~u64{0}};
+    NativeQmdScheduler* cached_back_qmd{};
     bool native_compute_uploaded{};
     MacroEngine* native_macro{};
     std::array<u32, 0x1000> native_registers{};

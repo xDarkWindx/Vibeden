@@ -46,6 +46,9 @@ namespace Tegra::Engines {
 struct KeplerCompute::FrontQmd {
     VideoCommon::FrontQmdView* view{};
     u64* seen_signals{};
+    const NativeMacroContext* cached_ctx{};
+    u64 cached_as_id{~u64{0}};
+    const NativeQmdScheduler* cached_back{};
     u64 table_id{};
     u64 split_starts{};
     std::optional<std::pair<u64, u64>> upload_range;
@@ -326,8 +329,18 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         }
         u32 release_index = 0;
         const GPUVAddr qmd_address = GPUVAddr{native_registers[0xad]} << 8;
-        auto& scheduler = native_context
-            ? native_context->GetQmdScheduler(memory_manager.GetID()) : native_qmd;
+        NativeQmdScheduler* scheduler_ptr = &native_qmd;
+        if (native_context) [[likely]] {
+            const u64 as_id = memory_manager.GetID();
+            if (cached_back_qmd == nullptr || cached_back_ctx != native_context ||
+                cached_back_as_id != as_id) [[unlikely]] {
+                cached_back_ctx = native_context;
+                cached_back_as_id = as_id;
+                cached_back_qmd = &native_context->GetQmdScheduler(as_id);
+            }
+            scheduler_ptr = cached_back_qmd;
+        }
+        auto& scheduler = *scheduler_ptr;
         if (method == 0xae || (method == 0xaf && !(argument & 2)) ||
             (method == 0xb0 && ((argument & 15) == 0 || (argument & 15) == 1))) return true;
         const auto error = scheduler.Signal(qmd_address, argument,
@@ -923,8 +936,18 @@ KeplerCompute::FrontQmd& KeplerCompute::FrontQmdOf(VideoCommon::GpuSplit& split,
         fs.qmd = std::make_unique<FrontQmd>();
     }
     FrontQmd& q = *fs.qmd;
-    const auto& back =
-        native_context ? native_context->GetQmdScheduler(memory_manager.GetID()) : native_qmd;
+    const NativeQmdScheduler* back_ptr = &native_qmd;
+    if (native_context) [[likely]] {
+        const u64 as_id = memory_manager.GetID();
+        if (q.cached_back == nullptr || q.cached_ctx != native_context ||
+            q.cached_as_id != as_id) [[unlikely]] {
+            q.cached_ctx = native_context;
+            q.cached_as_id = as_id;
+            q.cached_back = &native_context->GetQmdScheduler(as_id);
+        }
+        back_ptr = q.cached_back;
+    }
+    const auto& back = *back_ptr;
     const u64 tid = back.InstanceId();
     const u64 starts = split.Starts();
     if (q.view == nullptr || q.table_id != tid || q.split_starts != starts) [[unlikely]] {

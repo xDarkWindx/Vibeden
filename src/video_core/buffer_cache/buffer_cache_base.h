@@ -2177,11 +2177,12 @@ private:
         }
     };
     UniformPageBindMemo uniform_page_bind_memo{};
-    /// 1 KiB L1D-resident page-granularity index buffer memo (32 direct-mapped entries).
-    /// Hits across varying per-draw index (count, first) and sub-page start offsets as long as
+    /// L1D-resident page-granularity geometry buffer memo (direct-mapped, 32 B/slot).
+    /// Hits across varying per-draw sizes and sub-page start offsets as long as
     /// [device_addr, device_addr + size) stays within the resolved buffer under the same epoch/gen.
-    struct IndexRangeMemo {
-        static constexpr size_t NumSlots = 32;
+    template <size_t NumSlots>
+    struct PageRangeMemo {
+        static_assert((NumSlots & (NumSlots - 1)) == 0);
         struct Entry {
             u64 gpu_page{};
             DAddr device_page{};
@@ -2198,7 +2199,7 @@ private:
         u32 current_stamp{1};
 
         static size_t SlotIndex(u64 gpu_page) noexcept {
-            return static_cast<size_t>((gpu_page ^ (gpu_page >> 5) ^ (gpu_page >> 10)) & (NumSlots - 1));
+            return static_cast<size_t>((gpu_page ^ (gpu_page >> 6) ^ (gpu_page >> 12)) & (NumSlots - 1));
         }
 
         void SyncContext(size_t as_id, u64 gen, u64 epoch) noexcept {
@@ -2247,7 +2248,8 @@ private:
             };
         }
     };
-    IndexRangeMemo index_range_memo{};
+    PageRangeMemo<32> index_range_memo{};  ///< 1 KiB L1D page memo for UpdateIndexBuffer
+    PageRangeMemo<64> vertex_range_memo{}; ///< 2 KiB L1D page memo for UpdateVertexBufferFast
     /// Exact L1D-resident memo for repeated MarkWrittenBuffer calls on the same (device_addr, size) range
     /// while no GPU-modified bit, read trap, write_keeper Put, cpu_read_ranges addition, or list-page copy
     /// changed in between. 64 * 32 B = 2 KiB.

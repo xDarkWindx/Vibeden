@@ -201,7 +201,10 @@ public:
         entry.cpu_touched_copy = entry.cpu_cleared_since_producer.any();
         entry.cpu_cleared_since_producer.reset();
         entry.complete = complete;
-        entry.has_copy = true;
+        if (!entry.has_copy) {
+            entry.has_copy = true;
+            ++copy_count;
+        }
         entry.copy_writes = entry.producer_writes;
         entry.stale = false; // a mutation after the producer shows as copy_writes != writes
         return true;
@@ -271,10 +274,14 @@ public:
         entries.clear();
         pending.clear();
         registered.fill(0);
+        copy_count = 0;
     }
 
     [[nodiscard]] std::size_t PageCount() const noexcept {
         return entries.size();
+    }
+    [[nodiscard]] std::size_t CopyCount() const noexcept {
+        return copy_count;
     }
     [[nodiscard]] std::size_t RetiredCount() const noexcept {
         return retired.size();
@@ -289,6 +296,9 @@ private:
     }
 
     void Retire(Entry& entry) {
+        if (entry.has_copy) {
+            --copy_count;
+        }
         retired.emplace_back(entry.copy_tick, std::move(entry.staging));
         entry.staging = Staging{};
         entry.has_copy = false;
@@ -300,6 +310,7 @@ private:
     std::vector<std::uint64_t> pending;
     std::vector<std::pair<std::uint64_t, Staging>> retired;
     std::array<std::uint64_t, NumReaders> registered{};
+    std::size_t copy_count{};
 };
 
 } // namespace VideoCommon::ListPageCopies
