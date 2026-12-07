@@ -8,6 +8,7 @@
 
 #include "common/common_types.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 
 // docs/draw-path-plan.md 18.2 item 1: the registers that FixedPipelineState::Refresh (fixed_pipeline_state.cpp) and its
 // sub-blocks read, taken line by line from that function, including every register behind the three sub-blocks that
@@ -134,6 +135,119 @@ constexpr void Fill(Table& table, u8 flag) {
         return word == 0 || word == 3;
     }
     return false;
+}
+
+/// Dynamic-feature-aware table fill: marks only the register words FixedPipelineState::Refresh actually reads for
+/// `features` (and omits vertex_attrib_format when has_dynamic_vertex_input is true, because PipelineCache patches
+/// attribute_types directly on Dirty::VertexInput). Keeps Fill() conservative for callers without DynamicFeatures.
+template <typename Table>
+inline void FillDynamic(Table& table, u8 flag, const DynamicFeatures& features) {
+    const auto mark = [&](std::size_t first, std::size_t count) {
+        for (std::size_t m = first; m < first + count; ++m) {
+            table[m] = flag;
+        }
+    };
+#define PKD_REG(field)                                                                                                 \
+    mark(MAXWELL3D_REG_INDEX(field), sizeof(static_cast<const Maxwell3D::Regs*>(nullptr)->field) / sizeof(u32))
+
+    // Always read by FixedPipelineState::Refresh.
+    PKD_REG(transform_feedback_enabled);
+    PKD_REG(depth_mode);
+    PKD_REG(polygon_mode_front);
+    PKD_REG(tessellation);
+    PKD_REG(patch_vertices);
+    PKD_REG(anti_alias_samples_mode);
+    PKD_REG(blend); // ComputeAttachment0DualSourceBlend (and blend.enable[])
+    PKD_REG(blend_per_target_enabled);
+    PKD_REG(blend_per_target[0]); // ComputeAttachment0DualSourceBlend reads slot 0 only
+    PKD_REG(alpha_test_enabled);
+    PKD_REG(alpha_test_func);
+    PKD_REG(alpha_test_ref);
+    PKD_REG(mandated_early_z);
+    PKD_REG(zeta_enable);
+    PKD_REG(zeta.format); // Refresh reads zeta.format only (not address)
+    PKD_REG(window_origin);
+    PKD_REG(provoking_vertex);
+    PKD_REG(conservative_raster_enable);
+    PKD_REG(line_anti_alias_enable);
+    PKD_REG(anti_alias_alpha_control);
+    PKD_REG(line_stipple_params);
+    PKD_REG(point_size);
+    PKD_REG(transform_feedback);
+    PKD_REG(stream_out_layout);
+
+    // Per-slot format word of each render target (skip address/width/height/tile_mode).
+    constexpr std::size_t rt_words = sizeof(Maxwell3D::Regs::RenderTargetConfig) / sizeof(u32);
+    constexpr std::size_t rt_format_base = MAXWELL3D_REG_INDEX(rt[0].format);
+    for (std::size_t i = 0; i < Maxwell3D::Regs::NumRenderTargets; ++i) {
+        table[rt_format_base + i * rt_words] = flag;
+    }
+
+    // Per-slot swizzle word of each viewport transform (skip scale_x/y/z and translate_x/y/z).
+    constexpr std::size_t vp_words = sizeof(Maxwell3D::Regs::ViewportTransform) / sizeof(u32);
+    constexpr std::size_t vp_swizzle_base = MAXWELL3D_REG_INDEX(viewport_transform[0].swizzle);
+    for (std::size_t i = 0; i < Maxwell3D::Regs::NumViewports; ++i) {
+        table[vp_swizzle_base + i * vp_words] = flag;
+    }
+
+    constexpr std::size_t vs_base = MAXWELL3D_REG_INDEX(vertex_streams);
+    constexpr std::size_t vs_words = sizeof(Maxwell3D::Regs::VertexStream) / sizeof(u32);
+    static_assert(vs_words == 4);
+
+    if (!features.has_dynamic_vertex_input) {
+        PKD_REG(vertex_attrib_format);
+        PKD_REG(vertex_stream_instances);
+        for (std::size_t i = 0; i < Maxwell3D::Regs::NumVertexArrays; ++i) {
+            table[vs_base + i * vs_words + 3] = flag;
+        }
+    }
+
+    if (!features.has_extended_dynamic_state) {
+        PKD_REG(gl_front_face);
+        PKD_REG(stencil_front_op);
+        PKD_REG(stencil_back_op);
+        PKD_REG(stencil_two_side_enable);
+        PKD_REG(stencil_enable);
+        PKD_REG(depth_write_enabled);
+        PKD_REG(depth_bounds_enable);
+        PKD_REG(depth_test_enable);
+        PKD_REG(depth_test_func);
+        PKD_REG(gl_cull_face);
+        PKD_REG(gl_cull_test_enabled);
+        for (std::size_t i = 0; i < Maxwell3D::Regs::NumVertexArrays; ++i) {
+            table[vs_base + i * vs_words + 0] = flag;
+        }
+    }
+
+    if (!features.has_extended_dynamic_state_2_logic_op) {
+        PKD_REG(logic_op);
+        if (!features.has_extended_dynamic_state_2) {
+            PKD_REG(polygon_offset_point_enable);
+            PKD_REG(polygon_offset_line_enable);
+            PKD_REG(polygon_offset_fill_enable);
+            PKD_REG(rasterize_enable);
+            PKD_REG(primitive_restart);
+        }
+    }
+
+    if (!features.has_extended_dynamic_state_3_blend) {
+        PKD_REG(blend_per_target);
+        PKD_REG(iterated_blend);
+        PKD_REG(color_mask_common);
+        PKD_REG(color_mask);
+    }
+
+    if (!features.has_dynamic_state3_logic_op_enable) {
+        PKD_REG(logic_op);
+    }
+    if (!features.has_dynamic_state3_depth_clamp_enable) {
+        PKD_REG(viewport_clip_control);
+    }
+    if (!features.has_dynamic_state3_line_stipple_enable) {
+        PKD_REG(line_stipple_enable);
+    }
+
+#undef PKD_REG
 }
 
 } // namespace Vulkan::PipelineKeyRegisters

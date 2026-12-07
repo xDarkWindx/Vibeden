@@ -129,6 +129,10 @@ public:
 
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipeline();
 
+    [[nodiscard]] const DynamicFeatures& GetDynamicFeatures() const noexcept {
+        return dynamic_features;
+    }
+
     /// OCCL_LEAN: for a draw that writes no color and whose fragment stage has no side effects,
     /// lazily builds and returns a verified pixel-less sibling pipeline (EDEN_OCCL_LEAN=1 default, 0 off).
     [[nodiscard]] GraphicsPipeline* OcclLeanPipeline(GraphicsPipeline* full, const Maxwell& regs);

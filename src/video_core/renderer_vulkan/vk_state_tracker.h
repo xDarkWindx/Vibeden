@@ -13,6 +13,7 @@
 #include "video_core/dirty_flags.h"
 #include "video_core/draw_split.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 
 namespace Tegra {
 namespace Control {
@@ -312,6 +313,8 @@ public:
     }
 
     void SetupTables(Tegra::Control::ChannelState& channel_state);
+    void SetupTables(Tegra::Control::ChannelState& channel_state,
+                     const DynamicFeatures& dynamic_features);
 
     void ChangeChannel(Tegra::Control::ChannelState& channel_state);
     /// docs/draw-path-plan.md 29 (PD-2 E4c, render_thread=on): the flags the tracker reads and writes are the render

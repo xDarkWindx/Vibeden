@@ -683,12 +683,32 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
     };
     const bool full_verify = VideoCommon::BackStats::Probes(
         VideoCommon::BackStatsSelection::Group::Descriptors, VideoCommon::BackStatsSelection::Level::Full);
-    if (!DrawShortcuts::MaySkipPipelineKey(reuse)) {
-        // EXP52: when only shader programs changed and all fixed-pipeline state inputs are clean,
-        // graphics_key.state already holds the exact fixed-pipeline state; skip Refresh() and
-        // look up the transition directly.
-        if (!full_verify && reuse.pipeline_valid && reuse.same_channel && reuse.registers_clean &&
-            reuse.topology_same && reuse.settings_same) {
+    // EXP55: with dynamic vertex input, vertex_attrib_format is excluded from Dirty::PipelineKey and only
+    // affects graphics_key.state.attribute_types (a single u64). Recompute attribute_types directly on
+    // Dirty::VertexInput so unchanged types stay a zero-cost hit and changed types skip full Refresh().
+    u64 patched_attr_types = graphics_key.state.attribute_types;
+    bool attr_types_changed = false;
+    const bool can_fast_patch = reuse.pipeline_valid && reuse.same_channel && reuse.registers_clean &&
+                                reuse.topology_same && reuse.settings_same;
+    if (can_fast_patch && dynamic_features.has_dynamic_vertex_input &&
+        maxwell3d->dirty.flags[Dirty::VertexInput]) {
+        static constexpr std::array<u32, 8> kAttrTypeLut{0u, 1u, 1u, 2u, 3u, 1u, 1u, 1u};
+        const auto& attrs = maxwell3d->regs.vertex_attrib_format;
+        u64 computed = 0;
+        for (size_t i = 0; i < Maxwell::NumVertexAttributes; ++i) {
+            const u32 mask = attrs[i].constant != 0 ? 0u : 3u;
+            const u32 type = kAttrTypeLut[static_cast<size_t>(attrs[i].type.Value())];
+            computed |= static_cast<u64>(type & mask) << (i * 2);
+        }
+        patched_attr_types = computed;
+        attr_types_changed = computed != graphics_key.state.attribute_types;
+    }
+    if (attr_types_changed || !DrawShortcuts::MaySkipPipelineKey(reuse)) {
+        // EXP52 + EXP55: when only shader programs and/or dynamic vertex attribute types changed and all
+        // other fixed-pipeline state inputs are clean, patch attribute_types in place and look up the
+        // transition directly without running FixedPipelineState::Refresh().
+        if (!full_verify && can_fast_patch) {
+            graphics_key.state.attribute_types = patched_attr_types;
             if (GraphicsPipeline* const next = current_pipeline->Next(graphics_key);
                 next != nullptr) {
                 current_pipeline = next;

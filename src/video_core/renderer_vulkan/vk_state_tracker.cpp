@@ -267,6 +267,32 @@ void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
     channel_state.payload->maxwell_3d.dirty.RebuildPackedTables();
 }
 
+void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state,
+                               const DynamicFeatures& dynamic_features) {
+    auto& tables{channel_state.payload->maxwell_3d.dirty.tables};
+    SetupDirtyFlags(tables);
+    SetupDirtyViewports(tables);
+    SetupDirtyScissors(tables);
+    SetupDirtyDepthBias(tables);
+    SetupDirtyBlendConstants(tables);
+    SetupDirtyDepthBounds(tables);
+    SetupDirtyStencilProperties(tables);
+    SetupDirtyLineWidth(tables);
+    SetupDirtyCullMode(tables);
+    SetupDirtyStateEnable(tables);
+    SetupDirtyDepthCompareOp(tables);
+    SetupDirtyFrontFace(tables);
+    SetupDirtyStencilOp(tables);
+    SetupDirtyBlending(tables);
+    SetupDirtyViewportSwizzles(tables);
+    SetupDirtyVertexAttributes(tables);
+    SetupDirtyVertexBindings(tables);
+    SetupDirtySpecialOps(tables);
+    SetupRasterModes(tables);
+    PipelineKeyRegisters::FillDynamic(tables[2], PipelineKey, dynamic_features);
+    channel_state.payload->maxwell_3d.dirty.RebuildPackedTables();
+}
+
 void StateTracker::ChangeChannel(Tegra::Control::ChannelState& channel_state) {
     flags = &channel_state.payload->maxwell_3d.dirty.flags;
 }
