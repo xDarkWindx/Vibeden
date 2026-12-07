@@ -1867,10 +1867,77 @@ private:
         Binding binding;
         VideoCommon::NativeStorageEffects effects;
     };
+    /// Cross-slot 2-way L1D-tag-filtered cache backing NativeStorageBindingAt/NativeStorageBinding
+    /// when a draw or compute dispatch cycles across >4 storage pointers in the same slot.
+    struct NativeStorageGlobalMemo {
+        static constexpr size_t kSets = 1024;
+        static constexpr size_t kWays = 2;
+        struct Entry {
+            VideoCommon::NativeStorageMemoKey key{};
+            NativeStorageMemoValue value{};
+        };
+        std::array<std::array<u16, kWays>, kSets> tags{};
+        std::array<u8, kSets> replace_way{};
+        std::unique_ptr<std::array<std::array<Entry, kWays>, kSets>> entries;
+
+        static u64 HashKey(const VideoCommon::NativeStorageMemoKey& key) noexcept {
+            u64 h = key.pointer * 0x9E3779B97F4A7C15ULL;
+            h ^= (static_cast<u64>(key.address_space) << 32) ^ (key.generation * 0xBF58476D1CE4E5B9ULL);
+            h ^= (key.reach_bytes << 4) ^ (static_cast<u64>(key.reach_state) << 1) ^ (key.is_written ? 1ULL : 0ULL);
+            h ^= h >> 30;
+            h *= 0x94D049BB133111EBULL;
+            return h ^ (h >> 31);
+        }
+
+        static u16 MakeTag(u64 h) noexcept {
+            const u16 t = static_cast<u16>(h >> 48);
+            return t != 0 ? t : u16{1};
+        }
+
+        const NativeStorageMemoValue* Find(const VideoCommon::NativeStorageMemoKey& key) const noexcept {
+            if (!entries) {
+                return nullptr;
+            }
+            const u64 h = HashKey(key);
+            const size_t set = static_cast<size_t>(h) & (kSets - 1);
+            const u16 tag = MakeTag(h);
+            const auto& set_tags = tags[set];
+            if (set_tags[0] == tag && (*entries)[set][0].key == key) {
+                return &(*entries)[set][0].value;
+            }
+            if (set_tags[1] == tag && (*entries)[set][1].key == key) {
+                return &(*entries)[set][1].value;
+            }
+            return nullptr;
+        }
+
+        void Store(const VideoCommon::NativeStorageMemoKey& key, const NativeStorageMemoValue& value) {
+            if (!entries) {
+                entries = std::make_unique<std::array<std::array<Entry, kWays>, kSets>>();
+            }
+            const u64 h = HashKey(key);
+            const size_t set = static_cast<size_t>(h) & (kSets - 1);
+            const u16 tag = MakeTag(h);
+            auto& set_tags = tags[set];
+            auto& set_entries = (*entries)[set];
+            if (set_tags[0] == tag && set_entries[0].key == key) {
+                set_entries[0].value = value;
+                return;
+            }
+            if (set_tags[1] == tag && set_entries[1].key == key) {
+                set_entries[1].value = value;
+                return;
+            }
+            size_t way = (set_tags[0] == 0) ? 0 : ((set_tags[1] == 0) ? 1 : (replace_way[set] ^= 1));
+            set_tags[way] = tag;
+            set_entries[way] = Entry{key, value};
+        }
+    };
     mutable std::array<std::array<VideoCommon::BindingMemo<VideoCommon::NativeStorageMemoKey, NativeStorageMemoValue, 4>,
                                   NUM_COMPUTE_STORAGE_BUFFERS>,
                        NUM_STAGES + 1>
         native_storage_memo{};
+    mutable NativeStorageGlobalMemo native_storage_global_memo{};
     /// Inventory 7.9.37 (P3): bumped whenever a buffer is registered or unregistered (ChangeRegister: creation, join,
     /// deletion); a buffer id kept by a memo is valid only for the epoch it was found in.
     u64 binding_epoch = 1;

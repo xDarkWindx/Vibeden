@@ -193,7 +193,7 @@ private:
     }
 
     struct ThreadCache {
-        static constexpr std::size_t kCapacity = 16;
+        static constexpr std::size_t kCapacity = 64;
         std::uint64_t instance_id{};
         std::uint64_t epoch{};
         std::size_t count{};

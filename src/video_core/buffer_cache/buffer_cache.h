@@ -6182,14 +6182,6 @@ Binding BufferCache<P>::NativeStorageBindingAt(size_t memo_stage, size_t memo_in
                                                u32 cbuf_index, bool is_written,
                                                const VideoCommon::NativeWriteReach& write_reach) const {
     namespace BackStats = VideoCommon::BackStats;
-    if (memo_stage == NO_STORAGE_MEMO) {
-        return NativeStorageBinding(gpu_addr, cbuf_index, is_written, gpu_memory->GetMemoryLayoutSize(gpu_addr),
-                                    write_reach);
-    }
-    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (3.38)
-        BackStats::AddSingleWriter(BackStats::shared.native_storage_memo_calls, 1);
-    }
-    auto& memo = native_storage_memo[memo_stage][memo_index];
     const VideoCommon::NativeStorageMemoKey key{
         .channel = channel_state,
         .address_space = gpu_memory->GetID(),
@@ -6199,10 +6191,38 @@ Binding BufferCache<P>::NativeStorageBindingAt(size_t memo_stage, size_t memo_in
         .reach_state = write_reach.state,
         .reach_bytes = write_reach.bytes,
     };
-    const NativeStorageMemoValue* const hit = binding_memos_enabled ? memo.Find(key) : nullptr;
+    if (memo_stage == NO_STORAGE_MEMO) {
+        if (binding_memos_enabled && !BackStats::VerifyBindingMemos()) {
+            if (const NativeStorageMemoValue* const ghit = native_storage_global_memo.Find(key)) {
+                ApplyNativeStorageEffects(ghit->effects, cbuf_index);
+                return ghit->binding;
+            }
+        }
+        VideoCommon::NativeStorageEffects effects;
+        const Binding binding = ComputeNativeStorageBinding(gpu_addr, is_written, gpu_memory->GetMemoryLayoutSize(gpu_addr),
+                                                            write_reach, effects);
+        ApplyNativeStorageEffects(effects, cbuf_index);
+        if (!effects.is_null && binding_memos_enabled) {
+            native_storage_global_memo.Store(key, NativeStorageMemoValue{binding, effects});
+        }
+        return binding;
+    }
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (3.38)
+        BackStats::AddSingleWriter(BackStats::shared.native_storage_memo_calls, 1);
+    }
+    auto& memo = native_storage_memo[memo_stage][memo_index];
+    const NativeStorageMemoValue* hit = binding_memos_enabled ? memo.Find(key) : nullptr;
+    bool from_global = false;
+    if (!hit && binding_memos_enabled) {
+        hit = native_storage_global_memo.Find(key);
+        from_global = hit != nullptr;
+    }
     if (hit && !BackStats::VerifyBindingMemos()) {
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::AddSingleWriter(BackStats::shared.native_storage_memo_hits, 1);
+        }
+        if (from_global) {
+            memo.Store(key, *hit);
         }
         ApplyNativeStorageEffects(hit->effects, cbuf_index);
         return hit->binding;
@@ -6230,7 +6250,9 @@ Binding BufferCache<P>::NativeStorageBindingAt(size_t memo_stage, size_t memo_in
     if (effects.is_null || !binding_memos_enabled) {
         memo.Clear();
     } else {
-        memo.Store(key, NativeStorageMemoValue{binding, effects});
+        const NativeStorageMemoValue val{binding, effects};
+        memo.Store(key, val);
+        native_storage_global_memo.Store(key, val);
     }
     return binding;
 }
