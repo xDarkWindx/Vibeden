@@ -3707,6 +3707,43 @@ void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, b
             binding.segment_written = written;
             return;
         }
+        if (valid_count == 2 && !any_written) {
+            // Fast path for 2 read-only storage bindings that do not overlap in GPU VA: skips
+            // GroupStorageRanges sorting/vector setup and resolves each binding via single_seg_memo.
+            size_t second_valid = first_valid + 1;
+            while (second_valid < bindings.size() &&
+                   (bindings[second_valid].first->gpu_addr == 0 || bindings[second_valid].first->size == 0)) {
+                ++second_valid;
+            }
+            Binding& b0 = *bindings[first_valid].first;
+            Binding& b1 = *bindings[second_valid].first;
+            const u64 b0_end = b0.gpu_addr + b0.size;
+            const u64 b1_end = b1.gpu_addr + b1.size;
+            if (b0_end <= b1.gpu_addr || b1_end <= b0.gpu_addr) {
+                DAddr dev0 = 0, dev1 = 0;
+                SingleSegMemoEntry* e0 = nullptr;
+                SingleSegMemoEntry* e1 = nullptr;
+                if (try_single_seg_hit(b0.gpu_addr, b0.size, dev0, e0) &&
+                    try_single_seg_hit(b1.gpu_addr, b1.size, dev1, e1)) {
+                    const auto resolve_hit = [&](Binding& b, SingleSegMemoEntry* e) {
+                        if (can_reuse_buf_id && e->binding_epoch == binding_epoch && e->buffer_id &&
+                            e->device_addr == b.device_addr) {
+                            b.buffer_id = e->buffer_id;
+                            return;
+                        }
+                        const BufferId id = FindBuffer(b.device_addr, b.size, false);
+                        b.buffer_id = id;
+                        if (can_reuse_buf_id && id && e->device_addr == b.device_addr) {
+                            e->binding_epoch = binding_epoch;
+                            e->buffer_id = id;
+                        }
+                    };
+                    resolve_hit(b0, e0);
+                    resolve_hit(b1, e1);
+                    return;
+                }
+            }
+        }
         std::vector<StorageAddressRange>& ranges = grouped_ranges;
         ranges.clear();
         for (const auto& [binding, written] : bindings) {
@@ -3783,7 +3820,22 @@ void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, b
                 } else {
                     for (size_t member : group.members) {
                         auto& binding = *bindings[member].first;
-                        binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
+                        DAddr member_dev = 0;
+                        SingleSegMemoEntry* member_entry = nullptr;
+                        if (can_reuse_buf_id &&
+                            try_single_seg_hit(binding.gpu_addr, binding.size, member_dev, member_entry) &&
+                            member_entry->binding_epoch == binding_epoch && member_entry->buffer_id &&
+                            member_entry->device_addr == binding.device_addr) {
+                            binding.buffer_id = member_entry->buffer_id;
+                        } else {
+                            const BufferId id = FindBuffer(binding.device_addr, binding.size, false);
+                            binding.buffer_id = id;
+                            if (can_reuse_buf_id && id &&
+                                single_dev + (binding.gpu_addr - group.address) == binding.device_addr) {
+                                store_single_seg(binding.gpu_addr, binding.device_addr, binding.size, id,
+                                                 binding_epoch);
+                            }
+                        }
                     }
                 }
                 continue;
