@@ -6555,8 +6555,23 @@ VideoCore::RasterizerInterface::NonBlockingQueryRead RasterizerVulkan::TryFlushQ
     if (last_exact_flush_fail == 3) {
         // Texture & buffer caches are clean and no posted query is pending in R; only an active query
         // exists in query_cache. Semi-flush ready queries without blocking in WaitForFenceSeq.
+        // If any overlapping dirty query is still uncommitted (commit_seq == 0), seal it asynchronously
+        // with SignalReference() (no GPU wait) so SamplesStreamer never backs up to ReportsFull()/Finish().
         VideoCommon::RenderThread::ThrowIfFatalHalt();
-        return query_cache.TryFlushRegionNonBlocking(addr, size) ? Result::Ready : Result::Pending;
+        using Status = decltype(query_cache)::NonBlockingFlushStatus;
+        const Status status = query_cache.TryFlushRegionNonBlocking(addr, size);
+        if (status == Status::Ready) {
+            return Result::Ready;
+        }
+        if (status == Status::PendingUncommitted) {
+            static u64 async_seals{};
+            ++async_seals;
+            if (async_seals == 100 || (async_seals % 2000) == 0) [[unlikely]] {
+                LOG_INFO(Render_Vulkan, "[OcclusionNoStall] async uncommitted query seals={}", async_seals);
+            }
+            SignalReference();
+        }
+        return Result::Pending;
     }
     if (last_exact_flush_fail == 2) {
         // Texture cache is clean, and R has a pending posted query packet covering [addr, addr + size).
