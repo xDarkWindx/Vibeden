@@ -311,6 +311,8 @@ void GpuSplit::Stop(bool session_end) {
     last_dma_write_pos = 0;
     front_engine_is_external_qmd_writer = false;
     last_external_qmd_writer_pos = 0;
+    external_qmd_range_seq = 0;
+    external_qmd_ranges.fill(ExternalQmdRange{});
     ++list_cut_epoch; // 15.59: as cut_target, but never back to a value a snapshot was taken at
     SetPublishEvery(PublishEvery);
     back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
@@ -646,7 +648,9 @@ void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
     front_engine_is_dma = engine != nullptr && engine->engine_type == Tegra::Engines::EngineTypes::MaxwellDMA;
     front_engine_is_external_qmd_writer =
         engine == nullptr || (engine->engine_type != Tegra::Engines::EngineTypes::Maxwell3D &&
-                              engine->engine_type != Tegra::Engines::EngineTypes::KeplerCompute);
+                              engine->engine_type != Tegra::Engines::EngineTypes::KeplerCompute &&
+                              engine->engine_type != Tegra::Engines::EngineTypes::MaxwellDMA &&
+                              engine->engine_type != Tegra::Engines::EngineTypes::Fermi2D);
     if (front_notes || release_notes != nullptr) [[unlikely]] {
         NoteEngineSwitch(engine);
     }

@@ -959,7 +959,7 @@ KeplerCompute::FrontQmd& KeplerCompute::FrontQmdOf(VideoCommon::GpuSplit& split,
         if (split.ConsumedNow() >= sent) {
             const u64 generation = memory_manager.CommandMapGeneration();
             if (VideoCommon::MapGeneration::Stable(generation)) {
-                q.view->Retake(back, sent, generation);
+                q.view->Retake(back, sent, generation, split.ExternalQmdRangeSeq());
                 *q.seen_signals = FrontSignalCounts()[QmdTableKey(native_context, memory_manager.GetID(), this)];
                 if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     FrontReleaseNotes::Count(FrontReleaseNotes::SessionCounters().qmd_retakes);
@@ -975,7 +975,9 @@ void KeplerCompute::FrontNoteFlush(VideoCommon::GpuSplit& split, FrontState& fs,
     FrontQmd& q = FrontQmdOf(split, fs);
     auto& view = *q.view;
     if (FrontQmdGapFixEnabled()) {
-        view.BeginEntryWithWriter(split.CommandCapturePosition(), split.LastExternalQmdWriterPos());
+        const auto ranges = split.ExternalQmdRanges();
+        view.BeginEntryWithRanges(split.CommandCapturePosition(), split.LastExternalQmdWriterPos(),
+                                  split.ExternalQmdRangeSeq(), ranges.data(), ranges.size(), split.ConsumedNow());
     } else {
         view.BeginEntry(split.CommandCapturePosition());
     }
@@ -1003,7 +1005,9 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
     FrontQmd& q = FrontQmdOf(split, fs);
     View& view = *q.view;
     if (FrontQmdGapFixEnabled()) {
-        view.BeginEntryWithWriter(split.CommandCapturePosition(), split.LastExternalQmdWriterPos());
+        const auto ranges = split.ExternalQmdRanges();
+        view.BeginEntryWithRanges(split.CommandCapturePosition(), split.LastExternalQmdWriterPos(),
+                                  split.ExternalQmdRangeSeq(), ranges.data(), ranges.size(), split.ConsumedNow());
     } else {
         view.BeginEntry(split.CommandCapturePosition());
     }
@@ -1177,6 +1181,21 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
         }
     } else {
         // Not valued: its releases are writes the front cannot name, anywhere (QMDs included), until the back ran them.
+        if (result == View::Result::Waited) {
+            static std::array<u64, 6> wait_reasons{};
+            static u64 wait_total{};
+            const auto r_idx = static_cast<std::size_t>(view.LastWaitReason());
+            if (r_idx < wait_reasons.size()) {
+                ++wait_reasons[r_idx];
+            }
+            ++wait_total;
+            if (wait_total == 100 || wait_total == 1000 || (wait_total % 5000) == 0) [[unlikely]] {
+                LOG_INFO(HW_GPU,
+                         "[FrontQmdWaited] total={} unplaced={} large={} cell_write={} cell_coll={} inline_mismatch={} none={}",
+                         wait_total, wait_reasons[1], wait_reasons[2], wait_reasons[3], wait_reasons[4],
+                         wait_reasons[5], wait_reasons[0]);
+            }
+        }
         view.NotValued();
         view.PlaceUnplaced(position);
         split.NoteBlindRelease();
@@ -1452,7 +1471,7 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
     // MD (draw-path-plan 14.3): FlushPartial writes the end of an inline upload to a range the front does not follow.
     const bool all_notes = split.AllReleaseNotes();
     if (all_notes) [[unlikely]] {
-        FrontNoteFlush(split, fs, [&] { split.DeferUnranged([this] { upload_state.FlushPartial(); }); }); // SL-4
+        FrontNoteFlush(split, fs, [&] { split.DeferUnrangedNoQmd([this] { upload_state.FlushPartial(); }); }); // SL-4
     } else {
         split.DeferUnranged([this] { upload_state.FlushPartial(); });
     }
@@ -1501,16 +1520,23 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
         return native_interpreter.ExecuteDecoded(macro.native_decoded_code, start, fs.parameters,
                                                  read, emit);
     }();
-    const auto flush_end = [&] {
-        split.DeferUnranged([this] {
-            upload_state.FlushPartial();
-            // A failure the macro's writes caused lasts until it ends, as on one thread.
-            VideoCommon::GpuSplit::ClearNativeFailures(this);
-        });
-    };
     if (all_notes) [[unlikely]] {
-        FrontNoteFlush(split, fs, flush_end); // SL-4
+        const auto flush_end_no_qmd = [&] {
+            split.DeferUnrangedNoQmd([this] {
+                upload_state.FlushPartial();
+                // A failure the macro's writes caused lasts until it ends, as on one thread.
+                VideoCommon::GpuSplit::ClearNativeFailures(this);
+            });
+        };
+        FrontNoteFlush(split, fs, flush_end_no_qmd); // SL-4
     } else {
+        const auto flush_end = [&] {
+            split.DeferUnranged([this] {
+                upload_state.FlushPartial();
+                // A failure the macro's writes caused lasts until it ends, as on one thread.
+                VideoCommon::GpuSplit::ClearNativeFailures(this);
+            });
+        };
         flush_end();
     }
     if (!result.success) {

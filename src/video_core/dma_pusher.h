@@ -223,9 +223,28 @@ private:
     template<bool Observe> void CallMultiMethod(const u32* base_start, u32 num_methods);
     [[nodiscard]] bool WantsSegment() const;
     /// SL-4 (front_release_notes=all): `count` words of `method` were just sent to the copy engine `engine`: its
-    /// semaphore registers are copied, and a launch notes the semaphore it releases.
+    /// semaphore and destination registers are copied, and a launch notes both semaphore release and QMD write range.
     void NoteCopyWrites(const Engines::EngineInterface* engine, u32 method, const u32* words, u32 count);
+    /// Tracks Fermi2D destination surface registers on Front and notes the destination write range at blit trigger.
+    void NoteFermi2DWrites(const Engines::EngineInterface* engine, u32 method, const u32* words, u32 count);
     Engines::FrontReleaseNotes::CopySemaphoreCopy copy_semaphore; ///< Front only (NoteCopyWrites)
+    struct FrontDmaDestState {
+        const Engines::EngineInterface* engine{};
+        u64 stamp{};
+        u32 offset_out_upper{};
+        u32 offset_out_lower{};
+        s32 pitch_out{};
+        u32 line_length_in{};
+        u32 line_count{};
+        u32 remap_dst_raw{};
+        u8 seen_mask{}; ///< bit 0: upper, bit 1: lower, bit 2: line_length_in
+    } front_dma_dest{};
+    struct FrontFermi2DDestState {
+        const Engines::EngineInterface* engine{};
+        u64 stamp{};
+        std::array<u32, 10> dst_words{};
+        u16 seen_mask{}; ///< bits 0..9 for dst surface words
+    } front_fermi2d_dest{};
 
 public:
     Common::ScratchBuffer<CommandHeader> command_headers; ///< Buffer for list of commands fetched at once

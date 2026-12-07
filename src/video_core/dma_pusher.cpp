@@ -17,9 +17,13 @@
 #include "video_core/accuracy_parts.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/control/channel_state.h"
+#include "video_core/engines/fermi_2d.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/engines/maxwell_dma.h"
 #include "video_core/gpu.h"
+#include "video_core/surface.h"
+#include "video_core/textures/decoders.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/gpu_split.h"
 #include "video_core/gpu_written_list.h"
@@ -1153,6 +1157,9 @@ void DmaPusher::CallMethod(u32 argument) {
             } else if (subchannel_type[dma_state.subchannel] == Engines::EngineTypes::MaxwellDMA &&
                        split.AllReleaseNotes()) [[unlikely]] {
                 NoteCopyWrites(subchannel, dma_state.method, &argument, 1); // SL-4
+            } else if (subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Fermi2D &&
+                       split.AllReleaseNotes()) [[unlikely]] {
+                NoteFermi2DWrites(subchannel, dma_state.method, &argument, 1);
             }
             return;
         }
@@ -1209,6 +1216,9 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
             } else if (subchannel_type[dma_state.subchannel] == Engines::EngineTypes::MaxwellDMA &&
                        split.AllReleaseNotes()) [[unlikely]] {
                 NoteCopyWrites(subchannel, dma_state.method, base_start, num_methods); // SL-4
+            } else if (subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Fermi2D &&
+                       split.AllReleaseNotes()) [[unlikely]] {
+                NoteFermi2DWrites(subchannel, dma_state.method, base_start, num_methods);
             }
             return;
         }
@@ -1233,18 +1243,98 @@ void DmaPusher::NoteCopyWrites(const Engines::EngineInterface* engine, u32 metho
     const u64 stamp = split.Starts();
     // docs/back-thread-split-plan.md 3.38: the counters of the medium "Front release notes" line.
     const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium);
+    if (front_dma_dest.engine != engine || front_dma_dest.stamp != stamp) {
+        front_dma_dest = {};
+        front_dma_dest.engine = engine;
+        front_dma_dest.stamp = stamp;
+    }
     for (u32 i = 0; i < count; ++i) {
-        copy_semaphore.Write(engine, method, words[i], stamp);
+        const u32 w = words[i];
+        copy_semaphore.Write(engine, method, w, stamp);
+        switch (method) {
+        case 0x102:
+            front_dma_dest.offset_out_upper = w;
+            front_dma_dest.seen_mask |= 1U;
+            break;
+        case 0x103:
+            front_dma_dest.offset_out_lower = w;
+            front_dma_dest.seen_mask |= 2U;
+            break;
+        case 0x105:
+            front_dma_dest.pitch_out = static_cast<s32>(w);
+            break;
+        case 0x106:
+            front_dma_dest.line_length_in = w;
+            front_dma_dest.seen_mask |= 4U;
+            break;
+        case 0x107:
+            front_dma_dest.line_count = w;
+            break;
+        case 0x1c2:
+            front_dma_dest.remap_dst_raw = w;
+            break;
+        default:
+            break;
+        }
         if (method != FRN::CopySemaphoreCopy::LaunchMethod) {
             continue;
         }
-        const FRN::CopyRelease release = FRN::ClassifyCopyLaunch(words[i]);
+        // Track exact destination write range for FrontQmdView so unrelated DMA copies do not invalidate QMD notes.
+        const u32 transfer_type = w & 3U;
+        if (transfer_type != 0) {
+            bool ranged = false;
+            if ((front_dma_dest.seen_mask & 7U) == 7U) {
+                const GPUVAddr dst_gpu =
+                    (static_cast<GPUVAddr>(front_dma_dest.offset_out_upper & 0xffU) << 32) |
+                    front_dma_dest.offset_out_lower;
+                const bool multi_line = ((w >> 9) & 1U) != 0;
+                const bool dst_pitch = ((w >> 8) & 1U) != 0;
+                const bool remap = ((w >> 10) & 1U) != 0;
+                u64 copy_size = 0;
+                bool is_linear_dest = false;
+                if (!multi_line) {
+                    const bool is_const_a = remap && ((front_dma_dest.remap_dst_raw & 7U) == 4U);
+                    if (is_const_a) {
+                        const u32 comp_size = ((front_dma_dest.remap_dst_raw >> 16) & 3U) + 1U;
+                        copy_size = static_cast<u64>(front_dma_dest.line_length_in) * comp_size;
+                        is_linear_dest = true;
+                    } else {
+                        const auto dst_kind = memory_manager.GetPageKind(dst_gpu);
+                        if (dst_kind == PTEKind::PITCH || dst_kind == PTEKind::GENERIC_16BX2) {
+                            // Only treat pitch-kind 1D destinations as linear byte ranges; block-linear falls back.
+                            is_linear_dest = (dst_kind == PTEKind::PITCH);
+                            copy_size = front_dma_dest.line_length_in;
+                        }
+                    }
+                } else if (dst_pitch && front_dma_dest.line_count != 0 && front_dma_dest.line_length_in != 0 &&
+                           front_dma_dest.pitch_out >= 0) {
+                    copy_size = u64{front_dma_dest.line_count - 1} *
+                                    static_cast<u64>(front_dma_dest.pitch_out) +
+                                front_dma_dest.line_length_in;
+                    is_linear_dest = true;
+                }
+                if (is_linear_dest && copy_size != 0 && copy_size <= (64ULL << 20)) {
+                    if (const auto dev = memory_manager.GpuToCpuAddress(dst_gpu);
+                        dev && memory_manager.DeviceContiguousSize(dst_gpu, copy_size) >= copy_size) {
+                        split.NoteExternalQmdWriteRange(*dev, *dev + copy_size);
+                        ranged = true;
+                    }
+                } else if (is_linear_dest && copy_size == 0) {
+                    ranged = true;
+                }
+            }
+            if (!ranged) {
+                split.NoteExternalQmdWriter();
+            }
+        }
+        const FRN::CopyRelease release = FRN::ClassifyCopyLaunch(w);
         if (!release.writes) {
             continue;
         }
         const auto copied = copy_semaphore.At(engine, stamp);
         if (!copied.address_known) {
             split.NoteBlindRelease();
+            split.NoteExternalQmdWriter();
             if (stats) {
                 FRN::Count(FRN::SessionCounters().copy_blind);
             }
@@ -1256,6 +1346,7 @@ void DmaPusher::NoteCopyWrites(const Engines::EngineInterface* engine, u32 metho
         if (!device) {
             continue; // An acquire there does not translate either: it drains
         }
+        split.NoteExternalQmdWriteRange(*device, *device + release.bytes);
         if (copied.payload_known) {
             split.NoteRelease(*device, copied.payload, release.bytes, translation, AA::Producer::Dma);
             if (stats) {
@@ -1266,6 +1357,57 @@ void DmaPusher::NoteCopyWrites(const Engines::EngineInterface* engine, u32 metho
             if (stats) {
                 FRN::Count(FRN::SessionCounters().copy_unknown);
             }
+        }
+    }
+}
+
+void DmaPusher::NoteFermi2DWrites(const Engines::EngineInterface* engine, u32 method, const u32* words, u32 count) {
+    auto& split = VideoCommon::GpuSplit::Get();
+    const u64 stamp = split.Starts();
+    if (front_fermi2d_dest.engine != engine || front_fermi2d_dest.stamp != stamp) {
+        front_fermi2d_dest = {};
+        front_fermi2d_dest.engine = engine;
+        front_fermi2d_dest.stamp = stamp;
+    }
+    constexpr u32 dst_base = FERMI2D_REG_INDEX(dst);
+    constexpr u32 trigger_method = FERMI2D_REG_INDEX(pixels_from_memory.src_y0) + 1;
+    for (u32 i = 0; i < count; ++i) {
+        if (method >= dst_base && method < dst_base + 10U) {
+            const u32 idx = method - dst_base;
+            front_fermi2d_dest.dst_words[idx] = words[i];
+            front_fermi2d_dest.seen_mask |= static_cast<u16>(1U << idx);
+            continue;
+        }
+        if (method != trigger_method) {
+            continue;
+        }
+        bool ranged = false;
+        if ((front_fermi2d_dest.seen_mask & 0x3FFU) == 0x3FFU) {
+            Engines::Fermi2D::Surface dst{};
+            std::memcpy(&dst, front_fermi2d_dest.dst_words.data(), sizeof(dst));
+            const GPUVAddr dst_gpu = dst.Address();
+            u64 surface_size = 0;
+            if (dst.linear == Engines::Fermi2D::MemoryLayout::Pitch) {
+                surface_size = u64{dst.pitch} * dst.height;
+            } else {
+                const auto pixel_format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(dst.format);
+                const u32 bpp = VideoCore::Surface::BytesPerBlock(pixel_format);
+                if (bpp != 0 && dst.width != 0 && dst.height != 0) {
+                    const u32 depth = (std::max)(dst.depth, 1U);
+                    surface_size = Texture::CalculateSize(true, bpp, dst.width, dst.height, depth,
+                                                          dst.block_height, dst.block_depth);
+                }
+            }
+            if (surface_size != 0 && surface_size <= (128ULL << 20)) {
+                if (const auto dev = memory_manager.GpuToCpuAddress(dst_gpu);
+                    dev && memory_manager.DeviceContiguousSize(dst_gpu, surface_size) >= surface_size) {
+                    split.NoteExternalQmdWriteRange(*dev, *dev + surface_size);
+                    ranged = true;
+                }
+            }
+        }
+        if (!ranged) {
+            split.NoteExternalQmdWriter();
         }
     }
 }

@@ -1455,7 +1455,24 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     if (method == MAXWELL3D_REG_INDEX(report_semaphore.query) && split.AllReleaseNotes()) [[unlikely]] {
         FrontNoteReport(split, fs.regs.data(), 1); // SL-4
     } else if (method == MAXWELL3D_REG_INDEX(inline_data)) [[unlikely]] {
-        split.NoteExternalQmdWriter();
+        Upload::Registers upload;
+        std::memcpy(&upload, fs.regs.data() + MAXWELL3D_REG_INDEX(upload), sizeof(upload));
+        const bool is_pitch = (fs.regs[MAXWELL3D_REG_INDEX(launch_dma)] & 1U) != 0;
+        bool ranged = false;
+        if (is_pitch && upload.line_count != 0 && upload.line_length_in != 0) {
+            const u64 size = u64{upload.line_count - 1} * upload.dest.pitch + upload.line_length_in;
+            const GPUVAddr dst_gpu = upload.dest.Address();
+            if (size != 0 && size <= 64 * 1024) {
+                if (const auto dev = memory_manager.GpuToCpuAddress(dst_gpu);
+                    dev && memory_manager.DeviceContiguousSize(dst_gpu, size) >= size) {
+                    split.NoteExternalQmdWriteRange(*dev, *dev + size);
+                    ranged = true;
+                }
+            }
+        }
+        if (!ranged) {
+            split.NoteExternalQmdWriter();
+        }
     }
     if (split.FrontNotes() && sent == Outcome::ExecutableSent) [[unlikely]] {
         // The value an upload writes is the register after the entry (shadow RAM replay applied), as on the back.
@@ -1607,7 +1624,24 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     if (method == MAXWELL3D_REG_INDEX(report_semaphore.query) && amount != 0 && split.AllReleaseNotes()) [[unlikely]] {
         FrontNoteReport(split, fs.regs.data(), amount); // SL-4
     } else if (method == MAXWELL3D_REG_INDEX(inline_data) && amount != 0) [[unlikely]] {
-        split.NoteExternalQmdWriter();
+        Upload::Registers upload;
+        std::memcpy(&upload, fs.regs.data() + MAXWELL3D_REG_INDEX(upload), sizeof(upload));
+        const bool is_pitch = (fs.regs[MAXWELL3D_REG_INDEX(launch_dma)] & 1U) != 0;
+        bool ranged = false;
+        if (is_pitch && upload.line_count != 0 && upload.line_length_in != 0) {
+            const u64 size = u64{upload.line_count - 1} * upload.dest.pitch + upload.line_length_in;
+            const GPUVAddr dst_gpu = upload.dest.Address();
+            if (size != 0 && size <= 64 * 1024) {
+                if (const auto dev = memory_manager.GpuToCpuAddress(dst_gpu);
+                    dev && memory_manager.DeviceContiguousSize(dst_gpu, size) >= size) {
+                    split.NoteExternalQmdWriteRange(*dev, *dev + size);
+                    ranged = true;
+                }
+            }
+        }
+        if (!ranged) {
+            split.NoteExternalQmdWriter();
+        }
     }
     if (split.FrontNotes() && execution_mask[method]) [[unlikely]] {
         NoteFrontEntry(split, fs.regs.data(), method, base_start, amount);

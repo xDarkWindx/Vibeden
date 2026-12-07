@@ -135,6 +135,15 @@ public:
             macro_md->NoteUnranged(write_position, MacroReadSim::Source::Defer);
         }
     }
+    /// Same as DeferUnranged for macro_sim/macro_md, without poisoning external_qmd_writer_pos
+    /// (used by KeplerCompute::FrontNoteFlush which already places its exact upload range in FrontQmdView).
+    template <typename Func>
+    void DeferUnrangedNoQmd(const Func& func) {
+        Defer(func);
+        if (macro_md != nullptr) [[unlikely]] {
+            macro_md->NoteUnranged(write_position, MacroReadSim::Source::Defer);
+        }
+    }
     template <typename Func>
     void DeferClassified(const Func& func) {
         DeferEntry(func);
@@ -284,17 +293,39 @@ public:
             macro_md->NoteUnranged(CommandCapturePosition(), MacroReadSim::Source::Unnoted3D);
         }
     }
-    /// Position of the newest non-compute entry that may have written guest memory outside the compute QMD view
-    /// (DMA copies, 2D/inline uploads, unnoted 3D entries, unranged deferred calls). Front only.
+    struct ExternalQmdRange {
+        u64 device_begin{};
+        u64 device_end{};
+        u64 position{};
+    };
+    static constexpr size_t ExternalQmdRangeCap = 64;
+
+    /// Position of the newest unranged non-compute entry that may have written guest memory outside
+    /// the compute QMD view (unmapped/block-linear DMA/2D/inline uploads, unnoted 3D entries, etc.). Front only.
     [[nodiscard]] u64 LastExternalQmdWriterPos() const noexcept {
         return last_external_qmd_writer_pos;
     }
-    /// Marks that a non-compute entry just sent may write guest memory (for FrontQmdView::BeginEntryWithWriter).
+    [[nodiscard]] u64 ExternalQmdRangeSeq() const noexcept {
+        return external_qmd_range_seq;
+    }
+    [[nodiscard]] std::span<const ExternalQmdRange> ExternalQmdRanges() const noexcept {
+        return external_qmd_ranges;
+    }
+    /// Marks that a non-compute entry just sent may write arbitrary guest memory (for FrontQmdView).
     void NoteExternalQmdWriter(u64 pos = 0) noexcept {
         const u64 p = pos != 0 ? pos : CommandCapturePosition();
         if (p > last_external_qmd_writer_pos) {
             last_external_qmd_writer_pos = p;
         }
+    }
+    /// Marks that a non-compute entry just sent writes only the known device range [dev_begin, dev_end).
+    void NoteExternalQmdWriteRange(u64 dev_begin, u64 dev_end, u64 pos = 0) noexcept {
+        if (dev_end <= dev_begin) {
+            return;
+        }
+        const u64 p = pos != 0 ? pos : CommandCapturePosition();
+        external_qmd_ranges[external_qmd_range_seq % ExternalQmdRangeCap] = {dev_begin, dev_end, p};
+        ++external_qmd_range_seq;
     }
     /// MD: a host-level wait on the front (the puller's WaitForIdle, a list cut): the snapshots taken before it are
     /// dropped. `source`: who, for the statistics.
@@ -604,9 +635,12 @@ private:
     /// True while front_engine is a MaxwellDMA copy engine (tracks last_dma_write_pos for between-methods cut skips).
     bool front_engine_is_dma{};
     u64 last_dma_write_pos{};
-    /// True while front_engine is an external guest-memory writer (DMA/2D/KeplerMemory/unknown; not Maxwell3D/KeplerCompute).
+    /// True while front_engine is an untracked external guest-memory writer (KeplerMemory/unknown;
+    /// Maxwell3D, KeplerCompute, MaxwellDMA, and Fermi2D report their own ranged writes explicitly).
     bool front_engine_is_external_qmd_writer{};
     u64 last_external_qmd_writer_pos{};
+    u64 external_qmd_range_seq{};
+    std::array<ExternalQmdRange, ExternalQmdRangeCap> external_qmd_ranges{};
     /// N2: the position after the last entry that may write guest memory through the GPU (0: none since the start).
     u64 last_writer_position{};
     /// N2, verify: the target writer would wait for (cut_target is sync's then).

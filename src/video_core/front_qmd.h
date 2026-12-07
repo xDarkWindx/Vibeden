@@ -81,11 +81,13 @@ public:
     }
 
     /// The back ran everything sent up to `position` and runs nothing: the table becomes `back`'s, as of `generation`.
-    void Retake(const Tegra::NativeQmdScheduler& back, std::uint64_t position, std::uint64_t generation) {
+    void Retake(const Tegra::NativeQmdScheduler& back, std::uint64_t position, std::uint64_t generation,
+                std::uint64_t external_range_seq = 0) {
         table.CopyStatesFrom(back);
         current = true;
         known_end = position;
         table_generation = generation;
+        seen_external_range_seq = external_range_seq;
     }
     /// The table is no longer the back's (the engine changed its context, another engine signalled the same table).
     void Lose() {
@@ -108,6 +110,57 @@ public:
         if (position != known_end && external_writer_pos > known_end) {
             last_unplaced = (std::max)(last_unplaced, external_writer_pos);
         }
+    }
+    /// Before a compute entry when the split tracks both unranged external writers (`external_writer_pos`)
+    /// and ranged external writers (`external_ranges` ring indexed by `external_range_seq`): only unranged
+    /// writers or ring overflows advance `last_unplaced`; ranged writes mark only their affected granules
+    /// (or the O(1) `large_writes` ring for writes > 4 KiB).
+    template <class Range>
+    void BeginEntryWithRanges(std::uint64_t position, std::uint64_t external_writer_pos,
+                              std::uint64_t external_range_seq, const Range* ranges, std::size_t range_cap,
+                              std::uint64_t consumed) {
+        if (position != known_end && external_writer_pos > known_end) {
+            last_unplaced = (std::max)(last_unplaced, external_writer_pos);
+        }
+        if (external_range_seq != seen_external_range_seq) {
+            const std::uint64_t delta = external_range_seq - seen_external_range_seq;
+            if (delta > range_cap) {
+                // Ring overflowed since last compute entry: conservatively fold newest ranged write into last_unplaced.
+                const auto& newest = ranges[(external_range_seq - 1) % range_cap];
+                if (newest.position > known_end) {
+                    last_unplaced = (std::max)(last_unplaced, newest.position);
+                }
+            } else {
+                for (std::uint64_t seq = seen_external_range_seq; seq < external_range_seq; ++seq) {
+                    const auto& entry = ranges[seq % range_cap];
+                    if (entry.position > known_end && entry.device_end > entry.device_begin) {
+                        PlaceExternalRange(entry.device_begin, entry.device_end, entry.position, consumed);
+                    }
+                }
+            }
+            seen_external_range_seq = external_range_seq;
+        }
+    }
+    /// Places a ranged external write [dev_begin, dev_end) at `position`: small writes (<= 4 KiB) go into the
+    /// granule table; larger writes (e.g. 2D blits or bulk DMA copies) go into the O(1) `large_writes` ring
+    /// so they never pollute `cells` with hash collisions.
+    void PlaceExternalRange(std::uint64_t dev_begin, std::uint64_t dev_end, std::uint64_t position,
+                            std::uint64_t consumed) {
+        const std::uint64_t bytes = dev_end - dev_begin;
+        if (bytes == 0) {
+            return;
+        }
+        if (bytes <= 4096) {
+            PlaceWrite(dev_begin, bytes, position);
+            return;
+        }
+        LargeWrite& slot = large_writes[large_write_count % large_writes.size()];
+        if (slot.position > consumed) {
+            // Evicting a still-unconsumed large range: fold its position conservatively into last_unplaced.
+            last_unplaced = (std::max)(last_unplaced, slot.position);
+        }
+        slot = {dev_begin, dev_end, position};
+        ++large_write_count;
     }
     /// After it: the next BeginEntry at `position` follows without a gap.
     void EndEntry(std::uint64_t position) {
@@ -331,6 +384,18 @@ public:
         current = false;
     }
 
+    enum class WaitReason : std::uint8_t {
+        None,
+        Unplaced,
+        LargeWrite,
+        CellWrite,
+        CellCollision,
+        InlineMismatch,
+    };
+    [[nodiscard]] WaitReason LastWaitReason() const noexcept {
+        return last_wait_reason;
+    }
+
 private:
     static constexpr unsigned GranuleBits = 8; ///< a QMD: 256 bytes at a 256-byte boundary
     static constexpr std::size_t SlotBits = 12;
@@ -344,17 +409,41 @@ private:
         std::uint64_t position{};
         Descriptor qmd{};
     };
+    struct LargeWrite {
+        std::uint64_t dev_begin{};
+        std::uint64_t dev_end{};
+        std::uint64_t position{};
+    };
 
     [[nodiscard]] static std::size_t Slot(std::uint64_t granule) {
         return static_cast<std::size_t>((granule ^ (granule >> SlotBits)) & ((std::size_t{1} << SlotBits) - 1));
     }
     /// The last write sent that may have written the granule, as a position (0: none since the start).
-    [[nodiscard]] std::uint64_t Target(std::uint64_t granule, std::uint64_t consumed) const {
+    [[nodiscard]] std::uint64_t Target(std::uint64_t granule, std::uint64_t consumed,
+                                       WaitReason* out_reason = nullptr) const {
         std::uint64_t target = last_unplaced;
+        WaitReason reason = last_unplaced > consumed ? WaitReason::Unplaced : WaitReason::None;
+        const std::uint64_t gran_begin = granule << GranuleBits;
+        const std::uint64_t gran_end = gran_begin + (std::uint64_t{1} << GranuleBits);
+        const std::size_t live_large = (std::min)(large_write_count, large_writes.size());
+        for (std::size_t i = 0; i < live_large; ++i) {
+            const LargeWrite& lw = large_writes[i];
+            if (lw.position > target && lw.position > consumed && gran_end > lw.dev_begin &&
+                gran_begin < lw.dev_end) {
+                target = lw.position;
+                reason = WaitReason::LargeWrite;
+            }
+        }
         const Cell& cell = cells[Slot(granule)];
         if (cell.position != 0 && (cell.key == granule || cell.position > consumed)) {
             // Another granule's queued write: one to ours may hide under it, at or before its position.
-            target = (std::max)(target, cell.position);
+            if (cell.position > target) {
+                target = cell.position;
+                reason = cell.key == granule ? WaitReason::CellWrite : WaitReason::CellCollision;
+            }
+        }
+        if (out_reason != nullptr) {
+            *out_reason = reason;
         }
         return target;
     }
@@ -366,8 +455,10 @@ private:
         if (!device) {
             return Result::Unreadable;
         }
-        const std::uint64_t target = Target(*device >> GranuleBits, consumed);
+        WaitReason reason = WaitReason::None;
+        const std::uint64_t target = Target(*device >> GranuleBits, consumed, &reason);
         // The last inline QMD sent there, if the back has not written it yet and it is the last write there.
+        bool saw_inline = false;
         for (std::size_t i = 1; i <= (std::min)(inline_count, inline_writes.size()); ++i) {
             const InlineWrite& written = inline_writes[(inline_count - i) % inline_writes.size()];
             if (written.position <= consumed) {
@@ -378,10 +469,12 @@ private:
                     descriptor = written.qmd;
                     return std::nullopt;
                 }
+                saw_inline = true;
                 break;
             }
         }
         if (target > consumed) {
+            last_wait_reason = (saw_inline && reason == WaitReason::CellWrite) ? WaitReason::InlineMismatch : reason;
             return Result::Waited;
         }
         // As for the acquires: a page the GPU wrote may be newer in the buffer cache than in memory.
@@ -416,9 +509,13 @@ private:
     std::uint64_t table_generation{};
     std::uint64_t known_end{};
     std::uint64_t last_unplaced{};
+    std::uint64_t seen_external_range_seq{};
     std::array<Cell, std::size_t{1} << SlotBits> cells{};
-    std::array<InlineWrite, 128> inline_writes{};
+    std::array<InlineWrite, 512> inline_writes{};
     std::size_t inline_count{};
+    std::array<LargeWrite, 16> large_writes{};
+    std::size_t large_write_count{};
+    mutable WaitReason last_wait_reason{WaitReason::None};
     std::optional<std::pair<std::uint64_t, std::uint64_t>> upload_range;
     std::vector<Release> releases;
     std::vector<Address> reads;
