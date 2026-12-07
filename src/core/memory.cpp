@@ -603,88 +603,92 @@ struct Memory::Impl {
             return;
         }
 
-        if (cached && current_page_table->fastmem_arena) {
-            Common::MemoryPermission perm{};
-            if (!Settings::values.use_reactive_flushing.GetValue() || SelectiveReadTraps()) {
-                perm |= Common::MemoryPermission::Read;
-            }
-            // docs/draw-path-plan.md 32.182, critical-path-study.md 10.231: under selective read traps, serialize
-            // with read_trap_mutex and grant Read only to unarmed runs so an already-armed page never transiently
-            // regains read permission during recache.
-            if (ReadTraps::ReprotectAfterCache(read_traps_policy, true, perm != Common::MemoryPermission{}))
-                [[unlikely]] {
-                ProtectCachedRegionWithTraps(vaddr, size, perm);
-            } else {
-                host_buffer->Protect(vaddr, size, perm);
-            }
-        }
-
-        // Iterate over a contiguous CPU address space, which corresponds to the specified GPU
-        // address space, marking the region as un/cached. The region is marked un/cached at a
-        // granularity of CPU pages, hence why we iterate on a CPU page basis (note: GPU page size
-        // is different). This assumes the specified GPU address region is contiguous as well.
-
         const u64 first_page = vaddr >> YUZU_PAGEBITS;
         const u64 num_pages = ((vaddr + size - 1) >> YUZU_PAGEBITS) - first_page + 1;
         current_page_table->entries.CommitRegion(first_page, first_page + num_pages);
+
+        if (cached) {
+            // Find the tight sub-range of pages actually transitioning into RasterizerCachedMemory.
+            // Overlapping GPU regions frequently re-mark already-cached pages; skipping VirtualProtect
+            // when no page changes avoids redundant NtProtectVirtualMemory syscalls and TLB shootdowns.
+            u64 dirty_first = num_pages;
+            u64 dirty_last = 0;
+            for (u64 i = 0; i < num_pages; ++i) {
+                const Common::PageType page_type =
+                    current_page_table->entries.GetUnchecked(first_page + i).Type();
+                if (page_type == Common::PageType::Memory || page_type == Common::PageType::DebugMemory) {
+                    if (dirty_first == num_pages) {
+                        dirty_first = i;
+                    }
+                    dirty_last = i;
+                }
+            }
+            if (dirty_first == num_pages) {
+                return;
+            }
+            if (current_page_table->fastmem_arena) {
+                Common::MemoryPermission perm{};
+                if (!Settings::values.use_reactive_flushing.GetValue() || SelectiveReadTraps()) {
+                    perm |= Common::MemoryPermission::Read;
+                }
+                const u64 protect_vaddr = (first_page + dirty_first) << YUZU_PAGEBITS;
+                const u64 protect_size = (dirty_last - dirty_first + 1) << YUZU_PAGEBITS;
+                if (ReadTraps::ReprotectAfterCache(read_traps_policy, true, perm != Common::MemoryPermission{}))
+                    [[unlikely]] {
+                    ProtectCachedRegionWithTraps(protect_vaddr, protect_size, perm);
+                } else {
+                    host_buffer->Protect(protect_vaddr, protect_size, perm);
+                }
+            }
+            for (u64 i = dirty_first; i <= dirty_last; ++i) {
+                auto& entry = current_page_table->entries.GetUnchecked(first_page + i);
+                const Common::PageType page_type = entry.Type();
+                if (page_type == Common::PageType::Memory || page_type == Common::PageType::DebugMemory) {
+                    entry.MarkRasterizerCached();
+                }
+            }
+            return;
+        }
+
+        u64 uncached_first = num_pages;
+        u64 uncached_last = 0;
         for (u64 i = 0; i < num_pages; ++i) {
             auto& entry = current_page_table->entries.GetUnchecked(first_page + i);
             const Common::PageType page_type = entry.Type();
-            if (cached) {
-                // Switch page type to cached if now cached
-                switch (page_type) {
-                case Common::PageType::Unmapped:
-                    // It is not necessary for a process to have this region mapped into its address
-                    // space, for example, a system module need not have a VRAM mapping.
-                    break;
-                case Common::PageType::DebugMemory:
-                case Common::PageType::Memory:
-                    entry.MarkRasterizerCached();
-                    break;
-                case Common::PageType::RasterizerCachedMemory:
-                    // There can be more than one GPU region mapped per CPU region, so it's common
-                    // that this area is already marked as cached.
-                    break;
-                default:
-                    UNREACHABLE();
+            switch (page_type) {
+            case Common::PageType::Unmapped: // NOLINT(bugprone-branch-clone)
+                break;
+            case Common::PageType::DebugMemory:
+            case Common::PageType::Memory:
+                break;
+            case Common::PageType::RasterizerCachedMemory: {
+                if (uncached_first == num_pages) {
+                    uncached_first = i;
                 }
-            } else {
-                // Switch page type to uncached if now uncached
-                switch (page_type) {
-                case Common::PageType::Unmapped: // NOLINT(bugprone-branch-clone)
-                    // It is not necessary for a process to have this region mapped into its address
-                    // space, for example, a system module need not have a VRAM mapping.
-                    break;
-                case Common::PageType::DebugMemory:
-                case Common::PageType::Memory:
-                    // There can be more than one GPU region mapped per CPU region, so it's common
-                    // that this area is already unmarked as cached.
-                    break;
-                case Common::PageType::RasterizerCachedMemory: {
-                    if (auto [ptr, _, block] = entry.PointerTypeBlock(true); ptr == 0) {
-                        // It's possible that this function has been called while updating the
-                        // pagetable after unmapping a VMA. In that case the underlying VMA will no
-                        // longer exist, and we should just leave the pagetable entry blank.
-                        entry.Store(false, Common::PageType::Unmapped, block, 0);
-                    } else {
-                        entry.Store(false, Common::PageType::Memory, block, ptr);
-                    }
-                    break;
+                uncached_last = i;
+                if (auto [ptr, _, block] = entry.PointerTypeBlock(true); ptr == 0) {
+                    entry.Store(false, Common::PageType::Unmapped, block, 0);
+                } else {
+                    entry.Store(false, Common::PageType::Memory, block, ptr);
                 }
-                default:
-                    UNREACHABLE();
-                }
+                break;
+            }
+            default:
+                UNREACHABLE();
             }
         }
-        if (!cached) {
-            // docs/critical-path-study.md 10.168 GR-B4, 10.177 GR-D6, 10.231: strict uncache order
-            // (PageType -> ClearReadTrapPages under read_trap_mutex -> Protect(Read|Write)) prevents a concurrent
-            // Disarm or Arm from leaving an uncached page with Read-only or None permission.
-            ClearReadTrapPages(first_page, first_page + num_pages);
-            if (current_page_table->fastmem_arena) {
-                host_buffer->Protect(vaddr, size,
-                                     Common::MemoryPermission::Read | Common::MemoryPermission::Write);
-            }
+        if (uncached_first == num_pages) {
+            return;
+        }
+        // docs/critical-path-study.md 10.168 GR-B4, 10.177 GR-D6, 10.231: strict uncache order
+        // (PageType -> ClearReadTrapPages under read_trap_mutex -> Protect(Read|Write)) prevents a concurrent
+        // Disarm or Arm from leaving an uncached page with Read-only or None permission.
+        const u64 clear_first = first_page + uncached_first;
+        const u64 clear_count = uncached_last - uncached_first + 1;
+        ClearReadTrapPages(clear_first, clear_first + clear_count);
+        if (current_page_table->fastmem_arena) {
+            host_buffer->Protect(clear_first << YUZU_PAGEBITS, clear_count << YUZU_PAGEBITS,
+                                 Common::MemoryPermission::Read | Common::MemoryPermission::Write);
         }
     }
 
@@ -882,13 +886,29 @@ struct Memory::Impl {
         ReadTraps::PageMap<TrapWords>::AreaResult result{};
         {
             std::scoped_lock lock{read_trap_mutex};
+            u64 run_first = 0;
+            u64 run_pages = 0;
+            const auto flush_run = [this, &run_first, &run_pages] {
+                if (run_pages != 0) {
+                    host_buffer->Protect(run_first << YUZU_PAGEBITS, run_pages << YUZU_PAGEBITS,
+                                         Common::MemoryPermission::Read);
+                    run_pages = 0;
+                }
+            };
             result = read_trap_pages.DisarmArea(
                 vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1, generation,
-                [this, selective](u64 page) {
+                [this, selective, &run_first, &run_pages, &flush_run](u64 page) {
                     if (selective && IsCachedPage(page)) {
-                        host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE, Common::MemoryPermission::Read);
+                        if (run_pages != 0 && page == run_first + run_pages) {
+                            ++run_pages;
+                        } else {
+                            flush_run();
+                            run_first = page;
+                            run_pages = 1;
+                        }
                     }
                 });
+            flush_run();
         }
         if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                            VideoCommon::BackStatsSelection::Level::Medium)) {
@@ -943,13 +963,28 @@ struct Memory::Impl {
         u64 disarmed = 0;
         {
             std::scoped_lock lock{read_trap_mutex};
+            u64 run_first = 0;
+            u64 run_pages = 0;
+            const auto flush_run = [this, &run_first, &run_pages] {
+                if (run_pages != 0) {
+                    host_buffer->Protect(run_first << YUZU_PAGEBITS, run_pages << YUZU_PAGEBITS,
+                                         Common::MemoryPermission::Read);
+                    run_pages = 0;
+                }
+            };
             disarmed = read_trap_pages.Disarm(vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1,
-                                              [this, selective](u64 page) {
+                                              [this, selective, &run_first, &run_pages, &flush_run](u64 page) {
                                                   if (selective && IsCachedPage(page)) {
-                                                      host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE,
-                                                                           Common::MemoryPermission::Read);
+                                                      if (run_pages != 0 && page == run_first + run_pages) {
+                                                          ++run_pages;
+                                                      } else {
+                                                          flush_run();
+                                                          run_first = page;
+                                                          run_pages = 1;
+                                                      }
                                                   }
                                               });
+            flush_run();
         }
         if (disarmed != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                             VideoCommon::BackStatsSelection::Level::Medium)) {
