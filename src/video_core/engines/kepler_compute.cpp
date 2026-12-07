@@ -527,6 +527,15 @@ void KeplerCompute::CallMethod(Core::System& system, u32 method, u32 method_argu
 
 void KeplerCompute::CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) {
     if (native_mode) {
+        if (method == KEPLER_COMPUTE_REG_INDEX(data_upload) && amount > 0) {
+            native_registers[method] = base_start[amount - 1];
+            regs.reg_array[method] = base_start[amount - 1];
+            upload_address = current_dma_segment;
+            upload_dirty = current_dirty;
+            current_dirty = false;
+            upload_state.ProcessDataRun(base_start, amount);
+            return;
+        }
         for (u32 i = 0; i < amount; ++i) CallMethod(system, method, base_start[i], methods_pending - i <= 1);
         return;
     }

@@ -5,6 +5,8 @@
 // (gpu_thread_placement.h); here the topology is read (Windows: GetLogicalProcessorInformationEx, as xDarkWindx/xFritchx
 // e9a04cc5 ReadPinningTopology does, cores only) and the mask set with SetThreadGroupAffinity on processor group 0.
 
+#include <cstdlib>
+
 #include "video_core/gpu_thread_placement.h"
 
 #ifdef _WIN32
@@ -65,8 +67,17 @@ const Plan& SessionPlan() {
 #ifdef _WIN32
         // The render thread exists with render_thread lent, verify or on (the Vulkan rasterizer starts it).
         const bool render_core = ::Core::Policy::Session().render_thread != ::Core::Policy::RenderThread::Off;
+        const char* pin_cores_env = std::getenv("EDEN_GPU_PIN_CORES");
+        const bool two_core_gpu = render_core && pin_cores_env != nullptr && pin_cores_env[0] == '2';
         const Topology topology = ReadTopology();
-        const Plan made = MakePlan(topology, render_core);
+        Plan made = MakePlan(topology, render_core && !two_core_gpu);
+        if (two_core_gpu && made.Enabled()) {
+            // Share one physical core's SMT siblings between Front and Render so Back keeps a dedicated
+            // physical core while 6 physical cores remain for the 6 Switch 2 guest cores on 8-core CPUs.
+            made.render = made.front;
+            LOG_INFO(HW_GPU, "[Policy] EDEN_GPU_PIN_CORES=2: Front and Render share {:#x}; Back={:#x}; Guest={:#x}",
+                     made.front, made.back, made.guest);
+        }
         LOG_INFO(HW_GPU, "[Policy] gpu_thread_placement=pin: {}", Describe(made, topology));
         if (made.guest != 0) {
             Common::SetGpuExcludedAffinityMask(made.guest);
