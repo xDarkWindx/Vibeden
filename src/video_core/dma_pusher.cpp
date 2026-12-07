@@ -250,6 +250,12 @@ bool DmaPusher::Step() {
                  on ? "on" : "off");
         return on;
     }();
+    static u64 lws_skipped_no_copy = 0;
+    static u64 lws_skipped_copy_disjoint = 0;
+    static u64 lws_wait_mid_method = 0;
+    static u64 lws_wait_copy_overlap = 0;
+    static u64 lws_wait_copy_unranged = 0;
+    static u64 lws_retry_gpu_written = 0;
     // docs/gpu-produced-data-plan.md 15.13 step 1: an entry with the sync bit is a host-level wait, and the work sent
     // before it is the cut (noted once, not again when the entry resumes after an acquire). Before deciding an entry,
     // the front waits for the back to reach the last cut, so every GPU write before it has set its page bits. Acquires
@@ -261,17 +267,89 @@ bool DmaPusher::Step() {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.gpu_lists.cut_points, 1);
             }
         }
-        if (header.size > 0) {
+        if (header.size > 0 && cut_split.HasPendingListCut()) {
+            const auto log_lws = [&] {
+                const u64 total = lws_skipped_no_copy + lws_skipped_copy_disjoint + lws_wait_mid_method +
+                                  lws_wait_copy_overlap + lws_wait_copy_unranged;
+                if (total != 0 && (total & 16383ULL) == 0) {
+                    LOG_INFO(HW_GPU,
+                             "[ListWaitSkip] no_copy={} copy_disjoint={} wait(mid_method={} copy_overlap={} copy_unranged={}) retry_gpu_written={}",
+                             lws_skipped_no_copy, lws_skipped_copy_disjoint, lws_wait_mid_method,
+                             lws_wait_copy_overlap, lws_wait_copy_unranged, lws_retry_gpu_written);
+                }
+            };
             // SL-5: an entry of a carried kind already known GPU-written (the page bits are sticky) need not wait:
             // carried, the back takes its words at its place; falling back, it waits below before it is read.
             if (lists_indirect && IndirectSkipsCut(static_cast<u32>(header.size))) [[unlikely]] {
                 indirect_cut_skipped = true;
-            } else if (list_wait_skip && dma_state.method_count == 0 && !cut_split.CopyWritersPendingAtCut()) {
-                // Adapted from Fritchii EDEN_NX2_LIST_WAIT_SKIP: a between-methods command buffer entry with no
-                // queued MaxwellDMA copy is CPU-written; if its pages are already GPU-written, ClassifyGpuWrittenEntry
-                // below catches it and immediately waits for the cut.
-                between_methods_cut_skipped = true;
+            } else if (list_wait_skip && dma_state.method_count == 0) {
+                // Adapted from Fritchii EDEN_NX2_LIST_WAIT_SKIP + FRITCHII_LIST_COPY_SKIP: a between-methods
+                // command buffer entry is CPU-written unless a queued MaxwellDMA copy overlaps its device range.
+                bool copy_may_write = false;
+                bool copy_disjoint = false;
+                bool copy_unranged = false;
+                if (cut_split.CopyWritersPendingAtCut()) {
+                    const u64 entry_bytes = u64{header.size} * sizeof(u32);
+                    u64 off = 0;
+                    for (u32 ext = 0; ext < 8 && off < entry_bytes; ++ext) {
+                        const GPUVAddr cur = dma_state.dma_get + off;
+                        const auto dev = memory_manager.GpuToCpuAddress(cur);
+                        if (!dev) {
+                            copy_may_write = true;
+                            copy_unranged = true;
+                            break;
+                        }
+                        const u64 rem = entry_bytes - off;
+                        const u64 span = memory_manager.DeviceContiguousSize(cur, rem);
+                        if (span == 0) {
+                            copy_may_write = true;
+                            copy_unranged = true;
+                            break;
+                        }
+                        const u64 chunk = (std::min)(span, rem);
+                        const auto st = cut_split.CheckDmaWriteRangeOverlap(*dev, *dev + chunk);
+                        if (st == VideoCommon::GpuSplit::DmaOverlapStatus::Overlap) {
+                            copy_may_write = true;
+                            break;
+                        }
+                        if (st == VideoCommon::GpuSplit::DmaOverlapStatus::Unranged) {
+                            copy_may_write = true;
+                            copy_unranged = true;
+                            break;
+                        }
+                        if (st == VideoCommon::GpuSplit::DmaOverlapStatus::Disjoint) {
+                            copy_disjoint = true;
+                        }
+                        off += chunk;
+                    }
+                    if (!copy_may_write && off < entry_bytes) {
+                        copy_may_write = true;
+                        copy_unranged = true;
+                    }
+                }
+                if (!copy_may_write) {
+                    between_methods_cut_skipped = true;
+                    if (copy_disjoint) {
+                        ++lws_skipped_copy_disjoint;
+                    } else {
+                        ++lws_skipped_no_copy;
+                    }
+                    log_lws();
+                } else {
+                    if (copy_unranged) {
+                        ++lws_wait_copy_unranged;
+                    } else {
+                        ++lws_wait_copy_overlap;
+                    }
+                    log_lws();
+                    CutEntryWords entry_words{&memory_manager, dma_state.dma_get, u64{header.size}};
+                    cut_split.WaitListCut(&DigestCutEntryWords, &entry_words, &ClassifyCutEntry);
+                }
             } else {
+                if (list_wait_skip && cut_split.Active()) {
+                    ++lws_wait_mid_method;
+                    log_lws();
+                }
                 // N1 verify: the entry's words, N2 verify: its classification, should the cut compare them (read only
                 // then).
                 CutEntryWords entry_words{&memory_manager, dma_state.dma_get, u64{header.size}};
@@ -297,6 +375,7 @@ bool DmaPusher::Step() {
         if (lists_cut && !use_safe) {
             entry_pages = ClassifyGpuWrittenEntry(dma_state.dma_get, u64{header.size} * sizeof(u32));
             if (entry_pages.written && between_methods_cut_skipped) [[unlikely]] {
+                ++lws_retry_gpu_written;
                 CutEntryWords entry_words{&memory_manager, dma_state.dma_get, u64{header.size}};
                 VideoCommon::GpuSplit::Get().WaitListCut(&DigestCutEntryWords, &entry_words, &ClassifyCutEntry);
                 entry_pages = ClassifyGpuWrittenEntry(dma_state.dma_get, u64{header.size} * sizeof(u32));
@@ -1246,7 +1325,7 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
 namespace {
 
 bool NoteGpuRangeToFrontQmd(const MemoryManager& memory_manager, VideoCommon::GpuSplit& split,
-                            GPUVAddr dst_gpu, u64 size) {
+                            GPUVAddr dst_gpu, u64 size, bool note_dma = false) {
     if (size == 0) {
         return true;
     }
@@ -1267,6 +1346,9 @@ bool NoteGpuRangeToFrontQmd(const MemoryManager& memory_manager, VideoCommon::Gp
         }
         const u64 chunk = (std::min)(span, rem);
         split.NoteExternalQmdWriteRange(*dev, *dev + chunk);
+        if (note_dma) {
+            split.NoteDmaWriteRange(*dev, *dev + chunk);
+        }
         off += chunk;
     }
     return off >= size;
@@ -1384,11 +1466,12 @@ void DmaPusher::NoteCopyWrites(const Engines::EngineInterface* engine, u32 metho
                     }
                 }
                 if (size_known) {
-                    ranged = NoteGpuRangeToFrontQmd(memory_manager, split, dst_gpu, copy_size);
+                    ranged = NoteGpuRangeToFrontQmd(memory_manager, split, dst_gpu, copy_size, true);
                 }
             }
             if (!ranged) {
                 split.NoteExternalQmdWriter(0, 1);
+                split.NoteDmaUnrangedWrite();
             }
         }
         const FRN::CopyRelease release = FRN::ClassifyCopyLaunch(w);
@@ -1399,6 +1482,7 @@ void DmaPusher::NoteCopyWrites(const Engines::EngineInterface* engine, u32 metho
         if (!copied.address_known) {
             split.NoteBlindRelease();
             split.NoteExternalQmdWriter(0, 2);
+            split.NoteDmaUnrangedWrite();
             if (stats) {
                 FRN::Count(FRN::SessionCounters().copy_blind);
             }
@@ -1408,9 +1492,11 @@ void DmaPusher::NoteCopyWrites(const Engines::EngineInterface* engine, u32 metho
         const AA::Translation translation{memory_manager.GetID(), memory_manager.CommandMapGeneration()};
         const auto device = memory_manager.GpuToCpuAddress(copied.address);
         if (!device) {
+            split.NoteDmaUnrangedWrite();
             continue; // An acquire there does not translate either: it drains
         }
         split.NoteExternalQmdWriteRange(*device, *device + release.bytes);
+        split.NoteDmaWriteRange(*device, *device + release.bytes);
         if (copied.payload_known) {
             split.NoteRelease(*device, copied.payload, release.bytes, translation, AA::Producer::Dma);
             if (stats) {

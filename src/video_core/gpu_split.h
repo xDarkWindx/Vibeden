@@ -385,6 +385,62 @@ public:
         }
         return last_dma_write_pos > consumed_cache;
     }
+    enum class DmaOverlapStatus : u8 {
+        None,
+        Disjoint,
+        Overlap,
+        Unranged,
+    };
+    /// Marks that a MaxwellDMA launch writes only the known device range [dev_begin, dev_end). Front only.
+    void NoteDmaWriteRange(u64 dev_begin, u64 dev_end, u64 pos = 0) noexcept {
+        if (dev_end <= dev_begin) {
+            return;
+        }
+        const u64 p = pos != 0 ? pos : CommandCapturePosition();
+        if (p > last_dma_write_pos) {
+            last_dma_write_pos = p;
+        }
+        auto& slot = dma_write_ranges[dma_write_range_seq % DmaWriteRangeCap];
+        if (slot.position > consumed_cache) {
+            const u64 now = consumed.load(std::memory_order_acquire);
+            if (now > consumed_cache) {
+                consumed_cache = now;
+            }
+            if (slot.position > consumed_cache && slot.position > dma_unranged_write_pos) {
+                dma_unranged_write_pos = slot.position;
+            }
+        }
+        slot = {dev_begin, dev_end, p};
+        ++dma_write_range_seq;
+    }
+    /// Marks that a MaxwellDMA launch writes an unmapped or untracked guest range. Front only.
+    void NoteDmaUnrangedWrite(u64 pos = 0) noexcept {
+        const u64 p = pos != 0 ? pos : CommandCapturePosition();
+        if (p > last_dma_write_pos) {
+            last_dma_write_pos = p;
+        }
+        if (p > dma_unranged_write_pos) {
+            dma_unranged_write_pos = p;
+        }
+    }
+    /// Checks whether any unconsumed MaxwellDMA launch may overlap [dev_begin, dev_end). Front only.
+    [[nodiscard]] DmaOverlapStatus CheckDmaWriteRangeOverlap(u64 dev_begin, u64 dev_end) noexcept {
+        if (!CopyWritersPendingAtCut()) {
+            return DmaOverlapStatus::None;
+        }
+        if (dma_unranged_write_pos > consumed_cache) {
+            return DmaOverlapStatus::Unranged;
+        }
+        const size_t count =
+            dma_write_range_seq < DmaWriteRangeCap ? static_cast<size_t>(dma_write_range_seq) : DmaWriteRangeCap;
+        for (size_t i = 0; i < count; ++i) {
+            const auto& r = dma_write_ranges[i];
+            if (r.position > consumed_cache && r.device_begin < dev_end && dev_begin < r.device_end) {
+                return DmaOverlapStatus::Overlap;
+            }
+        }
+        return DmaOverlapStatus::Disjoint;
+    }
     /// Before the front decides an entry: waits until the back ran everything up to the last cut (site DrainListCut).
     /// At most one wait per cut; nothing to wait for without the split or once the back passed it. The front holds no
     /// cache lock here.
@@ -394,6 +450,9 @@ public:
     /// docs/critical-path-study.md 10.129 N2, list_cut_target=verify: `classify` sums up the entry's page classification
     /// (the same context), taken once the back passed the writer's target and again at the sync one. False: none.
     using EntryDigest = bool (*)(void* context, u64* digest);
+    [[nodiscard]] bool HasPendingListCut() const noexcept {
+        return cut_target > consumed_cache;
+    }
     void WaitListCut(EntryDigest digest = nullptr, void* digest_context = nullptr, EntryDigest classify = nullptr) {
         if (cut_target > consumed_cache) [[unlikely]] {
             WaitListCutSlow(digest, digest_context, classify);
@@ -553,8 +612,9 @@ private:
         // PD2-E4-B8: sending new work ends the front's full-drain interval before the back can observe it.
         RenderThread::LeaveFrontDrain();
         write_position += words;
-        if (front_engine_is_dma) [[unlikely]] {
+        if (front_engine_is_dma && !all_release_notes) [[unlikely]] {
             last_dma_write_pos = write_position;
+            dma_unranged_write_pos = write_position;
         }
         if (front_engine_is_external_qmd_writer) [[unlikely]] {
             last_external_qmd_writer_pos = write_position;
@@ -637,9 +697,13 @@ private:
     /// N2: the engine the front sends to is not the 3D one (an unknown one counts as another), set at each switch while
     /// note_writers holds.
     bool front_engine_other{true};
-    /// True while front_engine is a MaxwellDMA copy engine (tracks last_dma_write_pos for between-methods cut skips).
+    /// True while front_engine is a MaxwellDMA copy engine (tracks ranged DMA launches for between-methods cut skips).
+    static constexpr size_t DmaWriteRangeCap = 64;
     bool front_engine_is_dma{};
     u64 last_dma_write_pos{};
+    u64 dma_unranged_write_pos{};
+    u64 dma_write_range_seq{};
+    std::array<ExternalQmdRange, DmaWriteRangeCap> dma_write_ranges{};
     /// True while front_engine is an untracked external guest-memory writer (KeplerMemory/unknown;
     /// Maxwell3D, KeplerCompute, MaxwellDMA, and Fermi2D report their own ranged writes explicitly).
     bool front_engine_is_external_qmd_writer{};

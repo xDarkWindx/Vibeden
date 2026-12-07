@@ -309,6 +309,9 @@ void GpuSplit::Stop(bool session_end) {
     front_engine_other = true;
     front_engine_is_dma = false;
     last_dma_write_pos = 0;
+    dma_unranged_write_pos = 0;
+    dma_write_range_seq = 0;
+    dma_write_ranges.fill(ExternalQmdRange{});
     front_engine_is_external_qmd_writer = false;
     last_external_qmd_writer_pos = 0;
     last_external_qmd_writer_src = 0;
