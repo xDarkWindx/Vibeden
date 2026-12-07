@@ -4357,16 +4357,40 @@ TEST_CASE("render pages PD2-RT-MEMO: MarkedRangeCache answers Hit, MissCold and 
     CHECK(cache.Lookup(memory_b, 0x10000, 0x4000) != Outcome::Hit);
     CHECK(cache.Lookup(memory_a, 0x20000, 0x4000) != Outcome::Hit);
     CHECK(cache.Lookup(memory_a, 0x10000, 0x8000) != Outcome::Hit);
-    // Two tuples of one slot: the second is a collision until it replaces the first, which then collides.
-    std::uint64_t other = 0;
-    for (std::uint64_t address = 0x20000; address < 0x20000 + 0x100000 * 256; address += 0x1000) {
-        if (cache.Lookup(memory_a, address, 0x4000) == Outcome::MissCollision) {
-            other = address;
-            break;
+    // 2-way set-associative (64 sets x 2 ways): find two other addresses in 0x10000's set so both ways fill and a third evicts.
+    std::uint64_t peer = 0;
+    std::uint64_t third = 0;
+    {
+        Cache probe;
+        (void)probe.Prepare(1);
+        probe.Insert(memory_a, 0x10000, 0x4000);
+        for (std::uint64_t address = 0x20000; address < 0x20000 + 0x100000 * 256; address += 0x1000) {
+            probe.Insert(memory_a, address, 0x4000);
+            if (probe.Lookup(memory_a, 0x10000, 0x4000) == Outcome::MissCollision) {
+                third = address;
+                break;
+            }
         }
+        REQUIRE(third != 0);
+        Cache full_set;
+        (void)full_set.Prepare(1);
+        full_set.Insert(memory_a, 0x10000, 0x4000);
+        full_set.Insert(memory_a, third, 0x4000);
+        for (std::uint64_t address = 0x20000; address < third; address += 0x1000) {
+            if (full_set.Lookup(memory_a, address, 0x4000) == Outcome::MissCollision) {
+                peer = address;
+                break;
+            }
+        }
+        REQUIRE(peer != 0);
     }
-    REQUIRE(other != 0);
-    // The same address space and address with another size, in the same slot: a collision, never a hit.
+    // Inserting a second entry in the same set keeps both live (2-way); a third collides and evicts the oldest.
+    CHECK(cache.Lookup(memory_a, peer, 0x4000) == Outcome::MissCold);
+    cache.Insert(memory_a, peer, 0x4000);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, peer, 0x4000) == Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, third, 0x4000) == Outcome::MissCollision);
+    // The same address space and address with another size, in the same full set: a collision, never a hit.
     std::uint64_t other_size = 0;
     for (std::uint64_t size = 0x1000; size < 0x1000 * 4096; size += 0x1000) {
         if (cache.Lookup(memory_a, 0x10000, size) == Outcome::MissCollision) {
@@ -4376,18 +4400,21 @@ TEST_CASE("render pages PD2-RT-MEMO: MarkedRangeCache answers Hit, MissCold and 
     }
     REQUIRE(other_size != 0);
     CHECK(cache.Lookup(memory_a, 0x10000, other_size) != Outcome::Hit);
-    cache.Insert(memory_a, other, 0x4000);
-    CHECK(cache.Lookup(memory_a, other, 0x4000) == Outcome::Hit);
+    cache.Insert(memory_a, third, 0x4000);
+    CHECK(cache.Lookup(memory_a, third, 0x4000) == Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, peer, 0x4000) == Outcome::Hit);
     CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::MissCollision);
     // A mapping change drops every entry, and says so once.
     CHECK(cache.Prepare(3));
-    CHECK(cache.Lookup(memory_a, other, 0x4000) == Outcome::MissCold);
+    CHECK(cache.Lookup(memory_a, third, 0x4000) == Outcome::MissCold);
+    CHECK(cache.Lookup(memory_a, peer, 0x4000) == Outcome::MissCold);
     CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::MissCold);
     CHECK_FALSE(cache.Prepare(3));
-    // An empty range is never kept, and never evicts a range that sits in its slot.
+    // An empty range is never kept, and never evicts a range that sits in its set.
     cache.Insert(memory_a, 0x30000, 0);
     CHECK(cache.Lookup(memory_a, 0x30000, 0) == Outcome::MissCold);
     cache.Insert(memory_a, 0x10000, 0x4000);
+    cache.Insert(memory_a, peer, 0x4000);
     std::uint64_t empty_at = 0;
     for (std::uint64_t address = 0x1000; address < 0x1000 * 8192; address += 0x1000) {
         if (cache.Lookup(memory_a, address, 0) == Outcome::MissCollision) {
@@ -4398,6 +4425,7 @@ TEST_CASE("render pages PD2-RT-MEMO: MarkedRangeCache answers Hit, MissCold and 
     REQUIRE(empty_at != 0);
     cache.Insert(memory_a, empty_at, 0);
     CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, peer, 0x4000) == Outcome::Hit);
 }
 
 TEST_CASE("render pages PD2-RT-MEMO: a marking feeds the cache only when it named every page in a stable generation",
@@ -4461,11 +4489,29 @@ TEST_CASE("render pages BC1-B4: a recycled address space translates again in gen
     CHECK(mark() == Outcome::MissCold);
     CHECK(mark() == Outcome::Hit);
 
-    // Find a new ID in the same slot, so the equality check has to distinguish the instances.
+    // Fill both ways of ID 1's set (2-way cache), then find a third ID in the same set so equality must distinguish instances.
     std::uint64_t new_id = 1 + (std::uint64_t{1} << 32);
-    for (std::size_t i = 0; i < 4096 &&
-                            cache.Lookup(new_id, range.gpu_addr, range.size) == Outcome::MissCold; ++i) {
-        new_id += std::uint64_t{1} << 32;
+    {
+        RP::MarkedRangeCache probe;
+        (void)probe.Prepare(generation);
+        probe.InsertStable(1, &range, 1, true, generation, generation);
+        for (std::size_t i = 0; i < 4096; ++i, new_id += std::uint64_t{1} << 32) {
+            probe.InsertStable(new_id, &range, 1, true, generation, generation);
+            if (probe.Lookup(1, range.gpu_addr, range.size) == Outcome::MissCollision) {
+                break;
+            }
+        }
+        RP::MarkedRangeCache full_set;
+        (void)full_set.Prepare(generation);
+        full_set.InsertStable(1, &range, 1, true, generation, generation);
+        full_set.InsertStable(new_id, &range, 1, true, generation, generation);
+        for (std::uint64_t peer_id = 1 + (std::uint64_t{1} << 32); peer_id < new_id;
+             peer_id += std::uint64_t{1} << 32) {
+            if (full_set.Lookup(peer_id, range.gpu_addr, range.size) == Outcome::MissCollision) {
+                cache.InsertStable(peer_id, &range, 1, true, generation, generation);
+                break;
+            }
+        }
     }
     storage.emplace(AddressSpace{new_id, 3 * range.size});
     CHECK(&*storage == address);
@@ -5383,9 +5429,10 @@ TEST_CASE("view feed seed: the first packet carries every word, the stages whole
     const ToyUpdate update = f.Fill();
     CHECK(update.delta.seed);
     CHECK_FALSE(update.delta.overflow);
-    CHECK(update.words == f.bound.regs.reg_array);
+    REQUIRE(update.seed_payload != nullptr);
+    CHECK(update.seed_payload->words == f.bound.regs.reg_array);
     CHECK(update.stages_full);
-    CHECK(update.stages == f.bound.state.shader_stages);
+    CHECK(update.seed_payload->stages == f.bound.state.shader_stages);
     CHECK(update.draw_state == f.bound.draw_manager.draw_state);
     CHECK(update.engine_state == ToyMaxwell::EngineHint::Hle);
     CHECK_FALSE(update.execute_on);
@@ -5453,11 +5500,12 @@ TEST_CASE("view feed delta: only the written words, no seed, no stage copy, the 
     const ToyUpdate update = f.Fill();
     CHECK_FALSE(update.delta.seed);
     CHECK_FALSE(update.delta.overflow);
+    CHECK(update.seed_payload == nullptr);
     REQUIRE(update.delta.count == 2);
-    CHECK(update.delta.pairs[0].index == 5);
-    CHECK(update.delta.pairs[0].value == 0x55);
-    CHECK(update.delta.pairs[1].index == 30);
-    CHECK(update.delta.pairs[1].value == 0x34);
+    CHECK(update.delta.At(0).index == 5);
+    CHECK(update.delta.At(0).value == 0x55);
+    CHECK(update.delta.At(1).index == 30);
+    CHECK(update.delta.At(1).value == 0x34);
     CHECK_FALSE(update.stages_full);
     CHECK(update.cbuf_change_count == 0);
     CHECK(update.draw_state == ToyFlat(8, 301));
@@ -5532,11 +5580,11 @@ TEST_CASE("view feed delta: a running HLE program's fields are noted again at ea
     f.bound.hle_writing = true;
     const ToyUpdate first = f.Fill();
     REQUIRE(first.delta.count == 1);
-    CHECK(first.delta.pairs[0].index == 599);
-    CHECK(first.delta.pairs[0].value == f.bound.regs.reg_array[599]);
+    CHECK(first.delta.At(0).index == 599);
+    CHECK(first.delta.At(0).value == f.bound.regs.reg_array[599]);
     const ToyUpdate second = f.Fill();
     REQUIRE(second.delta.count == 1);
-    CHECK(second.delta.pairs[0].value == f.bound.regs.reg_array[599]);
+    CHECK(second.delta.At(0).value == f.bound.regs.reg_array[599]);
     CHECK(f.bound.hle_notes == 2);
     f.bound.hle_writing = false;
     CHECK(f.Fill().delta.count == 0);
@@ -5564,7 +5612,8 @@ TEST_CASE("view feed overflow: more words than a packet holds ask for a seed, ex
     const ToyUpdate over = f.Fill();
     CHECK(over.delta.overflow);
     CHECK(over.delta.seed);
-    CHECK(over.words == f.bound.regs.reg_array);
+    REQUIRE(over.seed_payload != nullptr);
+    CHECK(over.seed_payload->words == f.bound.regs.reg_array);
     CHECK(over.stages_full); // a seed carries the stages whole too
     CHECK(f.tracker.Count() == 0);
     CHECK(ViewStats::whole == 2);
@@ -5591,12 +5640,12 @@ TEST_CASE("view feed bindings: only the constant buffers that differ from the la
     ToyUpdate update = f.Fill();
     CHECK_FALSE(update.stages_full);
     REQUIRE(update.cbuf_change_count == 2);
-    CHECK(update.cbuf_changes[0].stage == 1);
-    CHECK(update.cbuf_changes[0].index == 2);
-    CHECK(update.cbuf_changes[0].info == a);
-    CHECK(update.cbuf_changes[1].stage == 4);
-    CHECK(update.cbuf_changes[1].index == 31);
-    CHECK(update.cbuf_changes[1].info == b);
+    CHECK(update.CbufAt(0).stage == 1);
+    CHECK(update.CbufAt(0).index == 2);
+    CHECK(update.CbufAt(0).info == a);
+    CHECK(update.CbufAt(1).stage == 4);
+    CHECK(update.CbufAt(1).index == 31);
+    CHECK(update.CbufAt(1).info == b);
     CHECK(ViewStats::delta == 1);
     CHECK(ViewStats::changes == 2);
     V::ApplyViewUpdate(update, f.view);
@@ -5613,7 +5662,7 @@ TEST_CASE("view feed bindings: only the constant buffers that differ from the la
     b.enabled = !b.enabled;
     update = f.Fill();
     REQUIRE(update.cbuf_change_count == 1);
-    CHECK(update.cbuf_changes[0].info == b);
+    CHECK(update.CbufAt(0).info == b);
     V::ApplyViewUpdate(update, f.view);
     // A delta update leaves the view's other bindings as they were.
     CHECK(f.view.state.shader_stages[1].const_buffers[2] == a);
@@ -5632,7 +5681,8 @@ TEST_CASE("view feed bindings: a new view engine or a policy that is not on gets
     const ToyUpdate whole = f.Fill();
     CHECK_FALSE(whole.delta.seed);
     CHECK(whole.stages_full);
-    CHECK(whole.stages == f.bound.state.shader_stages);
+    REQUIRE(whole.seed_payload != nullptr);
+    CHECK(whole.seed_payload->stages == f.bound.state.shader_stages);
     CHECK(ViewStats::whole == 2);
     V::ApplyViewUpdate(whole, other);
     CHECK(other.state.shader_stages == f.bound.state.shader_stages);
@@ -5648,7 +5698,8 @@ TEST_CASE("view feed bindings: a new view engine or a policy that is not on gets
     ViewStats::Reset();
     const ToyUpdate again = off.Fill();
     CHECK(again.stages_full);
-    CHECK(again.stages == off.bound.state.shader_stages);
+    REQUIRE(again.seed_payload != nullptr);
+    CHECK(again.seed_payload->stages == off.bound.state.shader_stages);
     CHECK(ViewStats::whole == 0);
     CHECK(ViewStats::delta == 0);
 }

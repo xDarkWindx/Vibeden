@@ -224,9 +224,12 @@ const std::string e2_samples_budget_e2_2_text =
     "process)";
 const std::string e2_samples_budget_default =
     ", e2_samples_budget=e2-2 (origin: default; " + e2_samples_budget_e2_2_text + uniform_keep_reuse_default;
-// diag_ceiling (docs/critical-path-study.md 10.3) at its default (off) comes before it.
+// diag_ceiling (docs/critical-path-study.md 10.3) at its default (early-no-flush) comes before it.
+const std::string diag_ceiling_early_no_flush_text =
+    "experimental: experiment: diagnostic only; the early read-back copies do not force a submit, they ride the next "
+    "one; read waits may grow; boundary: process)";
 const std::string diag_ceiling_default =
-    ", diag_ceiling=off (origin: default; compat; boundary: process)" + e2_samples_budget_default;
+    ", diag_ceiling=early-no-flush (origin: default; " + diag_ceiling_early_no_flush_text + e2_samples_budget_default;
 // The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (trap-early since 32.215, fence
 // before) comes before it.
 const std::string native_read_back_early_text =
@@ -2046,12 +2049,13 @@ TEST_CASE("policy draw_handoff: removed (draw-path-plan.md 32.214); naming it is
     CHECK(P::Describe(Resolve(), {}, settings)[0].text.find("draw_handoff") == std::string::npos);
 }
 
-TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said in the effective line; no alias",
+TEST_CASE("policy diag_ceiling: early-no-flush by default, off selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/critical-path-study.md 10.3: a diagnostic whose default changes nothing and says nothing.
-    CHECK(Resolve().diag_ceiling == P::DiagCeiling::Off);
+    // docs/critical-path-study.md 10.3: early-no-flush by default so early read-back copies ride natural submits; off
+    // remains selectable.
+    CHECK(Resolve().diag_ceiling == P::DiagCeiling::EarlyNoFlush);
     CHECK(P::Sel(Resolve().resolution, "diag_ceiling").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "diag_ceiling").mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "diag_ceiling").mode == 1);
     {
         const auto s = Resolve({{"EDEN_POLICY", "diag_ceiling=early-no-flush"}});
         CHECK(s.diag_ceiling == P::DiagCeiling::EarlyNoFlush);
@@ -2060,8 +2064,7 @@ TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said 
         // It moves no other policy.
         CHECK(s.native_read_back == P::NativeReadBack::TrapEarly);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", diag_ceiling=early-no-flush (origin: EDEN_POLICY; experimental: experiment: diagnostic only; the early "
-            "read-back copies do not force a submit, they ride the next one; read waits may grow; boundary: process)" +
+            ", diag_ceiling=early-no-flush (origin: EDEN_POLICY; " + diag_ceiling_early_no_flush_text +
             e2_samples_budget_default));
     }
     {
@@ -2075,8 +2078,8 @@ TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said 
                             "diag_ceiling=early-no-flush,diag_ceiling=off"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (off), with an error.
-        CHECK(s.diag_ceiling == P::DiagCeiling::Off);
+        // An invalid value keeps the default (early-no-flush), with an error.
+        CHECK(s.diag_ceiling == P::DiagCeiling::EarlyNoFlush);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2084,7 +2087,7 @@ TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said 
     CHECK(P::kEntries[P::IndexOf("diag_ceiling")].modes.size() == 2);
     CHECK(P::kEntries[P::IndexOf("diag_ceiling")].modes[0].name == "off");
     CHECK(P::kEntries[P::IndexOf("diag_ceiling")].modes[1].name == "early-no-flush");
-    CHECK(P::kEntries[P::IndexOf("diag_ceiling")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("diag_ceiling")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("diag_ceiling")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("diag_ceiling")].parse_alias == nullptr);
 }
