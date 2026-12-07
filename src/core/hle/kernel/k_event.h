@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/kernel/slab_helpers.h"
 
@@ -19,6 +21,8 @@ class KEvent final : public KAutoObjectWithSlabHeapAndContainer<KEvent, KAutoObj
     KERNEL_AUTOOBJECT_TRAITS(KEvent, KAutoObject);
 
 public:
+    using OnSignalCallback = void (*)(void*);
+
     explicit KEvent(KernelCore& kernel);
     ~KEvent() override;
 
@@ -47,6 +51,11 @@ public:
     Result Signal(KernelCore& kernel);
     Result Clear(KernelCore& kernel);
 
+    /// Registers a host callback invoked immediately outside KScopedSchedulerLock whenever
+    /// Signal() succeeds (used by event-driven HLE services to react without polling).
+    void SetOnSignalCallback(KernelCore& kernel, void* owner, OnSignalCallback callback);
+    void ClearOnSignalCallback(KernelCore& kernel, void* owner);
+
     void OnReadableEventDestroyed() {
         m_readable_event_destroyed = true;
     }
@@ -54,6 +63,9 @@ public:
 private:
     KReadableEvent m_readable_event;
     KProcess* m_owner{};
+    OnSignalCallback m_on_signal{};
+    void* m_on_signal_owner{};
+    std::atomic<u32> m_on_signal_active{0};
     bool m_initialized{};
     bool m_readable_event_destroyed{};
 };

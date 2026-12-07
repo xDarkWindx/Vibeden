@@ -18,6 +18,7 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/service/nvnflinger/buffer_queue_producer.h"
+#include "core/hle/service/nvnflinger/producer_listener.h"
 #include "core/hle/service/nvnflinger/ui/graphic_buffer.h"
 #include "core/hle/kernel/k_client_session.h"
 #include "core/hle/kernel/k_scoped_resource_reservation.h"
@@ -985,10 +986,44 @@ private:
         R_UNLESS(packet[23] == 0 && packet[25] == 0 &&
                  (fence_id == ~u32{0} || m_images->module->GetContainer().GetSyncpointManager().IsSyncpointAllocated(fence_id)),
                  Kernel::ResultInvalidCombination);
+        if (!m_release_now) {
+            const std::weak_ptr<IVi2Session> weak =
+                std::static_pointer_cast<IVi2Session>(shared_from_this());
+            m_release_now = Core::Timing::CreateEvent(
+                "NativeViBufferReleaseNow",
+                [weak](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
+                    if (const auto self = weak.lock()) {
+                        self->m_release_now_pending.store(false, std::memory_order_release);
+                        const auto guard = self->LockService();
+                        self->RefreshReleasedBuffers();
+                    }
+                    return std::nullopt;
+                });
+        }
         if (!state.producer) {
+            class ReleaseListener final : public android::IProducerListener {
+            public:
+                explicit ReleaseListener(std::weak_ptr<IVi2Session> session)
+                    : m_session{std::move(session)} {}
+                void OnBufferReleased() override {
+                    if (const auto self = m_session.lock()) {
+                        if (self->m_release_now &&
+                            !self->m_release_now_pending.exchange(true, std::memory_order_acq_rel)) {
+                            self->system.CoreTiming().ScheduleEvent(std::chrono::nanoseconds{0},
+                                                                    self->m_release_now);
+                        }
+                    }
+                }
+
+            private:
+                std::weak_ptr<IVi2Session> m_session;
+            };
             R_TRY(m_display_service->GetContainer()->GetLayerProducerHandle(&state.producer, *state.layer));
             android::QueueBufferOutput output{};
-            R_UNLESS(state.producer->Connect({}, android::NativeWindowApi::Egl, false, &output) == android::Status::NoError,
+            auto listener = std::make_shared<ReleaseListener>(
+                std::static_pointer_cast<IVi2Session>(shared_from_this()));
+            R_UNLESS(state.producer->Connect(std::move(listener), android::NativeWindowApi::Egl, false, &output) ==
+                         android::Status::NoError,
                      Kernel::ResultInvalidState);
             R_UNLESS(state.producer->SetBufferCount(16) == android::Status::NoError, Kernel::ResultInvalidState);
             s32 binder{};
@@ -1036,20 +1071,6 @@ private:
         }
         state.queued[slot] = queue_slot;
         state.available &= ~(u64{1} << slot);
-        if (!m_release_now) {
-            const std::weak_ptr<IVi2Session> weak =
-                std::static_pointer_cast<IVi2Session>(shared_from_this());
-            m_release_now = Core::Timing::CreateEvent(
-                "NativeViBufferReleaseNow",
-                [weak](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
-                    if (const auto self = weak.lock()) {
-                        self->m_release_now_pending.store(false, std::memory_order_release);
-                        const auto guard = self->LockService();
-                        self->RefreshReleasedBuffers();
-                    }
-                    return std::nullopt;
-                });
-        }
         if (fence_id != ~u32{0}) {
             const std::weak_ptr<IVi2Session> weak =
                 std::static_pointer_cast<IVi2Session>(shared_from_this());
@@ -1694,6 +1715,9 @@ IGraphicsSupervisor::IGraphicsSupervisor(Core::System& system, Kernel::KProcess*
 }
 
 IGraphicsSupervisor::~IGraphicsSupervisor() {
+    if (m_syncpoint_request_event != nullptr) {
+        m_syncpoint_request_event->ClearOnSignalCallback(kernel, this);
+    }
     if (m_host_syncpt_hooks_registered) {
         auto& host_syncpoints = system.Host1x().GetSyncpointManager();
         host_syncpoints.ClearHostMirror(this);
@@ -2463,14 +2487,19 @@ void IGraphicsSupervisor::BindSyncpointMemory(HLERequestContext& ctx) {
             static_cast<IGraphicsSupervisor*>(owner)->OnHostSyncpointIncrement();
         });
     m_host_syncpt_hooks_registered = true;
+    request_event->SetOnSignalCallback(kernel, this, [](void* owner) {
+        auto* self = static_cast<IGraphicsSupervisor*>(owner);
+        const auto guard = self->LockService();
+        self->RefreshSyncpointCache();
+    });
     m_cache_poll = Core::Timing::CreateEvent("GraphicsSyncpointCache",
         [this](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
             const auto guard = LockService();
             this->RefreshSyncpointCache();
             return std::nullopt;
         });
-    system.CoreTiming().ScheduleLoopingEvent(std::chrono::milliseconds{2},
-                                             std::chrono::milliseconds{2}, m_cache_poll);
+    system.CoreTiming().ScheduleLoopingEvent(std::chrono::milliseconds{4},
+                                             std::chrono::milliseconds{4}, m_cache_poll);
     request_event->Open(kernel);
     auto* completed = m_syncpoint_cache_event.GetHandle();
     completed->Open(kernel);

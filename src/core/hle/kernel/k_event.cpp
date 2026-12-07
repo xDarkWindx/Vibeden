@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <thread>
+
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_resource_limit.h"
@@ -37,15 +39,53 @@ void KEvent::Initialize(KernelCore& kernel, KProcess* owner) {
 }
 
 void KEvent::Finalize(KernelCore& kernel) {
+    {
+        KScopedSchedulerLock sl{kernel};
+        m_on_signal = nullptr;
+        m_on_signal_owner = nullptr;
+    }
     KAutoObjectWithSlabHeapAndContainer<KEvent, KAutoObjectWithList>::Finalize(kernel);
 }
 
-Result KEvent::Signal(KernelCore& kernel) {
+void KEvent::SetOnSignalCallback(KernelCore& kernel, void* owner, OnSignalCallback callback) {
     KScopedSchedulerLock sl{kernel};
+    m_on_signal_owner = owner;
+    m_on_signal = callback;
+}
 
-    R_SUCCEED_IF(m_readable_event_destroyed);
+void KEvent::ClearOnSignalCallback(KernelCore& kernel, void* owner) {
+    {
+        KScopedSchedulerLock sl{kernel};
+        if (m_on_signal_owner == owner) {
+            m_on_signal = nullptr;
+            m_on_signal_owner = nullptr;
+        }
+    }
+    while (m_on_signal_active.load(std::memory_order_acquire) != 0) {
+        std::this_thread::yield();
+    }
+}
 
-    return m_readable_event.Signal(kernel);
+Result KEvent::Signal(KernelCore& kernel) {
+    OnSignalCallback callback{};
+    void* callback_owner{};
+    {
+        KScopedSchedulerLock sl{kernel};
+
+        R_SUCCEED_IF(m_readable_event_destroyed);
+
+        R_TRY(m_readable_event.Signal(kernel));
+        if (m_on_signal != nullptr) {
+            callback = m_on_signal;
+            callback_owner = m_on_signal_owner;
+            m_on_signal_active.fetch_add(1, std::memory_order_acq_rel);
+        }
+    }
+    if (callback != nullptr) {
+        callback(callback_owner);
+        m_on_signal_active.fetch_sub(1, std::memory_order_acq_rel);
+    }
+    R_SUCCEED();
 }
 
 Result KEvent::Clear(KernelCore& kernel) {
