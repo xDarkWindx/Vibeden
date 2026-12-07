@@ -525,7 +525,29 @@ bool Puller::LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle) {
         if (device && *device == latch_device) {
             u64 latch_position = 0;
             const bool lit = VideoCommon::FrontWake::SessionWords().TakeLit(this, latch_position);
-            switch (AA::OnEqualPoll(lit, acquire_valve.Open(latch_now))) {
+            if (!lit && AnswerMode() == AA::Mode::Noted) {
+                // Check queued/published GPU releases before sleeping behind the 1 ms latch valve so a release
+                // queued by another channel resumes immediately instead of stalling up to 1 ms.
+                const AA::Decision fast = DecideWithoutDrain(dma_pusher, native_acquire->operation,
+                                                             native_acquire->address, native_acquire->value);
+                if (fast.answer == AA::Answer::MetByQueued || fast.answer == AA::Answer::MetByPublished) {
+                    if (BackStats::Enabled()) {
+                        AA::CountDecision(BackStats::shared.acquire_answer.poll, fast);
+                    }
+                    VideoCommon::GpuSplit::Get().NoteQueuedRelease(fast.release_position);
+                    acquire_observed = fast.value;
+                    if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
+                        auto& split = VideoCommon::GpuSplit::Get();
+                        VideoCommon::CmdDiag::NoteDependency({reinterpret_cast<u64>(&dma_pusher.channel_state),
+                            dma_pusher.memory_manager.GetID(),
+                            split.Active() ? split.CommandCapturePosition() : VideoCommon::CmdDiag::owner_position,
+                            native_acquire->address, acquire_observed, native_acquire->value, true, false});
+                    }
+                    return true;
+                }
+            }
+            const bool valve_open = acquire_valve.Open(latch_now);
+            switch (AA::OnEqualPoll(lit, valve_open)) {
             case AA::EqualPollStep::Resume:
                 if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     BackStats::Add(BackStats::shared.acquire_equal_latch_resumed, 1);
@@ -545,12 +567,26 @@ bool Puller::LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle) {
                     BackStats::Add(BackStats::shared.acquire_equal_poll_waits, 1);
                 }
                 return false;
-            case AA::EqualPollStep::Drain:
+            case AA::EqualPollStep::Drain: {
+                // When GPUBack is actively busy executing work (whose GPU release will light the latch via OnWrite),
+                // avoid forcing a multi-millisecond DrainBack every 1 ms unless guest RAM already holds the target
+                // value (a guest CPU write) or the 16 ms safety valve elapsed.
+                constexpr u64 BusySafetyValveNs = 16'000'000;
+                auto& split = VideoCommon::GpuSplit::Get();
+                if (!idle && split.Active() && !split.BackIdle() &&
+                    acquire_valve.Elapsed(latch_now) < BusySafetyValveNs &&
+                    dma_pusher.memory_manager.Read<u32>(native_acquire->address) != native_acquire->value) {
+                    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+                        BackStats::Add(BackStats::shared.acquire_equal_poll_waits, 1);
+                    }
+                    return false;
+                }
                 if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     BackStats::Add(BackStats::shared.acquire_equal_valve_drains, 1);
                 }
                 acquire_valve.Drained(latch_now);
                 break;
+            }
             }
         }
     }

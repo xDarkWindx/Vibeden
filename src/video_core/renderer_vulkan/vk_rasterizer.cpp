@@ -7763,6 +7763,79 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
     if (writes.empty()) {
         return;
     }
+    // Async posted fast path: when none of the held guest writes overlap any live texture, any page marked
+    // for an unplayed packet on R, or any shader cache entry, run buffer_cache.CachedWriteMemory detached
+    // into a PacketKind::BufferOp on GPURender without catching R up or locking texture_cache.mutex.
+    if (render_thread_on && render_thread && posted_draws &&
+        posted_buffer_ops != VideoCommon::RenderView::PostedBufferOpsMode::Off &&
+        !VideoCommon::FencesDelayed() && !buffer_cache.runtime.CommandsOpen() && CanPostPacket()) {
+        const auto* const live_images = VideoCommon::session_page_ledger.LiveImages();
+        if (live_images != nullptr && !pipeline_cache.AnyEntryOnPages(writes)) {
+            bool buffer_only = true;
+            for (const auto& [addr, size] : writes) {
+                if (addr == 0 || size == 0) {
+                    continue;
+                }
+                if (live_images->Any(addr, size) || posted_draws->marks.AnyImage(addr, size) ||
+                    posted_draws->marks.AnyRenderTarget(addr, size) || posted_draws->marks.AnyPool(addr, size)) {
+                    buffer_only = false;
+                    break;
+                }
+            }
+            if (buffer_only) {
+                if (PostedSlot* const slot = BeginPostedPacket()) {
+                    VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.held_writes, writes);
+                    if (VideoCommon::BackStats::WritePageCensusProbes()) {
+                        write_census_epoch.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    if (render_thread->CaughtUp()) {
+                        capped_ticks.Arm(scheduler.CurrentTick());
+                    }
+                    submit_gate.BeginPrepare();
+                    auto end_prepare = SCOPE_GUARD { submit_gate.EndPrepare(); };
+                    {
+                        const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
+                        std::scoped_lock lock{buffer_cache.mutex};
+                        const VideoCommon::RenderThread::CacheLockMark lock_mark;
+                        const LockHoldCensus::Hold hold{LockHoldCensus::Site::OnCachedWritesBuffer, render_thread.get()};
+                        lock_timer.Acquired();
+                        (void)RunBufferOpDetached(slot->cont.commands.Target(), slot, [&] {
+                            buffer_cache.BeginBufferOpNoGpuWait();
+                            SCOPE_EXIT {
+                                buffer_cache.EndBufferOpNoGpuWait();
+                            };
+                            for (const auto& [addr, size] : writes) {
+                                if (addr != 0 && size != 0) {
+                                    buffer_cache.CachedWriteMemory(addr, size);
+                                }
+                            }
+                            return true;
+                        });
+                    }
+                    slot->kind = VideoCommon::RenderView::PacketKind::BufferOp;
+                    auto& posted = *posted_draws;
+                    const bool took_carried = !posted.pending_carried.Empty();
+                    if (took_carried) {
+                        posted.pending_carried.TakeAll(slot->carried);
+                        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.carried_in_other,
+                                                                    slot->carried.Size());
+                    } else {
+                        slot->carried.Clear();
+                    }
+                    (void)render_thread->Post(&RasterizerVulkan::PlayPosted, slot);
+                    if (took_carried) {
+                        posted.has_pending_carried.store(false, std::memory_order_release);
+                    }
+                    if (VideoCommon::CompactTextureStats::Enabled()) {
+                        auto& stats = VideoCommon::CompactTextureStats::Get();
+                        ++stats.cached_write_batches;
+                        stats.cached_write_regions += writes.size();
+                    }
+                    return;
+                }
+            }
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
     ++cached_write_catchups; // FN2: E's (or E with R drained), as this path
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.held_writes, writes);

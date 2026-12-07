@@ -714,6 +714,9 @@ public:
     [[nodiscard]] bool Open(std::uint64_t now_ns) const {
         return !armed || now_ns - last >= ValveNanoseconds;
     }
+    [[nodiscard]] std::uint64_t Elapsed(std::uint64_t now_ns) const {
+        return armed ? (now_ns - last) : ValveNanoseconds;
+    }
 
 private:
     std::uint64_t last{};

@@ -199,6 +199,10 @@ public:
     /// Makes what was sent visible to the back. Includes uncommitted words in an open batch/run entry so
     /// per-word front notes keep monotonic non-stale positions without breaking Kind::Run coalescing.
     u64 CommandCapturePosition() const { return write_position + PendingWords(); }
+    /// Front thread: true when GPUBack has already consumed every word written so far (a DrainBack costs 0 us).
+    [[nodiscard]] bool BackIdle() const noexcept {
+        return PendingWords() == 0 && consumed.load(std::memory_order_acquire) >= write_position;
+    }
     /// docs/draw-path-plan.md 27 (C-3): the ring position the back has executed up to, as it last published it (a lower
     /// bound: it stores it every 4096 words and when it runs dry, always at an entry boundary). The acquire load pairs
     /// with the back's seq_cst store (StoreConsumed), so guest memory the back wrote while running the entries below
