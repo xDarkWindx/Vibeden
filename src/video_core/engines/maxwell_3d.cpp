@@ -42,6 +42,7 @@
 #endif
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
+#include "video_core/textures/decoders.h"
 #include "video_core/textures/texture.h"
 #include "video_core/accuracy_parts.h"
 
@@ -1458,20 +1459,36 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
         Upload::Registers upload;
         std::memcpy(&upload, fs.regs.data() + MAXWELL3D_REG_INDEX(upload), sizeof(upload));
         const bool is_pitch = (fs.regs[MAXWELL3D_REG_INDEX(launch_dma)] & 1U) != 0;
-        bool ranged = false;
+        const GPUVAddr dst_gpu = upload.dest.Address();
+        u64 size = 0;
         if (is_pitch && upload.line_count != 0 && upload.line_length_in != 0) {
-            const u64 size = u64{upload.line_count - 1} * upload.dest.pitch + upload.line_length_in;
-            const GPUVAddr dst_gpu = upload.dest.Address();
-            if (size != 0 && size <= 64 * 1024) {
-                if (const auto dev = memory_manager.GpuToCpuAddress(dst_gpu);
-                    dev && memory_manager.DeviceContiguousSize(dst_gpu, size) >= size) {
-                    split.NoteExternalQmdWriteRange(*dev, *dev + size);
-                    ranged = true;
+            size = u64{upload.line_count - 1} * upload.dest.pitch + upload.line_length_in;
+        } else if (!is_pitch && upload.dest.width != 0 && upload.dest.height != 0) {
+            const u32 depth = (std::max)(upload.dest.depth, 1U);
+            size = Texture::CalculateSize(true, 1U, upload.dest.width, upload.dest.height, depth,
+                                          upload.dest.BlockHeight(), upload.dest.BlockDepth());
+        }
+        bool ranged = false;
+        if (size != 0 && size <= (16ULL << 20)) {
+            u64 off = 0;
+            for (u32 ext = 0; ext < 16 && off < size; ++ext) {
+                const auto dev = memory_manager.GpuToCpuAddress(dst_gpu + off);
+                if (!dev) {
+                    break;
                 }
+                const u64 rem = size - off;
+                const u64 span = memory_manager.DeviceContiguousSize(dst_gpu + off, rem);
+                if (span == 0) {
+                    break;
+                }
+                const u64 chunk = (std::min)(span, rem);
+                split.NoteExternalQmdWriteRange(*dev, *dev + chunk);
+                off += chunk;
             }
+            ranged = (off >= size);
         }
         if (!ranged) {
-            split.NoteExternalQmdWriter();
+            split.NoteExternalQmdWriter(0, 4);
         }
     }
     if (split.FrontNotes() && sent == Outcome::ExecutableSent) [[unlikely]] {
@@ -1627,20 +1644,36 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         Upload::Registers upload;
         std::memcpy(&upload, fs.regs.data() + MAXWELL3D_REG_INDEX(upload), sizeof(upload));
         const bool is_pitch = (fs.regs[MAXWELL3D_REG_INDEX(launch_dma)] & 1U) != 0;
-        bool ranged = false;
+        const GPUVAddr dst_gpu = upload.dest.Address();
+        u64 size = 0;
         if (is_pitch && upload.line_count != 0 && upload.line_length_in != 0) {
-            const u64 size = u64{upload.line_count - 1} * upload.dest.pitch + upload.line_length_in;
-            const GPUVAddr dst_gpu = upload.dest.Address();
-            if (size != 0 && size <= 64 * 1024) {
-                if (const auto dev = memory_manager.GpuToCpuAddress(dst_gpu);
-                    dev && memory_manager.DeviceContiguousSize(dst_gpu, size) >= size) {
-                    split.NoteExternalQmdWriteRange(*dev, *dev + size);
-                    ranged = true;
+            size = u64{upload.line_count - 1} * upload.dest.pitch + upload.line_length_in;
+        } else if (!is_pitch && upload.dest.width != 0 && upload.dest.height != 0) {
+            const u32 depth = (std::max)(upload.dest.depth, 1U);
+            size = Texture::CalculateSize(true, 1U, upload.dest.width, upload.dest.height, depth,
+                                          upload.dest.BlockHeight(), upload.dest.BlockDepth());
+        }
+        bool ranged = false;
+        if (size != 0 && size <= (16ULL << 20)) {
+            u64 off = 0;
+            for (u32 ext = 0; ext < 16 && off < size; ++ext) {
+                const auto dev = memory_manager.GpuToCpuAddress(dst_gpu + off);
+                if (!dev) {
+                    break;
                 }
+                const u64 rem = size - off;
+                const u64 span = memory_manager.DeviceContiguousSize(dst_gpu + off, rem);
+                if (span == 0) {
+                    break;
+                }
+                const u64 chunk = (std::min)(span, rem);
+                split.NoteExternalQmdWriteRange(*dev, *dev + chunk);
+                off += chunk;
             }
+            ranged = (off >= size);
         }
         if (!ranged) {
-            split.NoteExternalQmdWriter();
+            split.NoteExternalQmdWriter(0, 4);
         }
     }
     if (split.FrontNotes() && execution_mask[method]) [[unlikely]] {

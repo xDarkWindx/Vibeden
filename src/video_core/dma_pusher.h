@@ -227,6 +227,8 @@ private:
     void NoteCopyWrites(const Engines::EngineInterface* engine, u32 method, const u32* words, u32 count);
     /// Tracks Fermi2D destination surface registers on Front and notes the destination write range at blit trigger.
     void NoteFermi2DWrites(const Engines::EngineInterface* engine, u32 method, const u32* words, u32 count);
+    /// Tracks KeplerMemory (P2MF) inline upload registers on Front and notes destination write range at data words.
+    void NoteKeplerMemoryWrites(const Engines::EngineInterface* engine, u32 method, const u32* words, u32 count);
     Engines::FrontReleaseNotes::CopySemaphoreCopy copy_semaphore; ///< Front only (NoteCopyWrites)
     struct FrontDmaDestState {
         const Engines::EngineInterface* engine{};
@@ -237,7 +239,8 @@ private:
         u32 line_length_in{};
         u32 line_count{};
         u32 remap_dst_raw{};
-        u8 seen_mask{}; ///< bit 0: upper, bit 1: lower, bit 2: line_length_in
+        std::array<u32, 6> dst_params_words{};
+        u8 seen_mask{}; ///< bit 0: upper, bit 1: lower, bit 2: line_length_in, bit 3: dst_params block/w/h
     } front_dma_dest{};
     struct FrontFermi2DDestState {
         const Engines::EngineInterface* engine{};
@@ -245,6 +248,13 @@ private:
         std::array<u32, 10> dst_words{};
         u16 seen_mask{}; ///< bits 0..9 for dst surface words
     } front_fermi2d_dest{};
+    struct FrontKeplerMemState {
+        const Engines::EngineInterface* engine{};
+        u64 stamp{};
+        std::array<u32, 12> upload_words{};
+        u32 exec_word{};
+        u16 seen_mask{};
+    } front_kepler_mem{};
 
 public:
     Common::ScratchBuffer<CommandHeader> command_headers; ///< Buffer for list of commands fetched at once

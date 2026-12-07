@@ -130,7 +130,7 @@ public:
     template <typename Func>
     void DeferUnranged(const Func& func) {
         Defer(func);
-        NoteExternalQmdWriter(write_position);
+        NoteExternalQmdWriter(write_position, 5);
         if (macro_md != nullptr) [[unlikely]] {
             macro_md->NoteUnranged(write_position, MacroReadSim::Source::Defer);
         }
@@ -288,7 +288,7 @@ public:
     /// MD: an entry to a 3D engine that did not go through the front's notes (its macros do not run on the front): a
     /// writer without a range. Called after the entry was sent. Front only.
     void NoteUnnoted3DEntry() {
-        NoteExternalQmdWriter(CommandCapturePosition());
+        NoteExternalQmdWriter(CommandCapturePosition(), 6);
         if (macro_md != nullptr) [[unlikely]] {
             macro_md->NoteUnranged(CommandCapturePosition(), MacroReadSim::Source::Unnoted3D);
         }
@@ -305,6 +305,9 @@ public:
     [[nodiscard]] u64 LastExternalQmdWriterPos() const noexcept {
         return last_external_qmd_writer_pos;
     }
+    [[nodiscard]] u8 LastExternalQmdWriterSrc() const noexcept {
+        return last_external_qmd_writer_src;
+    }
     [[nodiscard]] u64 ExternalQmdRangeSeq() const noexcept {
         return external_qmd_range_seq;
     }
@@ -312,10 +315,11 @@ public:
         return external_qmd_ranges;
     }
     /// Marks that a non-compute entry just sent may write arbitrary guest memory (for FrontQmdView).
-    void NoteExternalQmdWriter(u64 pos = 0) noexcept {
+    void NoteExternalQmdWriter(u64 pos = 0, u8 src = 0) noexcept {
         const u64 p = pos != 0 ? pos : CommandCapturePosition();
         if (p > last_external_qmd_writer_pos) {
             last_external_qmd_writer_pos = p;
+            last_external_qmd_writer_src = src;
         }
     }
     /// Marks that a non-compute entry just sent writes only the known device range [dev_begin, dev_end).
@@ -554,6 +558,7 @@ private:
         }
         if (front_engine_is_external_qmd_writer) [[unlikely]] {
             last_external_qmd_writer_pos = write_position;
+            last_external_qmd_writer_src = 7;
         }
         // publish_check is publish_every with front_publish=batch; with back-idle it is RingPublish::AfterIdle (or
         // less), so only a commit that holds that many words loads the back's back_idle_at (PublishAfterCommit).
@@ -639,6 +644,7 @@ private:
     /// Maxwell3D, KeplerCompute, MaxwellDMA, and Fermi2D report their own ranged writes explicitly).
     bool front_engine_is_external_qmd_writer{};
     u64 last_external_qmd_writer_pos{};
+    u8 last_external_qmd_writer_src{};
     u64 external_qmd_range_seq{};
     std::array<ExternalQmdRange, ExternalQmdRangeCap> external_qmd_ranges{};
     /// N2: the position after the last entry that may write guest memory through the GPU (0: none since the start).

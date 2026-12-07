@@ -1196,10 +1196,11 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
             ++wait_total;
             if (wait_total == 100 || wait_total == 1000 || (wait_total % 5000) == 0) [[unlikely]] {
                 LOG_INFO(HW_GPU,
-                         "[FrontQmdWaited] total={} unplaced={} large={} cell_write={} cell_coll={} inline_mismatch={} | tags=[0:{} 1:{} 2:{} 3:{} 4:{} 5:{} 6:{} 7:{}]",
+                         "[FrontQmdWaited] total={} unplaced={} large={} cell_write={} cell_coll={} inline_mismatch={} | tags=[0:{} 1:{} 2:{} 3:{} 4:{} 5:{} 6:{} 7:{}] ext_src={}",
                          wait_total, wait_reasons[1], wait_reasons[2], wait_reasons[3], wait_reasons[4],
                          wait_reasons[5], wait_tags[0], wait_tags[1], wait_tags[2], wait_tags[3],
-                         wait_tags[4], wait_tags[5], wait_tags[6], wait_tags[7]);
+                         wait_tags[4], wait_tags[5], wait_tags[6], wait_tags[7],
+                         static_cast<u32>(split.LastExternalQmdWriterSrc()));
             }
         }
         view.NotValued();
