@@ -757,6 +757,60 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     BackStats::Add(BackStats::shared.acquire_equal_fresh_memory_differs, 1);
                 }
             }
+            // Non-draining unmet AcquireEqual suspend (Fritchii EXP12=4): when guest memory does not
+            // already hold the target, register the suspension latch first, re-check queued/published
+            // releases and guest memory to close the registration race, and suspend without draining
+            // GPUBack. GPUBack/FenceThread releases light the latch and wake Front immediately; guest
+            // CPU writes are caught by the 1 ms acquire_valve. EDEN_ACQUIRE_NO_DRAIN=0 disables.
+            static const bool acquire_no_drain = [] {
+                const char* const env = std::getenv("EDEN_ACQUIRE_NO_DRAIN");
+                return env == nullptr || env[0] != '0';
+            }();
+            if (acquire_no_drain && answer_mode == AA::Mode::Noted && latched_equal && split.Active() &&
+                NativeSemaphoreWait::Supported(static_cast<u32>(op)) &&
+                !dma_pusher.memory_manager.IsShuttingDown()) {
+                const GPUVAddr sem_addr = regs.semaphore_address.SemaphoreAddress();
+                const u32 peek_word = dma_pusher.memory_manager.Read<u32>(sem_addr);
+                if (peek_word != regs.semaphore_sequence) {
+                    native_acquire = NativeSemaphoreWait{sem_addr, regs.semaphore_sequence, static_cast<u32>(op)};
+                    BeginSuspension(dma_pusher);
+                    if (latch_registered) {
+                        const AA::Decision recheck = DecideWithoutDrain(
+                            dma_pusher, static_cast<u32>(op), sem_addr, regs.semaphore_sequence);
+                        if (AA::PassesWithoutDrain(answer_mode, recheck)) {
+                            VideoCommon::FrontWake::SessionWords().Remove(this);
+                            latch_registered = false;
+                            native_acquire.reset();
+                            split.NoteQueuedRelease(recheck.release_position);
+                            return;
+                        }
+                        const u32 recheck_word = dma_pusher.memory_manager.Read<u32>(sem_addr);
+                        if (recheck_word == regs.semaphore_sequence) {
+                            VideoCommon::FrontWake::SessionWords().Remove(this);
+                            latch_registered = false;
+                            native_acquire.reset();
+                            // Fall through to DrainBack so an already-met guest write resumes immediately.
+                        } else {
+                            acquire_fences.Begin();
+                            acquire_valve.Drained(NowNanoseconds());
+                            acquire_observed = recheck_word;
+                            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                                  VideoCommon::BackStatsSelection::Level::Medium)) {
+                                BackStats::Add(BackStats::shared.acquire_ops[0], 1);
+                                BackStats::Add(BackStats::shared.acquire_suspended, 1);
+                            }
+                            static std::atomic<u64> no_drain_suspends{};
+                            if (const u64 n = no_drain_suspends.fetch_add(1, std::memory_order_relaxed) + 1;
+                                n == 1 || (n & 4095ULL) == 0) {
+                                LOG_INFO(HW_GPU, "[AcquireNoDrain] suspended without drain: total={}", n);
+                            }
+                            return;
+                        }
+                    } else {
+                        native_acquire.reset();
+                    }
+                }
+            }
         }
         // Acquires read what the back may still have to write: let it finish first. From here
         // on the back is idle, and the front may use the rasterizer until it sends more. Nothing
