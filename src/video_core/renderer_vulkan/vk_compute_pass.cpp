@@ -493,16 +493,19 @@ void QueriesSegmentSumPass::Run(VkBuffer carry, VkBuffer snapshot, VkBuffer samp
     scheduler.RequestOutsideRenderPassOperationContext();
     // `params` is captured by value: the zeroing mask belongs to the packet and the recording runs later (7.5.47).
     scheduler.Record([this, data, params](vk::CommandBuffer cmdbuf) {
-        // Includes WAR as well as RAW/WAW: the preceding checkpoint's consumers must finish
-        // reading a ring slot/carry before a later checkpoint overwrites it.
+        // Only TRANSFER (Checkpoint sample/flag copies & SyncWrites snapshot reads) and COMPUTE
+        // (previous QueriesSegmentSumPass carry/snapshot writes) touch these three buffers — never
+        // stall unrelated graphics stages with ALL_COMMANDS.
         const VkMemoryBarrier before{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .pNext = nullptr,
-            .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+            .srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
+                             VK_ACCESS_SHADER_WRITE_BIT,
             .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
         };
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, before);
+        cmdbuf.PipelineBarrier(
+            VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, before);
         const VkDescriptorSet set = descriptor_allocator.Commit();
         device.GetLogical().UpdateDescriptorSet(set, *descriptor_template, data);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
@@ -513,10 +516,12 @@ void QueriesSegmentSumPass::Run(VkBuffer carry, VkBuffer snapshot, VkBuffer samp
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .pNext = nullptr,
             .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-            .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT |
+                             VK_ACCESS_SHADER_WRITE_BIT,
         };
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, after);
+        cmdbuf.PipelineBarrier(
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, after);
     });
 }
 

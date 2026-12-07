@@ -1123,7 +1123,11 @@ u64 BufferCache<P>::LandReadCopies(ReadCopies& copies) {
             run.push_back(copy);
             ++end;
         }
-        runtime.CopyBuffer(download_staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
+        if constexpr (requires { runtime.CopyBufferToDownload(download_staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size())); }) {
+            runtime.CopyBufferToDownload(download_staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()));
+        } else {
+            runtime.CopyBuffer(download_staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
+        }
         ++groups;
         first = end;
     }
@@ -1164,7 +1168,11 @@ u64 BufferCache<P>::LandReadCopiesGuarded(ReadCopies& copies) {
             run.push_back(copy);
             ++end;
         }
-        runtime.CopyBuffer(download_staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
+        if constexpr (requires { runtime.CopyBufferToDownload(download_staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size())); }) {
+            runtime.CopyBufferToDownload(download_staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()));
+        } else {
+            runtime.CopyBuffer(download_staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
+        }
         ++groups;
         first = end;
     }
@@ -1357,7 +1365,11 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool ear
                 ++end;
             }
             if (do_main) {
-                runtime.CopyBuffer(entry.staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
+                if constexpr (requires { runtime.CopyBufferToDownload(entry.staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size())); }) {
+                    runtime.CopyBufferToDownload(entry.staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()));
+                } else {
+                    runtime.CopyBuffer(entry.staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
+                }
                 ++groups;
             }
             first = end;
@@ -1403,8 +1415,13 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool ear
                                 run.push_back(copy);
                                 ++end;
                             }
-                            runtime.CopyBuffer(entry.staging.buffer, buffer,
-                                               std::span<BufferCopy>(run.data(), run.size()), true);
+                            if constexpr (requires { runtime.CopyBufferToDownload(entry.staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size())); }) {
+                                runtime.CopyBufferToDownload(entry.staging.buffer, buffer,
+                                                             std::span<BufferCopy>(run.data(), run.size()));
+                            } else {
+                                runtime.CopyBuffer(entry.staging.buffer, buffer,
+                                                   std::span<BufferCopy>(run.data(), run.size()), true);
+                            }
                             ++groups;
                             first = end;
                         }

@@ -11,9 +11,9 @@ layout(std430, binding = 0) readonly buffer Input { uvec2 samples[]; };
 // order, and a zeroing takes no input position.
 layout(std430, binding = 1) writeonly buffer Snapshot { uvec2 values[]; };
 layout(std430, binding = 2) buffer Carry { uvec2 carry; };
-// One bit per step in zero_mask: step i is a zeroing when bit (i % 32) of word (i / 32) is on. 40 bytes in all, the
-// layout of VideoCommon::Samples::ReducerParams.
-layout(push_constant) uniform Params { uint count; uint reset_epoch; uint zero_mask[8]; };
+// One bit per step in zero_mask: step i is a zeroing when bit (i % 32) of word (i / 32) is on. 128 bytes in all, the
+// layout of VideoCommon::Samples::ReducerParams (MaxSlices = 960).
+layout(push_constant) uniform Params { uint count; uint reset_epoch; uint zero_mask[30]; };
 void main() {
     uvec2 entry = reset_epoch != 0u ? uvec2(0u) : carry;
     uvec2 total = entry;

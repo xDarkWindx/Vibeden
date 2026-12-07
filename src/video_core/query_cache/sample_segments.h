@@ -22,7 +22,7 @@ namespace VideoCommon::Samples {
 // counter that fell on a tail holding a report, inventory 7.5.47). The name stays from when only slices were steps;
 // the budget, the snapshot and the reducer's input buffer are all sized by steps. The input holds only the slices'
 // samples, packed (Span::offset): a zeroing takes no input position.
-inline constexpr std::size_t MaxSlices = 256;
+inline constexpr std::size_t MaxSlices = 960;
 // Reports of one packet: a report sits between two steps, so a packet of MaxSlices steps has MaxSlices + 1
 // positions (0 = before the first step, MaxSlices = after the last). Both ends of a packet can hold reports.
 inline constexpr std::size_t MaxReports = MaxSlices + 1;

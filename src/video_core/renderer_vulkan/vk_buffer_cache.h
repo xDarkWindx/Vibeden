@@ -222,6 +222,11 @@ public:
                     std::span<const VideoCommon::BufferCopy> copies, bool barrier,
                     bool can_reorder_upload = false);
 
+    /// Copies GPU buffer ranges into a CPU-only download staging buffer with buffer-scoped barriers
+    /// (HOST_READ on destination, write-after-read only on source) instead of a global graphics/compute flush.
+    void CopyBufferToDownload(VkBuffer dst_staging, Buffer& src_buffer,
+                              std::span<const VideoCommon::BufferCopy> copies);
+
     void PostCopyBarrier();
 
     void ClearBuffer(VkBuffer dest_buffer, u32 offset, size_t size, u32 value);

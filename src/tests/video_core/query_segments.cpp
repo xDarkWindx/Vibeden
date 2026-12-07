@@ -268,7 +268,7 @@ TEST_CASE("Sample retirement requires all three completion phases", "[query-segm
 
 TEST_CASE("Sample full packet budget is drained before another reservation", "[query-segments]") {
     Fixture f;
-    REQUIRE(MaxSlices == 256);
+    REQUIRE(MaxSlices == 960);
     REQUIRE(MaxPackets == 64);
     // One packet short of the ring: Prepare must not drain yet (7.5.29: drain exactly with the ring full).
     for (size_t i = 0; i + 1 < MaxPackets; ++i) {

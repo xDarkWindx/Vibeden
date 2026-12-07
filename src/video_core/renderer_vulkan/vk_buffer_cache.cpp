@@ -1092,6 +1092,78 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     UF::RecordCopyPath(recorder, stream, can_reorder_upload, barrier);
 }
 
+void BufferCacheRuntime::CopyBufferToDownload(VkBuffer dst_staging, Buffer& src_buffer,
+                                              std::span<const VideoCommon::BufferCopy> copies) {
+    const VkBuffer src_handle = src_buffer.Handle();
+    if (dst_staging == VK_NULL_HANDLE || src_handle == VK_NULL_HANDLE || copies.empty()) {
+        return;
+    }
+    boost::container::small_vector<VkBufferCopy, 8> vk_copies(copies.size());
+    VkDeviceSize min_src = (std::numeric_limits<VkDeviceSize>::max)();
+    VkDeviceSize max_src = 0;
+    VkDeviceSize min_dst = (std::numeric_limits<VkDeviceSize>::max)();
+    VkDeviceSize max_dst = 0;
+    for (size_t i = 0; i < copies.size(); ++i) {
+        const VkBufferCopy c = MakeBufferCopy(copies[i]);
+        vk_copies[i] = c;
+        min_src = (std::min)(min_src, c.srcOffset);
+        max_src = (std::max)(max_src, c.srcOffset + c.size);
+        min_dst = (std::min)(min_dst, c.dstOffset);
+        max_dst = (std::max)(max_dst, c.dstOffset + c.size);
+    }
+    const VkDeviceSize src_span = max_src - min_src;
+    const VkDeviceSize dst_span = max_dst - min_dst;
+    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.Record([src_handle, dst_staging, vk_copies = std::move(vk_copies), min_src, src_span,
+                      min_dst, dst_span](vk::CommandBuffer cmdbuf) {
+        const VkBufferMemoryBarrier pre{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = src_handle,
+            .offset = min_src,
+            .size = src_span,
+        };
+        cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, pre);
+        cmdbuf.CopyBuffer(src_handle, dst_staging, vk_copies);
+        // Destination is CPU-only download staging (synchronize only to HOST_READ); source needs
+        // only a buffer-scoped WAR dependency for subsequent GPU writes, never a global read-cache flush.
+        const VkBufferMemoryBarrier post_dst{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = dst_staging,
+            .offset = min_dst,
+            .size = dst_span,
+        };
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+                               post_dst);
+        const VkBufferMemoryBarrier post_src{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = src_handle,
+            .offset = min_src,
+            .size = src_span,
+        };
+        cmdbuf.PipelineBarrier(
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+            0, post_src);
+    });
+}
+
 void BufferCacheRuntime::PreCopyBarrier() {
     Emit([](auto& sink) {
         sink.OutsideRenderPass();
