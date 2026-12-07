@@ -586,6 +586,11 @@ private:
 
     vk::CommandBuffer current_cmdbuf;
     vk::CommandBuffer current_upload_cmdbuf;
+    /// EDEN_GPU_TIME=1 (diagnostic experiment, off by default): GPU timestamps around each submission, worker thread only.
+    struct GpuTimeProbe;
+    std::unique_ptr<GpuTimeProbe> gpu_time;
+    void GpuTimeOpen();
+    void GpuTimeClose(u64 signal_value);
     /// Owned by the worker thread (claimed by the commands it runs, rearmed by AllocateWorkerCommandBuffer, which it also runs; the
     /// first call is in the constructor, before the worker exists).
     VideoCommon::UploadFlow::UploadBeginGate upload_begin_gate;

@@ -9,6 +9,7 @@
 #include <map>
 #include <cstdlib>
 #include <chrono>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -57,10 +58,114 @@ void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf,
     last = nullptr;
 }
 
+// EDEN_GPU_TIME=1 (diagnostic experiment, off by default; interference: two timestamps and a query reset per submission, one
+// non-waiting results read per completed submission on the worker). Measures how long the device runs each submission
+// (upload buffer begin to main buffer end) and the device idle gaps between submissions; logged every 2 s as [GpuTime].
+struct Scheduler::GpuTimeProbe {
+    static constexpr u32 SLOTS = 512;
+    vk::QueryPool pool;
+    double period_ns{1.0};
+    u32 next{};
+    u32 current{};
+    struct Pending {
+        u64 tick;
+        u32 slot;
+    };
+    std::deque<Pending> pending;
+    u64 last_end{};
+    u64 submits{};
+    u64 dropped{};
+    double busy_ns{};
+    double gap_ns{};
+    double max_ns{};
+    u64 gaps_over_100us{};
+    std::chrono::steady_clock::time_point window{std::chrono::steady_clock::now()};
+};
+
+void Scheduler::GpuTimeOpen() {
+    if (!gpu_time) {
+        return;
+    }
+    auto& probe = *gpu_time;
+    probe.current = probe.next++ % GpuTimeProbe::SLOTS;
+    current_upload_cmdbuf.ResetQueryPool(*probe.pool, probe.current * 2, 2);
+    current_upload_cmdbuf.WriteTimestamp(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, *probe.pool, probe.current * 2);
+}
+
+void Scheduler::GpuTimeClose(u64 signal_value) {
+    if (!gpu_time) {
+        return;
+    }
+    auto& probe = *gpu_time;
+    probe.pending.push_back({signal_value, probe.current});
+    while (probe.pending.size() > GpuTimeProbe::SLOTS - 16) {
+        probe.pending.pop_front();
+        ++probe.dropped;
+    }
+    const auto& dev = device.GetLogical();
+    while (!probe.pending.empty() && master_semaphore->IsFree(probe.pending.front().tick)) {
+        std::array<u64, 2> stamps{};
+        const u32 slot = probe.pending.front().slot;
+        if (dev.GetQueryResults(*probe.pool, slot * 2, 2, sizeof(stamps), stamps.data(), sizeof(u64),
+                                VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+            break;
+        }
+        probe.pending.pop_front();
+        const u64 begin = stamps[0];
+        const u64 end = stamps[1];
+        if (end < begin) {
+            ++probe.dropped;
+            continue;
+        }
+        ++probe.submits;
+        const double span = static_cast<double>(end - begin) * probe.period_ns;
+        probe.max_ns = (std::max)(probe.max_ns, span);
+        if (probe.last_end != 0 && begin > probe.last_end) {
+            const double gap = static_cast<double>(begin - probe.last_end) * probe.period_ns;
+            probe.gap_ns += gap;
+            probe.gaps_over_100us += gap > 100'000.0 ? 1 : 0;
+        }
+        const u64 from = (std::max)(begin, probe.last_end);
+        if (end > from) {
+            probe.busy_ns += static_cast<double>(end - from) * probe.period_ns;
+        }
+        probe.last_end = (std::max)(probe.last_end, end);
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const double seconds = std::chrono::duration<double>(now - probe.window).count();
+    if (seconds >= 2.0) {
+        LOG_INFO(Render_Vulkan,
+                 "[GpuTime] {:.0f} submits/s, device busy {:.1f} ms/s, idle gaps {:.1f} ms/s ({:.0f}/s over 100 us), "
+                 "max submission {:.2f} ms, {} dropped",
+                 probe.submits / seconds, probe.busy_ns / 1e6 / seconds, probe.gap_ns / 1e6 / seconds,
+                 probe.gaps_over_100us / seconds, probe.max_ns / 1e6, probe.dropped);
+        probe.submits = 0;
+        probe.dropped = 0;
+        probe.busy_ns = 0;
+        probe.gap_ns = 0;
+        probe.max_ns = 0;
+        probe.gaps_over_100us = 0;
+        probe.window = now;
+    }
+}
+
 Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
     : device{device_}, state_tracker{state_tracker_},
       master_semaphore{std::make_unique<MasterSemaphore>(device)},
       command_pool{std::make_unique<CommandPool>(*master_semaphore, device)} {
+    if (const char* const v = std::getenv("EDEN_GPU_TIME"); v != nullptr && v[0] == '1') {
+        gpu_time = std::make_unique<GpuTimeProbe>();
+        gpu_time->pool = device.GetLogical().CreateQueryPool({
+            .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .queryType = VK_QUERY_TYPE_TIMESTAMP,
+            .queryCount = GpuTimeProbe::SLOTS * 2,
+            .pipelineStatistics = 0,
+        });
+        gpu_time->period_ns = device.GetPhysical().GetProperties().limits.timestampPeriod;
+        LOG_INFO(Render_Vulkan, "[GpuTime] EDEN_GPU_TIME=1 (experiment), timestamp period {} ns", gpu_time->period_ns);
+    }
 
     AcquireNewChunk();
     AllocateWorkerCommandBuffer();
@@ -580,6 +685,7 @@ void Scheduler::AllocateWorkerCommandBuffer() {
     // A new upload command buffer: the next reordered copy recorded into it carries the begin barrier (T4.3 M2). No barrier is emitted
     // here: a submission without a reordered upload records nothing extra.
     upload_begin_gate.Rearm();
+    GpuTimeOpen();
     // A new command buffer holds no index buffer bind and no push constants (draw_shortcuts self-check).
     worker_shadow = {};
 }
@@ -626,6 +732,9 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
                 cmdbuf.End();
             }
         } end_sink{upload_cmdbuf, cmdbuf};
+        if (gpu_time) {
+            cmdbuf.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *gpu_time->pool, gpu_time->current * 2 + 1);
+        }
         UF::EmitSubmissionEnd(end_sink);
 
         if (on_submit) {
@@ -650,6 +759,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             vk::Check(result);
             break;
         }
+        GpuTimeClose(signal_value);
     });
     chunk->MarkSubmit();
     DispatchWork();
