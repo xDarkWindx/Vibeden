@@ -36,6 +36,7 @@
 #include "video_core/ring_shortcuts.h"
 #include "video_core/macro_read_md_memory.h"
 #include "video_core/macro_on_back.h"
+#include "video_core/native_macro_hle.h"
 #ifdef ARCHITECTURE_x86_64
 #include "video_core/macro_turing_jit.h"
 #endif
@@ -87,6 +88,17 @@ struct Maxwell3D::FrontState {
     VideoCommon::MacroOnBack::PlanTable plans;
     VideoCommon::MacroOnBack::FrontEscapes escapes;
     u32 verify_count{}; ///< verify checks one call in four
+    /// General bytecode-hashed NVN2 Turing MME HLE lookup cache per macro slot.
+    std::array<u64, 0x80> hle_generation{};
+    std::array<u32, 0x80> hle_start{};
+    std::array<bool, 0x80> hle_known{};
+    std::array<NativeMacroHle::Id, 0x80> hle_id{};
+    u64 hle_hits{};
+    u64 hle_declined{};
+    u64 hle_unmatched{};
+    u64 hle_verified{};
+    u64 hle_diffs{};
+    u64 hle_last_logged{};
 };
 
 // macro_on_back: the back's side (video_core/macro_on_back.h). Created by the front before the first call it queues; it
@@ -1745,6 +1757,31 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     };
     const MemoryReadView memory_read{memory_read_fn};
     auto& dram = native_interpreter.dram;
+    static const int hle_mode = [] {
+        const char* const env = std::getenv("EDEN_NATIVE_MACRO_HLE");
+        return env != nullptr ? std::atoi(env) : 1;
+    }();
+    NativeMacroHle::Id hle_id = NativeMacroHle::Id::None;
+    if (hle_mode != 0) {
+        const size_t hle_slot = ((method - MacroRegistersStart) >> 1) % positions.size();
+        if (hle_slot < fs.hle_id.size()) [[likely]] {
+            if (!fs.hle_known[hle_slot] || fs.hle_generation[hle_slot] != engine.native_code_generation ||
+                fs.hle_start[hle_slot] != start) [[unlikely]] {
+                fs.hle_known[hle_slot] = true;
+                fs.hle_generation[hle_slot] = engine.native_code_generation;
+                fs.hle_start[hle_slot] = start;
+                const std::span<const u32> code{engine.native_code};
+                const u64 hash = NativeMacroHle::HashMacro(code, start);
+                const NativeMacroHle::Macro* const found = NativeMacroHle::Find(hash);
+                fs.hle_id[hle_slot] = found != nullptr ? found->id : NativeMacroHle::Id::None;
+                if (found != nullptr) {
+                    LOG_INFO(HW_GPU, "[NativeMacroHle] slot {:#x} (method {:#x}, start {:#x}, len {}) matched {} (hash {:016x})",
+                             hle_slot, method, start, NativeMacroHle::MacroLength(code, start), found->name, hash);
+                }
+            }
+            hle_id = fs.hle_id[hle_slot];
+        }
+    }
     const auto result = [&] {
         // SL-5 (gpu_written_lists=indirect), the draw kind: the call prepared for a carried entry runs tagged.
         if (list_draw_front != nullptr) [[unlikely]] {
@@ -1752,17 +1789,114 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                 return TuringMacroInterpreter::Result{true, start, params.size(), {}};
             }
         }
+        if (hle_mode == 1 && hle_id != NativeMacroHle::Id::None) [[likely]] {
+            static_assert(sizeof(dram) == NativeMacroHle::DataRamWords * sizeof(u32));
+            struct FrontHleContext {
+                std::span<const u32> params;
+                u32* dram;
+                const decltype(emit)& emit_fn;
+                const MemoryReadView& read_mem;
+                const char* error{nullptr};
+
+                [[nodiscard]] u32 Count() const noexcept {
+                    return static_cast<u32>(params.size());
+                }
+                [[nodiscard]] u32 Param(u32 i) const noexcept {
+                    return params[i];
+                }
+                [[nodiscard]] u32* Dram() const noexcept {
+                    return dram;
+                }
+                void Emit(u32 m, u32 v) {
+                    if (!emit_fn(m, v) && error == nullptr) {
+                        error = "unsupported emitted method";
+                    }
+                }
+                [[nodiscard]] bool ReadMemory(u64 address, std::span<u32> words) const {
+                    return static_cast<bool>(read_mem) && read_mem(address, words);
+                }
+                void Fail(const char* msg) noexcept {
+                    if (error == nullptr) {
+                        error = msg;
+                    }
+                }
+            } ctx{params, dram.data(), emit, memory_read};
+            if (NativeMacroHle::Run(hle_id, ctx)) {
+                ++fs.hle_hits;
+                const u64 total = fs.hle_hits + fs.hle_declined + fs.hle_unmatched;
+                if (total == 100000 || total - fs.hle_last_logged >= 1000000) [[unlikely]] {
+                    fs.hle_last_logged = total;
+                    LOG_INFO(HW_GPU, "[NativeMacroHle] hits={} declined={} unmatched={}",
+                             fs.hle_hits, fs.hle_declined, fs.hle_unmatched);
+                }
+                return TuringMacroInterpreter::Result{
+                    ctx.error == nullptr, start, params.size(),
+                    ctx.error != nullptr ? std::string_view{ctx.error} : std::string_view{}};
+            }
+            ++fs.hle_declined;
+        } else if (hle_mode != 0 && hle_id == NativeMacroHle::Id::None) {
+            ++fs.hle_unmatched;
+        }
+        const auto run_jit = [&](const auto& emit_target) {
 #ifdef ARCHITECTURE_x86_64
-        if (!engine.native_jit) {
-            engine.native_jit = std::make_shared<TuringMacroJit>();
-        }
-        if (engine.native_jit->Prepare(engine.native_code, engine.native_code_generation)) {
-            return engine.native_jit->Execute(start, params, std::span<u32>{dram}, read,
-                                              emit, memory_read);
-        }
+            if (!engine.native_jit) {
+                engine.native_jit = std::make_shared<TuringMacroJit>();
+            }
+            if (engine.native_jit->Prepare(engine.native_code, engine.native_code_generation)) {
+                return engine.native_jit->Execute(start, params, std::span<u32>{dram}, read,
+                                                  emit_target, memory_read);
+            }
 #endif
-        return native_interpreter.ExecuteDecoded(engine.native_decoded_code, start, params,
-                                                 read, emit, memory_read);
+            return native_interpreter.ExecuteDecoded(engine.native_decoded_code, start, params,
+                                                     read, emit_target, memory_read);
+        };
+        if (hle_mode != 2 || hle_id == NativeMacroHle::Id::None ||
+            hle_id == NativeMacroHle::Id::ConditionalRender) [[likely]] {
+            return run_jit(emit);
+        }
+        std::array<u32, NativeMacroHle::DataRamWords> dram_before = dram;
+        std::vector<u64> jit_writes;
+        const auto record_emit = [&](u32 m, u32 v) {
+            jit_writes.push_back(u64{m} | (u64{v} << 32));
+            return emit(m, v);
+        };
+        const auto jit_res = run_jit(record_emit);
+        if (jit_res.success) {
+            std::vector<u64> hle_writes;
+            struct VerifyContext {
+                std::span<const u32> params;
+                u32* dram;
+                std::vector<u64>& writes;
+                const char* error{nullptr};
+                [[nodiscard]] u32 Count() const noexcept { return static_cast<u32>(params.size()); }
+                [[nodiscard]] u32 Param(u32 i) const noexcept { return params[i]; }
+                [[nodiscard]] u32* Dram() const noexcept { return dram; }
+                void Emit(u32 m, u32 v) { writes.push_back(u64{m} | (u64{v} << 32)); }
+                [[nodiscard]] bool ReadMemory(u64, std::span<u32>) const noexcept { return false; }
+                void Fail(const char* msg) noexcept { error = msg; }
+            } vctx{params, dram_before.data(), hle_writes};
+            if (NativeMacroHle::Run(hle_id, vctx)) {
+                ++fs.hle_verified;
+                const bool writes_same = hle_writes == jit_writes;
+                const bool dram_same = dram_before == dram;
+                if (!writes_same || !dram_same || vctx.error != nullptr) {
+                    ++fs.hle_diffs;
+                    if (fs.hle_diffs <= 16) {
+                        LOG_ERROR(HW_GPU,
+                                  "[NativeMacroHle] VERIFY DIFF on {} (method {:#x} start {:#x}): "
+                                  "writes_same={} (jit={} hle={}) dram_same={} err={}",
+                                  NativeMacroHle::Name(hle_id), method, start, writes_same,
+                                  jit_writes.size(), hle_writes.size(), dram_same,
+                                  vctx.error != nullptr ? vctx.error : "none");
+                    }
+                }
+                if (fs.hle_verified == 10000 || fs.hle_verified % 250000 == 0) {
+                    LOG_INFO(HW_GPU, "[NativeMacroHle] verify: verified={} diffs={}",
+                             fs.hle_verified, fs.hle_diffs);
+                }
+            }
+        }
+        return jit_res;
     }();
     const size_t consumed = params.size();
     if (!fs.parameters.empty()) {

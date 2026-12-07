@@ -109,6 +109,8 @@ add_library(video_core STATIC
     render_pages.h
     macro_turing.h
     macro_turing_jit.h
+    native_macro_hle.cpp
+    native_macro_hle.h
     fence_manager.h
     gpu.cpp
     gpu.h
