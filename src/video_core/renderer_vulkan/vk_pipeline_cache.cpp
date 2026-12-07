@@ -644,7 +644,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     dynamic_features.has_provoking_vertex_tf_preserve =
         device.SupportsTransformFeedbackProvokingVertexPreservation();
 
-    if (device.IsBufferDeviceAddressSupported()) {
+    if (device.IsOcclFlagDeviceAddressEnabled()) {
         occl_flag_module = BuildShader(device, VULKAN_OCCL_FLAG_FRAG_SPV);
         if (device.HasDebuggingToolAttached()) {
             occl_flag_module.SetObjectNameEXT("OcclFlag Host Fragment Shader");

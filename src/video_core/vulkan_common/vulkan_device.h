@@ -544,6 +544,12 @@ FN_MAX_LIMIT_LIST
         return extensions.buffer_device_address;
     }
 
+    /// EDEN_OCCL_FLAG: true when buffer device address is enabled for early-Z occlusion flag pipelines
+    /// (keeps IsBufferDeviceAddressSupported false for general buffers when descriptor_buffer is off).
+    bool IsOcclFlagDeviceAddressEnabled() const {
+        return occl_flag_device_address || extensions.buffer_device_address;
+    }
+
     /// Returns true if formatless image load is supported.
     bool IsFormatlessImageLoadSupported() const {
         return features.features.shaderStorageImageReadWithoutFormat;
@@ -1301,6 +1307,7 @@ private:
     // Telemetry parameters
     std::set<std::string, std::less<>> supported_extensions; ///< Reported Vulkan extensions.
     std::set<std::string, std::less<>> loaded_extensions;    ///< Loaded Vulkan extensions.
+    bool occl_flag_device_address{};                         ///< EDEN_OCCL_FLAG kept BDA feature enabled
     std::vector<size_t> valid_heap_memory;                   ///< Heaps used.
 
     /// Format properties dictionary.

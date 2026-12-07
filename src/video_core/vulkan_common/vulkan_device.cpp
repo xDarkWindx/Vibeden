@@ -743,9 +743,17 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     }
     const char* const occl_flag_env = std::getenv("EDEN_OCCL_FLAG");
     const bool occl_flag_wants_bda = (occl_flag_env == nullptr || occl_flag_env[0] != '0');
-    if (!extensions.descriptor_buffer && !occl_flag_wants_bda) {
+    if (!extensions.descriptor_buffer && occl_flag_wants_bda &&
+        instance_version >= VK_API_VERSION_1_2 &&
+        features.buffer_device_address.bufferDeviceAddress != 0) {
+        // Keep core 1.2 bufferDeviceAddress for EDEN_OCCL_FLAG without forcing BDA flags on all guest buffers.
+        extensions.buffer_device_address = false;
+        occl_flag_device_address = true;
+    } else if (!extensions.descriptor_buffer) {
         RemoveExtensionFeature(extensions.buffer_device_address, features.buffer_device_address,
                                VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
+    } else if (occl_flag_wants_bda && features.buffer_device_address.bufferDeviceAddress != 0) {
+        occl_flag_device_address = true;
     }
 
     logical = vk::Device::Create(physical, queue_cis, ExtensionListForVulkan(loaded_extensions), first_next, dld);
@@ -780,7 +788,7 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     if (extensions.memory_budget) {
         flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     }
-    if (extensions.buffer_device_address) {
+    if (extensions.buffer_device_address || occl_flag_device_address) {
         flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
     }
     const VmaAllocatorCreateInfo allocator_info{
