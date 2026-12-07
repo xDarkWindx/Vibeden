@@ -1475,10 +1475,10 @@ private:
     VideoCommon::HeldWriteMirror* held_write_mirror{};
     /// docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos, keyed by the cache's existing `binding_epoch`
     /// below (bumped on CreateBuffer, ChangeRegister and DeleteBuffer).
-    VideoCommon::GeometryBindingMemo::UpdateMemo<Binding, 4096> geometry_update_memo;
-    VideoCommon::GeometryBindingMemo::SyncMemo<VideoCommon::GeometryBindingMemo::NumSlots, 4096> geometry_sync_memo;
+    VideoCommon::GeometryBindingMemo::UpdateMemo<Binding, 2048> geometry_update_memo;
+    VideoCommon::GeometryBindingMemo::SyncMemo<VideoCommon::GeometryBindingMemo::NumSlots, 2048> geometry_sync_memo;
     /// BC-S1: the same for the storage bindings, one slot per (stage, index) and the compute positions after them.
-    VideoCommon::GeometryBindingMemo::SyncMemo<VideoCommon::GeometryBindingMemo::NumStorageSlots, 4096> storage_sync_memo;
+    VideoCommon::GeometryBindingMemo::SyncMemo<VideoCommon::GeometryBindingMemo::NumStorageSlots, 2048> storage_sync_memo;
     /// Same clean-range memo for compute uniform buffers (which bypass the graphics uniform pool).
     VideoCommon::GeometryBindingMemo::SyncMemo<NUM_COMPUTE_UNIFORM_BUFFERS, 128> compute_uniform_sync_memo;
     std::atomic<u64> compute_uniform_sync_hits{};

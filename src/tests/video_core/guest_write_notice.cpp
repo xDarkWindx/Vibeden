@@ -1451,7 +1451,7 @@ TEST_CASE("UniformPoolState P2-A: cross-tick reuse, 2-way 512-slot eviction, and
           "[uniform-pool-p2a][guest-write-notice]") {
     static_assert(VideoCommon::UniformKeepPages::kSlots == 192);
     static_assert(VideoCommon::UniformPoolPages::kSlots == VideoCommon::UniformPoolState::Slots);
-    static_assert(VideoCommon::UniformPoolState::Slots == 8192);
+    static_assert(VideoCommon::UniformPoolState::Slots == 2048);
 
     VideoCommon::UniformPoolState pool;
     std::array<std::vector<u8>, VideoCommon::UniformPoolState::NumChunks> chunks_mem{};

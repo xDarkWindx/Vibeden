@@ -24,8 +24,8 @@ namespace VideoCommon {
 /// upload caching, kept free of Vulkan types so unit tests exercise the production logic directly.
 struct UniformPoolState {
     static constexpr std::size_t NumChunks = 4;
-    static constexpr u32 ChunkSize = 16u * 1024u * 1024u;
-    static constexpr std::size_t NumSets = 2048;
+    static constexpr u32 ChunkSize = 8u * 1024u * 1024u;
+    static constexpr std::size_t NumSets = 512;
     static constexpr std::size_t Ways = 4;
     static constexpr std::size_t Slots = NumSets * Ways;
     static constexpr std::size_t NumRootTables = Tegra::NativeRootTables::Count;

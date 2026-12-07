@@ -1139,9 +1139,9 @@ private:
     bool lost{};
 };
 
-/// The default buffer-cache keep owner (3 stages × 64 slots = 192 slots) and the compact P2-A pool owner (8192 slots).
+/// The default buffer-cache keep owner (3 stages × 64 slots = 192 slots) and the compact P2-A pool owner (2048 slots).
 using UniformKeepPages = UniformKeepPagesBase<192>;
-using UniformPoolPages = CompactUniformPoolPagesBase<8192>;
+using UniformPoolPages = CompactUniformPoolPagesBase<2048>;
 
 /// docs/critical-path-study.md 10.145 (UB1): the decision of policy uniform_keep_index for one guest write, pure, over the
 /// owner above and the caller's keeps (`overlaps(slot)`: the slot's keep is live and its bytes meet the write). The caller
