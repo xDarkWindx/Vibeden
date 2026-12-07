@@ -103,6 +103,67 @@ public:
         }
         return nullptr;
     }
+    /// Cross-slot lookup: L1 per-slot hot_slots, then slot-agnostic 2-way L2 table keyed purely by UpdateKey.
+    [[nodiscard]] const Binding* FindShared(std::size_t slot, const UpdateKey& key) const {
+        if (slot < NumSlots) [[likely]] {
+            const Entry& hot = hot_slots[slot];
+            if (hot.valid && hot.key == key) [[likely]] {
+                return &hot.binding;
+            }
+        }
+        const std::uint64_t h = HashShared(key);
+        const std::size_t base = static_cast<std::size_t>((h >> 27) & (NumSets - 1)) * Ways;
+        const std::uint16_t tag = Tag(h);
+        if (tags[base] == tag) {
+            const Entry& e0 = entries[base];
+            if (e0.valid && e0.key == key) {
+                if (slot < NumSlots) [[likely]] {
+                    hot_slots[slot] = e0;
+                }
+                return &e0.binding;
+            }
+        }
+        if (tags[base + 1] == tag) {
+            const Entry& e1 = entries[base + 1];
+            if (e1.valid && e1.key == key) {
+                if (slot < NumSlots) [[likely]] {
+                    hot_slots[slot] = e1;
+                }
+                return &e1.binding;
+            }
+        }
+        return nullptr;
+    }
+    void StoreShared(std::size_t slot, const UpdateKey& key, const Binding& binding) {
+        const Entry stored{key, binding, static_cast<std::uint16_t>(slot), true};
+        if (slot < NumSlots) [[likely]] {
+            hot_slots[slot] = stored;
+        }
+        const std::uint64_t h = HashShared(key);
+        const std::size_t set_idx = static_cast<std::size_t>((h >> 27) & (NumSets - 1));
+        const std::size_t base = set_idx * Ways;
+        const std::uint16_t tag = Tag(h);
+        if (tags[base] == 0 ||
+            (tags[base] == tag && entries[base].key.gpu_begin == key.gpu_begin &&
+             entries[base].key.gpu_end == key.gpu_end && entries[base].key.size == key.size)) {
+            entries[base] = stored;
+            tags[base] = tag;
+            next_way[set_idx] = 1;
+            return;
+        }
+        if (tags[base + 1] == 0 ||
+            (tags[base + 1] == tag && entries[base + 1].key.gpu_begin == key.gpu_begin &&
+             entries[base + 1].key.gpu_end == key.gpu_end && entries[base + 1].key.size == key.size)) {
+            entries[base + 1] = stored;
+            tags[base + 1] = tag;
+            next_way[set_idx] = 0;
+            return;
+        }
+        const std::size_t victim = next_way[set_idx] & 1U;
+        next_way[set_idx] = static_cast<std::uint8_t>(victim ^ 1U);
+        entries[base + victim] = stored;
+        tags[base + victim] = tag;
+    }
     void Store(std::size_t slot, const UpdateKey& key, const Binding& binding) {
         const Entry stored{key, binding, static_cast<std::uint16_t>(slot), true};
         if (slot < NumSlots) [[likely]] {
@@ -144,6 +205,13 @@ private:
     };
     // Keyed by (slot, gpu_begin, gpu_end, size) so active slots share all 2-way sets while a newer
     // epoch or mapping generation for the same slot range overwrites its previous entry in place.
+    [[nodiscard]] static constexpr std::uint64_t HashShared(const UpdateKey& key) noexcept {
+        std::uint64_t h = key.gpu_begin ^ (key.gpu_end * 0x9E3779B97F4A7C15ULL) ^
+                          (key.size * 0xBF58476D1CE4E5B9ULL);
+        h ^= h >> 30;
+        h *= 0xBF58476D1CE4E5B9ULL;
+        return h;
+    }
     [[nodiscard]] static constexpr std::uint64_t Hash(std::size_t slot, const UpdateKey& key) noexcept {
         std::uint64_t h = key.gpu_begin ^ (key.gpu_end * 0x9E3779B97F4A7C15ULL) ^
                           (key.size * 0xBF58476D1CE4E5B9ULL) ^
@@ -244,6 +312,71 @@ public:
         }
         return false;
     }
+    /// Cross-slot clean check: L1 per-slot hot_slots, then slot-agnostic L2 keyed purely by SyncKey
+    /// (cleanliness of (buffer_id, binding_epoch, device_addr, size, dirty_sum) is independent of binding slot).
+    [[nodiscard]] bool CleanShared(std::size_t slot, const SyncKey& key, std::uint64_t global_dirty_gen = 0) const {
+        if (slot >= N) [[unlikely]] {
+            return false;
+        }
+        const std::uint64_t epoch = slot_epochs[slot];
+        Entry& hot = hot_slots[slot];
+        if (hot.slot_epoch == epoch && hot.key == key) [[likely]] {
+            if (global_dirty_gen != 0) {
+                hot.global_dirty_gen = global_dirty_gen;
+            }
+            return true;
+        }
+        const std::uint64_t h = HashShared(key);
+        const std::size_t base = static_cast<std::size_t>((h >> 27) & (NumSets - 1)) * Ways;
+        const std::uint16_t tag = Tag(h);
+        if (tags[base] == tag) {
+            const Entry& e0 = entries[base];
+            if (e0.key == key) {
+                hot = Entry{e0.key, epoch, global_dirty_gen != 0 ? global_dirty_gen : e0.global_dirty_gen,
+                            static_cast<std::uint16_t>(slot)};
+                return true;
+            }
+        }
+        if (tags[base + 1] == tag) {
+            const Entry& e1 = entries[base + 1];
+            if (e1.key == key) {
+                hot = Entry{e1.key, epoch, global_dirty_gen != 0 ? global_dirty_gen : e1.global_dirty_gen,
+                            static_cast<std::uint16_t>(slot)};
+                return true;
+            }
+        }
+        return false;
+    }
+    void StoreShared(std::size_t slot, const SyncKey& key, std::uint64_t global_dirty_gen = 0) {
+        assert(slot < N && "SyncMemo slot out of range");
+        const std::uint64_t epoch = slot_epochs[slot];
+        const Entry stored{key, epoch, global_dirty_gen, static_cast<std::uint16_t>(slot)};
+        hot_slots[slot] = stored;
+        const std::uint64_t h = HashShared(key);
+        const std::size_t set_idx = static_cast<std::size_t>((h >> 27) & (NumSets - 1));
+        const std::size_t base = set_idx * Ways;
+        const std::uint16_t tag = Tag(h);
+        if (tags[base] == 0 ||
+            (tags[base] == tag && entries[base].key.device_addr == key.device_addr &&
+             entries[base].key.size == key.size && entries[base].key.buffer_id == key.buffer_id)) {
+            entries[base] = stored;
+            tags[base] = tag;
+            next_way[set_idx] = 1;
+            return;
+        }
+        if (tags[base + 1] == 0 ||
+            (tags[base + 1] == tag && entries[base + 1].key.device_addr == key.device_addr &&
+             entries[base + 1].key.size == key.size && entries[base + 1].key.buffer_id == key.buffer_id)) {
+            entries[base + 1] = stored;
+            tags[base + 1] = tag;
+            next_way[set_idx] = 0;
+            return;
+        }
+        const std::size_t victim = next_way[set_idx] & 1U;
+        next_way[set_idx] = static_cast<std::uint8_t>(victim ^ 1U);
+        entries[base + victim] = stored;
+        tags[base + victim] = tag;
+    }
     void Store(std::size_t slot, const SyncKey& key, std::uint64_t global_dirty_gen = 0) {
         // AUD-D7: the slot layout is tied to N by the static_asserts of buffer_cache_base.h; out of range is a bug.
         assert(slot < N && "SyncMemo slot out of range");
@@ -301,6 +434,13 @@ private:
         std::uint64_t global_dirty_gen{};
         std::uint16_t slot{};
     };
+    [[nodiscard]] static constexpr std::uint64_t HashShared(const SyncKey& key) noexcept {
+        std::uint64_t h = key.device_addr ^ (key.size * 0x9E3779B97F4A7C15ULL) ^
+                          (key.buffer_id * 0xBF58476D1CE4E5B9ULL);
+        h ^= h >> 30;
+        h *= 0xBF58476D1CE4E5B9ULL;
+        return h;
+    }
     [[nodiscard]] static constexpr std::uint64_t Hash(std::size_t slot, const SyncKey& key) noexcept {
         std::uint64_t h = key.device_addr ^ (key.size * 0x9E3779B97F4A7C15ULL) ^
                           (key.buffer_id * 0xBF58476D1CE4E5B9ULL) ^

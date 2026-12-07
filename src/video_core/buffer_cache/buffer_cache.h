@@ -4542,7 +4542,7 @@ Binding BufferCache<P>::GeometryBinding(size_t slot, VideoCommon::GeometryBindin
     namespace BackStats = VideoCommon::BackStats;
     auto& counters = BackStats::shared.geometry_bind_memo;
     const bool stats = BackStats::Enabled();
-    const Binding* const kept = geometry_update_memo.Find(slot, key);
+    const Binding* const kept = geometry_update_memo.FindShared(slot, key);
     if (kept != nullptr) {
         if (stats) {
             BackStats::AddSingleWriter(counters.update_hits, 1);
@@ -4563,7 +4563,7 @@ Binding BufferCache<P>::GeometryBinding(size_t slot, VideoCommon::GeometryBindin
     std::atomic_thread_fence(std::memory_order_acquire);
     if (G::TranslationStable(key.map_generation, gpu_memory->CommandMapGeneration())) {
         key.binding_epoch = binding_epoch;
-        geometry_update_memo.Store(slot, key, computed);
+        geometry_update_memo.StoreShared(slot, key, computed);
     }
     return computed;
 }
@@ -4603,7 +4603,7 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     const bool have_before = memory_tracker.DirtyGenerationSum(device_addr, size, before);
     G::SyncKey key{.buffer_id = buffer_id.index, .binding_epoch = binding_epoch, .device_addr = device_addr,
                    .size = size, .dirty_sum = before};
-    if (have_before && sync_memo.Clean(slot, key, global_gen)) {
+    if (have_before && sync_memo.CleanShared(slot, key, global_gen)) {
         if (stats) {
             BackStats::AddSingleWriter(hits, 1);
         }
@@ -4619,7 +4619,7 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     if (G::AfterSync(have_before, before, have_after, after) == G::SyncStep::Store) {
         key.dirty_sum = after;
         const u64 post_global_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
-        sync_memo.Store(slot, key, post_global_gen);
+        sync_memo.StoreShared(slot, key, post_global_gen);
     } else {
         sync_memo.Forget(slot);
     }

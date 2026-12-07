@@ -98,8 +98,8 @@ public:
             }
             return;
         }
-        // Keep the 16-entry O(1) direct-mapped recent-range cache exclusively for multi-page bindings.
-        if (last - first >= 2) {
+        // Keep the 16-entry O(1) direct-mapped recent-range cache for multi-page bindings (2+ pages).
+        if (last != first) {
             const size_t recent_slot =
                 static_cast<size_t>(((offset >> 8) ^ (size >> 6) ^ (offset >> 16)) & (recent.size() - 1));
             if (recent_used && recent[recent_slot].offset == offset && recent[recent_slot].size == size) [[likely]] {
