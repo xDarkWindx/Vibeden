@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstring>
+#include <deque>
 #include <exception>
 #include <vector>
 #include <utility>
@@ -1094,6 +1096,61 @@ struct RasterizerVulkan::CommandCapture {
     std::shared_ptr<VideoCommon::CmdDiag::Request> request;
     std::optional<StagingBufferRef> staging;
     u64 tick{};
+};
+
+/// Self-verifying speculative handle-table readback cache on the render thread (R).
+/// Avoids synchronous WaitTick(HandleTableRead) GPU stalls when GPU-modified handle tables
+/// remain unchanged across consecutive frames/draws. Every speculated draw still records its
+/// async vkCmdCopyBuffer and verifies the completed GPU bytes against the speculated bytes;
+/// any mismatch immediately updates the cache and poisons that region against future speculation.
+struct RasterizerVulkan::SpeculativeHandleTableCache {
+    struct RegionKey {
+        VkBuffer source{VK_NULL_HANDLE};
+        VkDeviceSize source_offset{};
+        size_t size{};
+
+        bool operator==(const RegionKey&) const noexcept = default;
+    };
+
+    struct RegionKeyHash {
+        size_t operator()(const RegionKey& k) const noexcept {
+            u64 h = reinterpret_cast<u64>(k.source);
+            h ^= static_cast<u64>(k.source_offset) * 0x9E3779B97F4A7C15ULL;
+            h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ULL;
+            h ^= static_cast<u64>(k.size) * 0x94D049BB133111EBULL;
+            return static_cast<size_t>(h ^ (h >> 31));
+        }
+    };
+
+    struct Entry {
+        std::vector<u8> bytes;
+        u32 stable_streak{};
+        u64 last_used{};
+        bool poisoned{};
+    };
+
+    struct PendingRegion {
+        RegionKey key;
+        size_t staging_offset{};
+        size_t predicted_offset{};
+    };
+
+    struct PendingReadback {
+        StagingBufferRef slice;
+        u64 tick{};
+        boost::container::static_vector<PendingRegion, HandleTableStaging::MaxCopies> regions;
+        std::vector<u8> predicted;
+    };
+
+    std::unordered_map<RegionKey, Entry, RegionKeyHash> entries;
+    std::deque<PendingReadback> pending;
+    u64 use_seq{};
+    u64 sync_reads{};
+    u64 speculated{};
+    u64 verified_matches{};
+    u64 mismatches{};
+    u64 poisoned_count{};
+    u64 last_logged_total{};
 };
 
 // docs/draw-path-plan.md 29.4 (PD-2 E4d, render_thread=on): one posted draw, by value: what E prepared at its place in the
@@ -2456,6 +2513,7 @@ void RasterizerVulkan::StopThreads() {
                 ReleaseStagedHandleTables(slot);
             }
         }
+        ClearSpeculativeHandleTables();
         if (LotCensusReport::Enabled()) {
             LotCensusReport::SetChannel(nullptr); // EDEN_LOT_CENSUS (SB1): R is joined; the probes read no channel from here on
         }
@@ -4292,10 +4350,95 @@ void RasterizerVulkan::ReleaseStagedHandleTables(PostedSlot& slot) {
     slot.handle_table_tick = 0;
 }
 
+void RasterizerVulkan::ClearSpeculativeHandleTables() {
+    if (!speculative_handle_tables) {
+        return;
+    }
+    auto& cache = *speculative_handle_tables;
+    if (cache.speculated != 0 || cache.sync_reads != 0 || cache.mismatches != 0) {
+        LOG_INFO(Render_Vulkan,
+                 "[SpeculativeHandles] shutdown: speculated={} sync={} verified={} mismatches={} "
+                 "poisoned={} pending={} entries={}",
+                 cache.speculated, cache.sync_reads, cache.verified_matches, cache.mismatches,
+                 cache.poisoned_count, cache.pending.size(), cache.entries.size());
+    }
+    for (auto& p : cache.pending) {
+        buffer_cache.runtime.FreeDeferredStagingBuffer(p.slice);
+    }
+    cache.pending.clear();
+    cache.entries.clear();
+    speculative_handle_tables.reset();
+}
+
 void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
     namespace SIP = VideoCommon::SubmitInPacket;
+    static const bool speculative_enabled = [] {
+        const char* const env = std::getenv("EDEN_SPECULATIVE_HANDLES");
+        return env == nullptr || std::atoi(env) != 0;
+    }();
+    static constexpr u32 RequiredStableStreak = 2;
+    static constexpr size_t MaxPendingReadbacks = 32;
+    static constexpr size_t MaxCachedRegions = 128;
+
     const auto& slice = *slot.handle_table_slice;
     const auto copies = slot.handle_tables.copies;
+
+    if (speculative_enabled && !speculative_handle_tables) {
+        speculative_handle_tables = std::make_unique<SpeculativeHandleTableCache>();
+    }
+
+    // Drain any completed async readbacks before consulting the cache so mismatches immediately
+    // poison dynamic regions and staging buffers return to the pool promptly.
+    if (speculative_handle_tables) {
+        auto& cache = *speculative_handle_tables;
+        while (!cache.pending.empty() && scheduler.IsFree(cache.pending.front().tick)) {
+            auto& done = cache.pending.front();
+            buffer_cache.runtime.InvalidateStaging(done.slice);
+            for (const auto& reg : done.regions) {
+                const auto actual = done.slice.mapped_span.subspan(reg.staging_offset, reg.key.size);
+                const bool same =
+                    std::memcmp(actual.data(), done.predicted.data() + reg.predicted_offset, reg.key.size) == 0;
+                if (same) {
+                    ++cache.verified_matches;
+                } else {
+                    ++cache.mismatches;
+                    auto& entry = cache.entries[reg.key];
+                    entry.bytes.assign(actual.begin(), actual.end());
+                    entry.stable_streak = 0;
+                    if (!entry.poisoned) {
+                        entry.poisoned = true;
+                        ++cache.poisoned_count;
+                    }
+                    if (cache.mismatches <= 8 || std::has_single_bit(cache.mismatches)) {
+                        LOG_WARNING(Render_Vulkan,
+                                    "[SpeculativeHandles] mismatch #{} on source={} offset={:#x} size={} "
+                                    "(region poisoned; speculated={} verified={})",
+                                    cache.mismatches, fmt::ptr(reg.key.source), reg.key.source_offset,
+                                    reg.key.size, cache.speculated, cache.verified_matches);
+                    }
+                }
+            }
+            buffer_cache.runtime.FreeDeferredStagingBuffer(done.slice);
+            cache.pending.pop_front();
+        }
+    }
+
+    bool can_speculate = false;
+    if (speculative_handle_tables && !copies.empty() &&
+        speculative_handle_tables->pending.size() < MaxPendingReadbacks) {
+        auto& cache = *speculative_handle_tables;
+        can_speculate = true;
+        for (const auto& copy : copies) {
+            const SpeculativeHandleTableCache::RegionKey key{copy.source, copy.source_offset, copy.size};
+            const auto it = cache.entries.find(key);
+            if (it == cache.entries.end() || it->second.poisoned ||
+                it->second.stable_streak < RequiredStableStreak || it->second.bytes.size() != copy.size) {
+                can_speculate = false;
+                break;
+            }
+        }
+    }
+
     scheduler.RequestOutsideRenderPassOperationContext();
     // Mark the tick before recording: exceptions may leave queued references to these buffers.
     const auto recording = scheduler.RecordingTick();
@@ -4313,11 +4456,87 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
                                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, host);
     });
-    scheduler.WaitTick(recording, SIP::Reason::HandleTableRead);
-    buffer_cache.runtime.InvalidateStaging(slice);
-    for (const auto& copy : copies) {
-        slot.capture.OverlayBlockBytes(copy.capture_offset,
-                                      slice.mapped_span.subspan(copy.staging_offset, copy.size));
+
+    if (can_speculate) {
+        auto& cache = *speculative_handle_tables;
+        const u64 seq = ++cache.use_seq;
+        SpeculativeHandleTableCache::PendingReadback pend{};
+        pend.slice = *slot.handle_table_slice;
+        pend.tick = recording.tick;
+        pend.predicted.reserve(slot.handle_tables.bytes);
+        for (const auto& copy : copies) {
+            const SpeculativeHandleTableCache::RegionKey key{copy.source, copy.source_offset, copy.size};
+            auto& entry = cache.entries.at(key);
+            entry.last_used = seq;
+            slot.capture.OverlayBlockBytes(copy.capture_offset, entry.bytes);
+            const size_t pred_off = pend.predicted.size();
+            pend.predicted.insert(pend.predicted.end(), entry.bytes.begin(), entry.bytes.end());
+            pend.regions.push_back({key, copy.staging_offset, pred_off});
+        }
+        // Ownership of the staging slice moves to `pend` until `recording.tick` completes;
+        // ReleaseStagedHandleTables still releases `pinned` at `slot.handle_table_tick`.
+        slot.handle_table_slice.reset();
+        cache.pending.push_back(std::move(pend));
+        ++cache.speculated;
+    } else {
+        scheduler.WaitTick(recording, SIP::Reason::HandleTableRead);
+        buffer_cache.runtime.InvalidateStaging(slice);
+        const u64 seq = speculative_handle_tables ? ++speculative_handle_tables->use_seq : 0;
+        for (const auto& copy : copies) {
+            const auto actual = slice.mapped_span.subspan(copy.staging_offset, copy.size);
+            slot.capture.OverlayBlockBytes(copy.capture_offset, actual);
+            if (speculative_handle_tables) {
+                auto& cache = *speculative_handle_tables;
+                const SpeculativeHandleTableCache::RegionKey key{copy.source, copy.source_offset, copy.size};
+                auto it = cache.entries.find(key);
+                if (it == cache.entries.end()) {
+                    if (cache.entries.size() >= MaxCachedRegions) {
+                        auto oldest = cache.entries.begin();
+                        for (auto iter = cache.entries.begin(); iter != cache.entries.end(); ++iter) {
+                            if (iter->second.last_used < oldest->second.last_used) {
+                                oldest = iter;
+                            }
+                        }
+                        cache.entries.erase(oldest);
+                    }
+                    SpeculativeHandleTableCache::Entry entry;
+                    entry.bytes.assign(actual.begin(), actual.end());
+                    entry.stable_streak = 1;
+                    entry.last_used = seq;
+                    cache.entries.emplace(key, std::move(entry));
+                } else {
+                    auto& entry = it->second;
+                    entry.last_used = seq;
+                    if (!entry.poisoned) {
+                        if (entry.bytes.size() == actual.size() &&
+                            std::memcmp(entry.bytes.data(), actual.data(), actual.size()) == 0) {
+                            if (entry.stable_streak < 1000) {
+                                ++entry.stable_streak;
+                            }
+                        } else {
+                            entry.bytes.assign(actual.begin(), actual.end());
+                            entry.stable_streak = 1;
+                        }
+                    }
+                }
+            }
+        }
+        if (speculative_handle_tables) {
+            ++speculative_handle_tables->sync_reads;
+        }
+    }
+
+    if (speculative_handle_tables) {
+        auto& cache = *speculative_handle_tables;
+        const u64 total = cache.speculated + cache.sync_reads;
+        if (total == 1 || total == 16 || total - cache.last_logged_total >= 256) {
+            cache.last_logged_total = total;
+            LOG_INFO(Render_Vulkan,
+                     "[SpeculativeHandles] speculated={} sync={} verified={} mismatches={} "
+                     "poisoned={} pending={} entries={}",
+                     cache.speculated, cache.sync_reads, cache.verified_matches, cache.mismatches,
+                     cache.poisoned_count, cache.pending.size(), cache.entries.size());
+        }
     }
 }
 
