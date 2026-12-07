@@ -1059,7 +1059,7 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
                 q.upload_contiguous && q.upload_offset < q.upload_size
                     ? (std::min)(static_cast<u64>(words.size()) * sizeof(u32), q.upload_size - q.upload_offset)
                     : 0;
-            if (FrontQmdUploadPatchEnabled() && chunk_bytes != 0 && chunk_bytes <= 4096) {
+            if (FrontQmdUploadPatchEnabled() && chunk_bytes != 0 && chunk_bytes <= 16384) {
                 static const bool lists_fed = Core::Policy::Session().gpu_written_lists_cut;
                 const FrontQmdEnv env{memory_manager, split.ConsumedNow(), lists_fed};
                 const bool overlaid = view.PatchUploadBytes(
@@ -1157,7 +1157,7 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
                 continue; // An acquire there does not translate either
             }
             const u64 device = *noted[i].device;
-            view.PlaceWrite(device, sizeof(u32), position);
+            view.PlaceWrite(device, sizeof(u32), position, 3);
             // Past the targets the back binds: noted unknown, as a word the front cannot name exactly.
             if (!noted[i].known || i >= QmdSignalTargets::Capacity) {
                 split.NoteUnknownRelease(device, sizeof(u32), translation, AA::Producer::Qmd);
@@ -1183,21 +1183,27 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
         // Not valued: its releases are writes the front cannot name, anywhere (QMDs included), until the back ran them.
         if (result == View::Result::Waited) {
             static std::array<u64, 6> wait_reasons{};
+            static std::array<u64, 8> wait_tags{};
             static u64 wait_total{};
             const auto r_idx = static_cast<std::size_t>(view.LastWaitReason());
             if (r_idx < wait_reasons.size()) {
                 ++wait_reasons[r_idx];
             }
+            const auto t_idx = static_cast<std::size_t>(view.LastWaitTag());
+            if (t_idx < wait_tags.size()) {
+                ++wait_tags[t_idx];
+            }
             ++wait_total;
             if (wait_total == 100 || wait_total == 1000 || (wait_total % 5000) == 0) [[unlikely]] {
                 LOG_INFO(HW_GPU,
-                         "[FrontQmdWaited] total={} unplaced={} large={} cell_write={} cell_coll={} inline_mismatch={} none={}",
+                         "[FrontQmdWaited] total={} unplaced={} large={} cell_write={} cell_coll={} inline_mismatch={} | tags=[0:{} 1:{} 2:{} 3:{} 4:{} 5:{} 6:{} 7:{}]",
                          wait_total, wait_reasons[1], wait_reasons[2], wait_reasons[3], wait_reasons[4],
-                         wait_reasons[5], wait_reasons[0]);
+                         wait_reasons[5], wait_tags[0], wait_tags[1], wait_tags[2], wait_tags[3],
+                         wait_tags[4], wait_tags[5], wait_tags[6], wait_tags[7]);
             }
         }
         view.NotValued();
-        view.PlaceUnplaced(position);
+        view.PlaceUnplaced(position, 4);
         split.NoteBlindRelease();
         if (stats) {
             FRN::Count(FRN::SessionCounters().qmd_unvalued[static_cast<std::size_t>(result)]);
