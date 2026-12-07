@@ -710,10 +710,9 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
             return env == nullptr || env[0] != '0';
         }();
         if (zero_gequal_skip && answer_mode == AA::Mode::Noted && op == GpuSemaphoreOperation::AcquireGequal &&
-            regs.semaphore_sequence == 0 && VideoCommon::GpuSplit::Get().Active() &&
-            !dma_pusher.memory_manager.OverlapsSyncpointShim(regs.semaphore_address.SemaphoreAddress(), sizeof(u32))) {
-            // Unsigned `word >= 0` is always satisfied regardless of memory contents; apply held CPU writes in
-            // stream order on the back thread without draining GPUBack or stalling Front.
+            regs.semaphore_sequence == 0 && VideoCommon::GpuSplit::Get().Active()) {
+            // Unsigned `word >= 0` is always satisfied (including on the syncpoint shim page 0xbffffff000);
+            // apply held CPU writes in stream order on the back thread without draining GPUBack or stalling Front.
             OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->InvalidateGPUCache(); });
             return;
         }
