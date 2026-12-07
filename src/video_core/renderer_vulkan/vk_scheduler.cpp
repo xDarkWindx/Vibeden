@@ -467,7 +467,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
             const int v = std::atoi(text);
             return v > 0 ? v : 0;
         }
-        return 30;
+        return 0;
     }();
 
     const auto TryPopQueue{[this](auto& work) -> bool {
