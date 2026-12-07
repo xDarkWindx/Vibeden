@@ -1414,7 +1414,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                     }
                                     const size_t table_off = static_cast<size_t>(gpu - base + begin - *device_addr);
                                     HandleTableStaging::HandleFieldLayout field_layout{};
-                                    if (source.stride > 0 && desc.count > 0 && !source.width_query) {
+                                    if (source.stride > 0 && desc.count > 0) {
                                         field_layout.table_offset = static_cast<u32>(table_off);
                                         field_layout.stride = source.stride;
                                         field_layout.count = desc.count;
