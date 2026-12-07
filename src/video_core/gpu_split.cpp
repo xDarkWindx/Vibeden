@@ -307,6 +307,8 @@ void GpuSplit::Stop(bool session_end) {
     cut_writer_target = 0;
     note_writers = false;
     front_engine_other = true;
+    front_engine_is_dma = false;
+    last_dma_write_pos = 0;
     ++list_cut_epoch; // 15.59: as cut_target, but never back to a value a snapshot was taken at
     SetPublishEvery(PublishEvery);
     back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
@@ -639,6 +641,7 @@ void GpuSplit::NoteComputeEntryClass(u32 method, const u32* words, u32 count) {
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
     ClosePending();
     front_engine = engine;
+    front_engine_is_dma = engine != nullptr && engine->engine_type == Tegra::Engines::EngineTypes::MaxwellDMA;
     if (front_notes || release_notes != nullptr) [[unlikely]] {
         NoteEngineSwitch(engine);
     }

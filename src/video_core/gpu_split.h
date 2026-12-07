@@ -325,6 +325,17 @@ public:
     /// this front, the only writer and reader (NoteListCut, Start and Stop run on it); never reset, so that no snapshot
     /// taken before a stop matches after a start.
     [[nodiscard]] u64 ListCutEpoch() const { return list_cut_epoch; }
+    /// Whether any MaxwellDMA (copy engine) write is still queued ahead of the back's consumed position.
+    [[nodiscard]] bool CopyWritersPendingAtCut() noexcept {
+        if (last_dma_write_pos == 0 || last_dma_write_pos <= consumed_cache) {
+            return false;
+        }
+        const u64 now = consumed.load(std::memory_order_acquire);
+        if (now > consumed_cache) {
+            consumed_cache = now;
+        }
+        return last_dma_write_pos > consumed_cache;
+    }
     /// Before the front decides an entry: waits until the back ran everything up to the last cut (site DrainListCut).
     /// At most one wait per cut; nothing to wait for without the split or once the back passed it. The front holds no
     /// cache lock here.
@@ -493,6 +504,9 @@ private:
         // PD2-E4-B8: sending new work ends the front's full-drain interval before the back can observe it.
         RenderThread::LeaveFrontDrain();
         write_position += words;
+        if (front_engine_is_dma) [[unlikely]] {
+            last_dma_write_pos = write_position;
+        }
         // publish_check is publish_every with front_publish=batch; with back-idle it is RingPublish::AfterIdle (or
         // less), so only a commit that holds that many words loads the back's back_idle_at (PublishAfterCommit).
         if (write_position - published_local >= publish_check) {
@@ -570,6 +584,9 @@ private:
     /// N2: the engine the front sends to is not the 3D one (an unknown one counts as another), set at each switch while
     /// note_writers holds.
     bool front_engine_other{true};
+    /// True while front_engine is a MaxwellDMA copy engine (tracks last_dma_write_pos for between-methods cut skips).
+    bool front_engine_is_dma{};
+    u64 last_dma_write_pos{};
     /// N2: the position after the last entry that may write guest memory through the GPU (0: none since the start).
     u64 last_writer_position{};
     /// N2, verify: the target writer would wait for (cut_target is sync's then).

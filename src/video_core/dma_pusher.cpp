@@ -236,6 +236,15 @@ bool DmaPusher::Step() {
         synced = false;
     }
 
+    bool between_methods_cut_skipped = false;
+    static const bool list_wait_skip = [] {
+        const char* const value = std::getenv("EDEN_LIST_WAIT_SKIP");
+        const bool on = value == nullptr || value[0] != '0';
+        LOG_INFO(HW_GPU,
+                 "[ListWaitSkip] EDEN_LIST_WAIT_SKIP={} (skip WaitListCut on between-methods entries with no DMA copy pending)",
+                 on ? "on" : "off");
+        return on;
+    }();
     // docs/gpu-produced-data-plan.md 15.13 step 1: an entry with the sync bit is a host-level wait, and the work sent
     // before it is the cut (noted once, not again when the entry resumes after an acquire). Before deciding an entry,
     // the front waits for the back to reach the last cut, so every GPU write before it has set its page bits. Acquires
@@ -252,6 +261,11 @@ bool DmaPusher::Step() {
             // carried, the back takes its words at its place; falling back, it waits below before it is read.
             if (lists_indirect && IndirectSkipsCut(static_cast<u32>(header.size))) [[unlikely]] {
                 indirect_cut_skipped = true;
+            } else if (list_wait_skip && dma_state.method_count == 0 && !cut_split.CopyWritersPendingAtCut()) {
+                // Adapted from Fritchii EDEN_NX2_LIST_WAIT_SKIP: a between-methods command buffer entry with no
+                // queued MaxwellDMA copy is CPU-written; if its pages are already GPU-written, ClassifyGpuWrittenEntry
+                // below catches it and immediately waits for the cut.
+                between_methods_cut_skipped = true;
             } else {
                 // N1 verify: the entry's words, N2 verify: its classification, should the cut compare them (read only
                 // then).
@@ -277,6 +291,11 @@ bool DmaPusher::Step() {
         VideoCommon::GpuWrittenList::EntryPages entry_pages{};
         if (lists_cut && !use_safe) {
             entry_pages = ClassifyGpuWrittenEntry(dma_state.dma_get, u64{header.size} * sizeof(u32));
+            if (entry_pages.written && between_methods_cut_skipped) [[unlikely]] {
+                CutEntryWords entry_words{&memory_manager, dma_state.dma_get, u64{header.size}};
+                VideoCommon::GpuSplit::Get().WaitListCut(&DigestCutEntryWords, &entry_words, &ClassifyCutEntry);
+                entry_pages = ClassifyGpuWrittenEntry(dma_state.dma_get, u64{header.size} * sizeof(u32));
+            }
             if (!entry_pages.written && entry_pages.reach_page) {
                 NoteReachedEntry(dma_state.dma_get, *entry_pages.reach_page);
             }
