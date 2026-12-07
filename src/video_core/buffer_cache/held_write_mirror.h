@@ -100,6 +100,10 @@ public:
         return has_any_listed.load(std::memory_order_acquire);
     }
 
+    [[nodiscard]] bool AnyListed(std::uint64_t address, std::uint64_t size) const noexcept {
+        return listed.Any(address, size, std::memory_order_acquire);
+    }
+
     /// Reader, any thread, no lock: true only if EVERY page the range touches has its bit. Empty, wrapping and
     /// out-of-space ranges answer false.
     [[nodiscard]] bool AllHeld(std::uint64_t address, std::uint64_t size) const {

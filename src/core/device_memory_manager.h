@@ -106,6 +106,16 @@ public:
         ApplyOpOnPAddr(address, buffer, operation);
     }
 
+    /// Fast single-alias lookup for a host pointer; returns 0 if unmapped or multi-aliased.
+    [[nodiscard]] DAddr FastSingleDeviceAddress(const u8* p) const noexcept {
+        const PAddr address = GetRawPhysicalAddr<u8>(p);
+        const u32 base = compressed_device_addr[(address >> page_bits)];
+        if (base != 0 && (base >> MULTI_FLAG_BITS) == 0) [[likely]] {
+            return (DAddr(base) << page_bits) + DAddr(address & page_mask);
+        }
+        return 0;
+    }
+
     PAddr GetPhysicalRawAddressFromDAddr(DAddr address) const {
         PAddr subbits = PAddr(address & page_mask);
         auto paddr = tracked_entries[(address >> page_bits)].compressed_physical_ptr;

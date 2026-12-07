@@ -1490,6 +1490,7 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size, bool from_cpu_
         // writes the final bytes to guest RAM, and mark forced_flushed only for an Owner/Verify CPU read (generic
         // FlushRegion and Blanket must never set forced_flushed here).
         image.flags &= ~ImageFlagBits::GpuModified;
+        BumpBlitProofRevokeEpoch();
         DropCollectDownloadsIn(image.cpu_addr, image.guest_size_bytes);
         if (RelocationShaped(image.info)) {
             NoteRelocationGuard(image, GuardCpuRead);
@@ -1581,6 +1582,7 @@ std::optional<VideoCore::RasterizerDownloadArea> TextureCache<P>::GetFlushArea(D
 
 template <class P>
 void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
+    BumpBlitProofRevokeEpoch();
     if (confirmed_gpu_images_active) [[unlikely]] {
         confirmed_gpu_images.EvictRange(cpu_addr, size);
     }
@@ -1606,6 +1608,7 @@ void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
 
 template <class P>
 void TextureCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size) {
+    BumpBlitProofRevokeEpoch();
     if (confirmed_gpu_images_active) [[unlikely]] {
         confirmed_gpu_images.EvictGpuRange(as_id, gpu_addr, size);
     }
@@ -3698,6 +3701,7 @@ void TextureCache<P>::UnregisterImage(ImageId image_id, std::span<const LiveImag
     // segments its register recorded, not by the GPU mapping now.
     LiveImage::Leave(session_page_ledger, LiveImageTable{*this}, image_id, incoming, live_image_scratch);
     image.flags &= ~ImageFlagBits::Registered;
+    BumpBlitProofRevokeEpoch();
     if (confirmed_gpu_images_active) [[unlikely]] {
         confirmed_gpu_images.EvictImage(image_id.Value());
     }
@@ -4119,6 +4123,7 @@ void TextureCache<P>::RelocateImage(ImageId image_id, GPUVAddr gpu_addr, DAddr c
         slot_image_views[image_view_id].gpu_addr = gpu_addr;
     }
     image.flags &= ~(ImageFlagBits::GpuModified | ImageFlagBits::CpuModified);
+    BumpBlitProofRevokeEpoch();
     image.last_write_frame = ~u64{0};
     image.relocation_guard_noted = 0;
     ArmQuietPages(image_id, image);
@@ -4518,6 +4523,7 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
             image.flags &= ~ImageFlagBits::CpuModified;
         } else {
             image.flags &= ~(ImageFlagBits::CpuModified | ImageFlagBits::GpuModified);
+            BumpBlitProofRevokeEpoch();
         }
         if (confirmed_gpu_images_active && !is_modification) [[unlikely]] {
             confirmed_gpu_images.EvictImage(image_id.Value());

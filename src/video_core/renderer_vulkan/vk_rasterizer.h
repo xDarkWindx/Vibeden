@@ -595,6 +595,67 @@ private:
     std::unique_ptr<SpeculativeHandleTableCache> speculative_handle_tables;
     void ClearSpeculativeHandleTables();
 
+    /// Zero-per-draw-overhead cache of recently accelerated !must_accelerate Fermi2D surface blits.
+    /// Validated against gpu_memory->CommandMapGeneration() and texture_cache.BlitProofRevokeEpoch().
+    struct RecentAcceleratedBlitCache {
+        static constexpr size_t kSlots = 16;
+        struct Entry {
+            size_t as_id{};
+            u64 map_gen{};
+            u64 revoke_epoch{};
+            Tegra::Engines::Fermi2D::Surface src{};
+            Tegra::Engines::Fermi2D::Surface dst{};
+            Tegra::Engines::Fermi2D::Filter filter{};
+            bool valid{};
+        };
+        std::array<Entry, kSlots> entries{};
+        size_t next_slot{};
+
+        static bool SameSurface(const Tegra::Engines::Fermi2D::Surface& a,
+                                const Tegra::Engines::Fermi2D::Surface& b) noexcept {
+            return a.addr_lower == b.addr_lower && a.addr_upper == b.addr_upper && a.width == b.width &&
+                   a.height == b.height && a.format == b.format && a.linear == b.linear && a.pitch == b.pitch &&
+                   a.depth == b.depth && a.layer == b.layer && a.block_width == b.block_width &&
+                   a.block_height == b.block_height && a.block_depth == b.block_depth;
+        }
+
+        [[nodiscard]] bool Matches(size_t as_id, u64 map_gen, u64 revoke_epoch,
+                                   const Tegra::Engines::Fermi2D::Surface& src,
+                                   const Tegra::Engines::Fermi2D::Surface& dst,
+                                   Tegra::Engines::Fermi2D::Filter filter) const noexcept {
+            for (const Entry& e : entries) {
+                if (e.valid && e.revoke_epoch == revoke_epoch && e.map_gen == map_gen && e.as_id == as_id &&
+                    e.filter == filter && SameSurface(e.src, src) && SameSurface(e.dst, dst)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void Record(size_t as_id, u64 map_gen, u64 revoke_epoch, const Tegra::Engines::Fermi2D::Surface& src,
+                    const Tegra::Engines::Fermi2D::Surface& dst, Tegra::Engines::Fermi2D::Filter filter) noexcept {
+            for (Entry& e : entries) {
+                if (e.valid && e.as_id == as_id && e.filter == filter && SameSurface(e.src, src) &&
+                    SameSurface(e.dst, dst)) {
+                    e.map_gen = map_gen;
+                    e.revoke_epoch = revoke_epoch;
+                    return;
+                }
+            }
+            entries[next_slot] = Entry{
+                .as_id = as_id,
+                .map_gen = map_gen,
+                .revoke_epoch = revoke_epoch,
+                .src = src,
+                .dst = dst,
+                .filter = filter,
+                .valid = true,
+            };
+            next_slot = (next_slot + 1) % kSlots;
+        }
+    };
+    RecentAcceleratedBlitCache recent_accelerated_blits;
+
     boost::container::static_vector<u32, MAX_IMAGE_VIEWS> image_view_indices;
     std::array<VideoCommon::ImageViewId, MAX_IMAGE_VIEWS> image_view_ids;
     boost::container::static_vector<VkSampler, MAX_TEXTURES> sampler_handles;

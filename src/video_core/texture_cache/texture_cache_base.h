@@ -234,6 +234,16 @@ public:
         return confirmed_gpu_images;
     }
 
+    /// Monotonic epoch bumped whenever any image is deleted, unmapped, unregistered, CPU-written, or loses GpuModified.
+    /// Zero per-draw cost: lets E safely reuse proven !must_accelerate surface blits under posted_blit=on.
+    [[nodiscard]] u64 BlitProofRevokeEpoch() const noexcept {
+        return blit_proof_revoke_epoch.load(std::memory_order_acquire);
+    }
+
+    void BumpBlitProofRevokeEpoch() noexcept {
+        blit_proof_revoke_epoch.fetch_add(1, std::memory_order_release);
+    }
+
     /// Mark an image as modified from the GPU
     void MarkModification(ImageId id) noexcept;
 
@@ -951,6 +961,7 @@ private:
     std::function<VerifyUniformWriteLog::WriteScope()> begin_external_guest_write;
     bool confirmed_gpu_images_active{false};
     VideoCommon::ConfirmedGpuImages::Table confirmed_gpu_images;
+    std::atomic<u64> blit_proof_revoke_epoch{1};
 };
 
 } // namespace VideoCommon

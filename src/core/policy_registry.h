@@ -844,7 +844,7 @@ inline constexpr std::array<Machine::Entry, 50> kEntries{{
     {"collector_reach", kCollectorReachModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"acquire_equal", kAcquireEqualModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_read_back", kNativeReadBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"diag_ceiling", kDiagCeilingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"diag_ceiling", kDiagCeilingModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"e2_samples_budget", kE2SamplesBudgetModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"uniform_keep_reuse", kUniformKeepReuseModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
     {"exact_query_flush", kExactQueryFlushModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},

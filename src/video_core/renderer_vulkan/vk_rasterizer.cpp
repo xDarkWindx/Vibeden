@@ -1166,18 +1166,48 @@ struct RasterizerVulkan::SpeculativeHandleTableCache {
 // docs/draw-path-plan.md 29.4 (PD-2 E4d, render_thread=on): one posted draw, by value: what E prepared at its place in the
 // stream (the view update, its buffer commands and descriptor payload, the handle words, the draw's parameters) and what R
 // plays it with. One slot per ring place; E fills slot n only after R played packet n - slots.
+// Hot draw fields come first and rare payloads (staged handle tables, compute dispatch state) live in a lazy ColdPayload
+// so the 256-slot ring stays compact inside Zen 3's 512 KiB L2 cache.
 struct RasterizerVulkan::PostedSlot {
-    ViewUpdate update;
-    RenderHalves::Continuation cont;
-    VideoCommon::RenderView::HandleCapture capture;
-    HandleTableStaging handle_tables;
-    std::optional<StagingBufferRef> handle_table_slice;
-    u64 handle_table_tick{};
+    struct ColdPayload {
+        HandleTableStaging handle_tables;
+        ComputePipeline::PostedHalf dispatch_half;
+        VideoCommon::BufferCommands::SlotCommands after_commands;
+    };
+
+    ColdPayload& Cold() {
+        if (!cold) [[unlikely]] {
+            cold = std::make_unique<ColdPayload>();
+        }
+        return *cold;
+    }
+
+    VideoCommon::RenderView::PacketKind kind{VideoCommon::RenderView::PacketKind::Draw};
+    bool is_indexed{};
+    bool configured{}; ///< E's half ran to its end (false: R only replays E's buffer commands)
+    /// docs/critical-path-study.md 10.40 (e2_samples_budget): E charged this draw or clear to the samples budget (always
+    /// with off); R runs its PrepareCounter by this bit (E2SamplesBudget::RenderPrepares).
+    bool zpass_charged{true};
+    bool is_mesh{};
+    bool native_dispatch{};
+    bool early_flush{};
+    u32 mesh_groups{};
+    u32 layer_count{}; ///< Clear
+    std::uint64_t number{};
+    GraphicsPipeline* pipeline{};
+    GraphicsPipeline* occl_prepass{};
+    RasterizerVulkan* rasterizer{};
     DrawParams params{};
     VkBuffer carried_indirect_buffer{VK_NULL_HANDLE};
     VkDeviceSize carried_indirect_offset{};
-    bool is_mesh{};
-    u32 mesh_groups{};
+    ViewUpdate update;
+    RenderHalves::Continuation cont;
+    VideoCommon::RenderView::HandleCapture capture;
+    std::optional<StagingBufferRef> handle_table_slice;
+    u64 handle_table_tick{};
+    std::unique_ptr<ColdPayload> cold;
+    /// PD2-CARRY: the counter resets and reports E accepted before this packet; R plays them first, in order.
+    VideoCommon::RenderView::CarriedQueue<> carried{};
     struct ListSnapshotArgs {
         VkBuffer src{VK_NULL_HANDLE};
         VkDeviceSize src_offset{};
@@ -1185,18 +1215,6 @@ struct RasterizerVulkan::PostedSlot {
         u32 slot{};
         std::optional<VideoCommon::ListIndirect::DrawWords> draw{};
     } list_snapshot{};
-    GraphicsPipeline* pipeline{};
-    GraphicsPipeline* occl_prepass{};
-    RasterizerVulkan* rasterizer{};
-    std::uint64_t number{};
-    bool is_indexed{};
-    bool configured{}; ///< E's half ran to its end (false: R only replays E's buffer commands)
-    /// docs/draw-path-plan.md 32 (PD-2 E5): what R plays; a draw unless E posted an entry outside draws.
-    VideoCommon::RenderView::PacketKind kind{VideoCommon::RenderView::PacketKind::Draw};
-    u32 layer_count{}; ///< Clear
-    /// docs/critical-path-study.md 10.40 (e2_samples_budget): E charged this draw or clear to the samples budget (always
-    /// with off); R runs its PrepareCounter by this bit (E2SamplesBudget::RenderPrepares).
-    bool zpass_charged{true};
     std::vector<WfiSyncTarget> wfi_targets;
     /// WaitForIdle with wfi_guest_sync=carry (docs/critical-path-study.md 10.129 W1): the guest streamer's values E took,
     /// in its order; R copies them into `wfi_targets` (their pages were noted before E obtained the targets).
@@ -1221,18 +1239,9 @@ struct RasterizerVulkan::PostedSlot {
         bool has_sync_point{};
         u32 sync_point{};
     } fence{};
-    /// Dispatch (docs/critical-path-study.md 10.153 DC3): the pipeline, what E's half leaves for R's (handle words, tables,
-    /// linked_tsc, descriptor range), the grid, whether the compute engine was in native mode (R's failure then goes to E,
-    /// the native_failures model of PD2-E4-B4), and E's segment after the dispatch (DC3-B2; `cont.commands` holds the
-    /// segment before).
+    /// Dispatch (docs/critical-path-study.md 10.153 DC3): the pipeline, grid, and cold dispatch_half / after_commands.
     ComputePipeline* compute_pipeline{};
-    ComputePipeline::PostedHalf dispatch_half;
     std::array<u32, 3> grid{};
-    bool native_dispatch{};
-    bool early_flush{};
-    VideoCommon::BufferCommands::SlotCommands after_commands;
-    /// PD2-CARRY: the counter resets and reports E accepted before this packet; R plays them first, in order.
-    VideoCommon::RenderView::CarriedQueue<> carried{};
 };
 
 struct RasterizerVulkan::PostedDraws {
@@ -3764,7 +3773,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
     const bool stage_tables = Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Staged;
     const auto release_staged = [&]() {
-        if (stage_tables && slot.handle_tables.bytes != 0) [[unlikely]] {
+        if (stage_tables && slot.cold && slot.cold->handle_tables.bytes != 0) [[unlikely]] {
             ReleaseStagedHandleTables(slot);
         }
     };
@@ -3793,7 +3802,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         BackStats::Mark(BackStats::PostEntry);
         const RV::LendReason capture = pipeline->CaptureHandles(
             *maxwell3d, *gpu_memory, slot.capture, !skip_capture_index_words,
-            stage_tables ? &slot.handle_tables : nullptr);
+            (stage_tables && pipeline->HasBufferTextureSource()) ? &slot.Cold().handle_tables : nullptr);
         BackStats::Mark(BackStats::CaptureHandles); // docs/critical-path-study.md 10.95 item 5
         facts.handle_tables = capture == RV::LendReason::HandleTables;
         facts.handle_table_gpu_modified = capture == RV::LendReason::HandleTableGpuModified;
@@ -3899,9 +3908,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         std::scoped_lock lock{buffer_cache.mutex};
         BackStats::Mark(BackStats::LockWait); // docs/critical-path-study.md 10.95 item 5
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-        if (slot.handle_tables.bytes != 0) {
+        if (slot.cold && slot.cold->handle_tables.bytes != 0) [[unlikely]] {
             slot.handle_table_slice =
-                buffer_cache.runtime.DownloadStagingBuffer(slot.handle_tables.bytes, /*deferred=*/true);
+                buffer_cache.runtime.DownloadStagingBuffer(slot.cold->handle_tables.bytes, /*deferred=*/true);
         }
         buffer_cache.runtime.BeginStorageBatch(maxwell3d->GetNativeMacroEngine().native_turing);
         pipeline->SetEngine(maxwell3d, gpu_memory);
@@ -4572,18 +4581,21 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
 }
 
 void RasterizerVulkan::ReleaseStagedHandleTables(PostedSlot& slot) {
-    if (!slot.handle_tables.pinned.empty()) {
-        buffer_cache.runtime.ReleaseHandleTableSources(
-            std::span{slot.handle_tables.pinned.data(), slot.handle_tables.pinned.size()},
-            slot.handle_table_tick);
-        slot.handle_tables.pinned.clear();
+    if (slot.cold) {
+        auto& handle_tables = slot.cold->handle_tables;
+        if (!handle_tables.pinned.empty()) {
+            buffer_cache.runtime.ReleaseHandleTableSources(
+                std::span{handle_tables.pinned.data(), handle_tables.pinned.size()},
+                slot.handle_table_tick);
+            handle_tables.pinned.clear();
+        }
+        handle_tables.copies.clear();
+        handle_tables.bytes = 0;
     }
     if (slot.handle_table_slice) {
         buffer_cache.runtime.FreeDeferredStagingBuffer(*slot.handle_table_slice);
         slot.handle_table_slice.reset();
     }
-    slot.handle_tables.copies.clear();
-    slot.handle_tables.bytes = 0;
     slot.handle_table_tick = 0;
 }
 
@@ -4619,7 +4631,8 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
     static constexpr size_t MaxCachedRegions = 128;
 
     const auto& slice = *slot.handle_table_slice;
-    const auto copies = slot.handle_tables.copies;
+    const auto& handle_tables = slot.cold->handle_tables;
+    const auto copies = handle_tables.copies;
 
     if (speculative_enabled && !speculative_handle_tables) {
         speculative_handle_tables = std::make_unique<SpeculativeHandleTableCache>();
@@ -4759,7 +4772,7 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
         SpeculativeHandleTableCache::PendingReadback pend{};
         pend.slice = *slot.handle_table_slice;
         pend.tick = recording.tick;
-        pend.predicted.reserve(slot.handle_tables.bytes);
+        pend.predicted.reserve(handle_tables.bytes);
         for (const auto& copy : copies) {
             const SpeculativeHandleTableCache::RegionKey key{
                 copy.source, copy.source_offset, copy.size,
@@ -5911,8 +5924,9 @@ bool RasterizerVulkan::TryPostDispatch() {
         RT::ThrowIfFatalHalt();
     }
     PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
+    auto& cold = slot.Cold();
     // 10.141: the handle words before the post, with no cache lock held (the capture reads guest memory only).
-    pipeline->CaptureForPost(*kepler_compute, *gpu_memory, slot.dispatch_half);
+    pipeline->CaptureForPost(*kepler_compute, *gpu_memory, cold.dispatch_half);
     // 10.141 DC3: each written image's pages, read from its TIC entry, are marked as a blit's surfaces (NoteBlitSurfaces;
     // the position of kind Blit, 10.168 item 4: the sticky kind only exaggerates), so that E's stream writes over them
     // wait for this packet. An entry past the pool, unmapped or naming pages not all mapped refuses the post (what was
@@ -5931,11 +5945,11 @@ bool RasterizerVulkan::TryPostDispatch() {
     // 10.172 item 1: the marking's size (pages, always) and time (with the statistics only: one relaxed load off).
     const bool counting_marks = BackStats::Enabled();
     const std::uint64_t marking_start = counting_marks ? BackStats::Stamp() : 0;
-    pipeline->ForEachWrittenImageIndex(slot.dispatch_half, [&](u32 index) {
+    pipeline->ForEachWrittenImageIndex(cold.dispatch_half, [&](u32 index) {
         if (!images_named) {
             return;
         }
-        const std::optional<std::uint64_t> entry_address = RV::ComputeTicEntryAddress(slot.dispatch_half.tables, index);
+        const std::optional<std::uint64_t> entry_address = RV::ComputeTicEntryAddress(cold.dispatch_half.tables, index);
         if (!entry_address || !gpu_memory->GpuToCpuAddress(*entry_address, sizeof(Tegra::Texture::TICEntry))) {
             images_named = false;
             return;
@@ -6019,7 +6033,7 @@ bool RasterizerVulkan::TryPostDispatch() {
     slot.cont.replayed = false;
     slot.cont.descriptor_data = nullptr;
     slot.cont.draw_start = nullptr;
-    slot.after_commands.Begin(number);
+    cold.after_commands.Begin(number);
     slot.configured = false;
     const bool writes_storage = pipeline->WritesStorage();
     std::exception_ptr half_error; ///< a Shader::Exception of E's half: posted with its commands, rethrown after
@@ -6065,7 +6079,7 @@ bool RasterizerVulkan::TryPostDispatch() {
             RV::PreparePostedDispatch(
                 [&] {
                     scope.emplace(buffer_cache.runtime);
-                    pipeline->ConfigureBufferHalf(scheduler, buffer_cache, slot.dispatch_half);
+                    pipeline->ConfigureBufferHalf(scheduler, buffer_cache, cold.dispatch_half);
                 },
                 [&] { detach_into(slot.cont.commands); },
                 [&] {
@@ -6077,7 +6091,7 @@ bool RasterizerVulkan::TryPostDispatch() {
                         slot.early_flush = buffer_cache.RecordEarlyDownloads();
                     }
                 },
-                [&] { detach_into(slot.after_commands); });
+                [&] { detach_into(cold.after_commands); });
             slot.configured = true;
         } catch (const Shader::Exception&) {
             half_error = std::current_exception();
@@ -6085,7 +6099,7 @@ bool RasterizerVulkan::TryPostDispatch() {
             // Anything else leaves E's runtime with commands no packet carries: the session stops (as a posted WFI's).
             RT::PublishFatalHalt();
             slot.cont.commands.Begin(number);
-            slot.after_commands.Begin(number);
+            cold.after_commands.Begin(number);
             LOG_CRITICAL(Render_Vulkan, "[PostedDispatch] the buffer half failed after opening its command scope");
             throw;
         }
@@ -6098,7 +6112,7 @@ bool RasterizerVulkan::TryPostDispatch() {
     }
     if (slot.configured) {
         // DC3-B4: the compute TIC and TSC R reads join the guarded pools, this packet their last use.
-        posted.NoteComputePools(*gpu_memory, slot.dispatch_half.tables, number);
+        posted.NoteComputePools(*gpu_memory, cold.dispatch_half.tables, number);
         if (posted.track_pending_targets && written_images > 0) {
             posted.pending_target_exclusions.RecordWildcard(number);
         }
@@ -6188,7 +6202,7 @@ void RasterizerVulkan::PlayDispatch(PostedSlot& slot) {
             RP::playing_dispatch = true;
             bool configured = false;
             try {
-                configured = slot.compute_pipeline->ConfigureTextureHalf(scheduler, texture_cache, slot.dispatch_half);
+                configured = slot.compute_pipeline->ConfigureTextureHalf(scheduler, texture_cache, slot.cold->dispatch_half);
             } catch (const Shader::Exception& exception) {
                 static std::atomic<u64> failures{};
                 if (const u64 count = ++failures; count <= 8 || std::has_single_bit(count)) {
@@ -6234,7 +6248,7 @@ void RasterizerVulkan::PlayDispatch(PostedSlot& slot) {
         [&] {
             // The scatter of written grouped storage, after the dispatch (DC3-B2: the joins of retained buffers recorded
             // with the packet's last commands).
-            buffer_cache.runtime.ReplayDetached(slot.after_commands.For(slot.number), slot.cont.retained_wfi_joins,
+            buffer_cache.runtime.ReplayDetached(slot.cold->after_commands.For(slot.number), slot.cont.retained_wfi_joins,
                                                 slot.number);
         },
         [&] { played.Done(); });
@@ -8908,18 +8922,30 @@ bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surf
     const bool proven_mode =
         posted_blit == RV::PostedBlitMode::Proven || posted_blit == RV::PostedBlitMode::ProvenVerify;
     bool probed_for_proven = false;
+    bool recent_accelerated_hit = false;
     if (posted_blit != RV::PostedBlitMode::Off) [[unlikely]] {
         // docs/critical-path-study.md 10.129 B1 and 10.257 (P2-B): a must_accelerate copy answers true whatever R holds,
         // and under proven a !must_accelerate copy proven clean and GPU-modified does too (posting with
         // must_accelerate=true so a concurrent DownloadMemory cannot make R decline after E answered true).
+        // Under posted_blit=on, a zero-per-draw-cost cache of recently accelerated copies (invalidated by
+        // CommandMapGeneration or TextureCache::BlitProofRevokeEpoch) posts recurring !must_accelerate blits without
+        // catching R up.
         RV::PostedBlitInputs in;
         in.mode = posted_blit;
         in.must_accelerate = copy_config.must_accelerate;
         in.can_post = CanPostPacket();
-        if (!in.must_accelerate && proven_mode && in.can_post) {
-            proof = ProbeProvenBlit(src, dst, copy_config);
-            probed_for_proven = true;
-            in.proven = proof.proven;
+        if (!in.must_accelerate && in.can_post) {
+            if (proven_mode) {
+                proof = ProbeProvenBlit(src, dst, copy_config);
+                probed_for_proven = true;
+                in.proven = proof.proven;
+            } else if (posted_blit == RV::PostedBlitMode::On &&
+                       recent_accelerated_blits.Matches(gpu_memory->GetID(), gpu_memory->CommandMapGeneration(),
+                                                        texture_cache.BlitProofRevokeEpoch(), src, dst,
+                                                        copy_config.filter)) {
+                recent_accelerated_hit = true;
+                in.must_accelerate = true;
+            }
         }
         bool unnamed = false;
         route = RV::DecidePostedBlit(in, [&] {
@@ -8929,7 +8955,7 @@ bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surf
         });
         if (route == RV::BlitRoute::Post) {
             Tegra::Engines::Fermi2D::Config posted_config = copy_config;
-            const bool from_proven = !copy_config.must_accelerate && proof.proven;
+            const bool from_proven = !copy_config.must_accelerate && (proof.proven || recent_accelerated_hit);
             if (from_proven) {
                 posted_config.must_accelerate = true;
             }
@@ -8957,6 +8983,10 @@ bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surf
         texture_cache.ConfirmedImages().StillConfirmed(proof.matched_entry.image_id,
                                                        proof.matched_entry.slot_generation);
     const bool accelerated = texture_cache.BlitImage(dst, src, copy_config);
+    if (accelerated && !copy_config.must_accelerate && posted_blit == RV::PostedBlitMode::On) {
+        recent_accelerated_blits.Record(gpu_memory->GetID(), gpu_memory->CommandMapGeneration(),
+                                        texture_cache.BlitProofRevokeEpoch(), src, dst, copy_config.filter);
+    }
     if (!accelerated) {
         CatchUpCensus::NoteSurfaceCopyDeclined(copy_config.must_accelerate);
     }

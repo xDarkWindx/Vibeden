@@ -1131,32 +1131,42 @@ struct Memory::Impl {
         return T{};
     }
 
+    enum class WriteDone : u8 {
+        None,
+        GateOnly,
+        Full,
+    };
+
     /// @brief Writes a particular data type to memory at the given virtual address.
     /// @param vaddr The virtual address to write the data type to.
     /// @tparam T The data type to write to memory.
     template <typename T>
     inline void Write(Common::ProcessAddress vaddr, const T data) noexcept requires(std::is_trivially_copyable_v<T>) {
         const u64 addr = GetInteger(vaddr);
-        bool rasterizer = false;
+        WriteDone write_done = WriteDone::None;
+        std::size_t gate_slot = 0;
         if (auto const ptr = GetPointerImpl(addr, [addr, data]() {
             if (const Common::LogBudget::Note note = unmapped_write_budget.Next(); note.log) {
                 LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x} (total {})", sizeof(T) * 8, addr, u64(data),
                           note.total);
             }
         }, [&](u8* host_ptr) {
-            rasterizer = true;
-            HandleRasterizerWrite(addr, sizeof(T), VideoCommon::BackStats::DirtySource::WriteT, host_ptr);
+            write_done = HandleRasterizerWriteFast(addr, sizeof(T), VideoCommon::BackStats::DirtySource::WriteT,
+                                                   host_ptr, gate_slot);
         }); ptr) [[likely]] {
             std::memcpy(ptr, &data, sizeof(T));
         }
-        if (rasterizer) [[unlikely]] {
+        if (write_done == WriteDone::GateOnly) [[unlikely]] {
+            Core::SessionLandingWriteGate().EndGuestWrite(gate_slot);
+        } else if (write_done == WriteDone::Full) [[unlikely]] {
             CompleteRasterizerWrite();
         }
     }
 
     template <typename T>
     bool WriteExclusive(Common::ProcessAddress vaddr, const T data, const T expected) {
-        bool rasterizer = false;
+        WriteDone write_done = WriteDone::None;
+        std::size_t gate_slot = 0;
         u8* const ptr = GetPointerImpl(
             GetInteger(vaddr),
             [vaddr, data]() {
@@ -1164,24 +1174,30 @@ struct Memory::Impl {
                           sizeof(T) * 8, GetInteger(vaddr), static_cast<u64>(data));
             },
             [&](u8* host_ptr) {
-                rasterizer = true;
-                HandleRasterizerWrite(GetInteger(vaddr), sizeof(T), VideoCommon::BackStats::DirtySource::Exclusive, host_ptr);
+                write_done = HandleRasterizerWriteFast(GetInteger(vaddr), sizeof(T),
+                                                       VideoCommon::BackStats::DirtySource::Exclusive, host_ptr,
+                                                       gate_slot);
             });
         if (ptr) {
             const bool stored = Common::AtomicCompareAndSwap(reinterpret_cast<T*>(ptr), data, expected);
-            if (rasterizer) [[unlikely]] {
+            if (write_done == WriteDone::GateOnly) [[unlikely]] {
+                Core::SessionLandingWriteGate().EndGuestWrite(gate_slot);
+            } else if (write_done == WriteDone::Full) [[unlikely]] {
                 CompleteRasterizerWrite();
             }
             return stored;
         }
-        if (rasterizer) [[unlikely]] {
+        if (write_done == WriteDone::GateOnly) [[unlikely]] {
+            Core::SessionLandingWriteGate().EndGuestWrite(gate_slot);
+        } else if (write_done == WriteDone::Full) [[unlikely]] {
             CompleteRasterizerWrite(); // nothing stored; no answer stays pending on this thread
         }
         return true;
     }
 
     bool WriteExclusive128(Common::ProcessAddress vaddr, const u128 data, const u128 expected) {
-        bool rasterizer = false;
+        WriteDone write_done = WriteDone::None;
+        std::size_t gate_slot = 0;
         u8* const ptr = GetPointerImpl(
             GetInteger(vaddr),
             [vaddr, data]() {
@@ -1189,18 +1205,22 @@ struct Memory::Impl {
                           GetInteger(vaddr), static_cast<u64>(data[1]), static_cast<u64>(data[0]));
             },
             [&](u8* host_ptr) {
-                rasterizer = true;
-                HandleRasterizerWrite(GetInteger(vaddr), sizeof(u128), VideoCommon::BackStats::DirtySource::Exclusive,
-                                      host_ptr);
+                write_done = HandleRasterizerWriteFast(GetInteger(vaddr), sizeof(u128),
+                                                       VideoCommon::BackStats::DirtySource::Exclusive, host_ptr,
+                                                       gate_slot);
             });
         if (ptr) {
             const bool stored = Common::AtomicCompareAndSwap(reinterpret_cast<u64*>(ptr), data, expected);
-            if (rasterizer) [[unlikely]] {
+            if (write_done == WriteDone::GateOnly) [[unlikely]] {
+                Core::SessionLandingWriteGate().EndGuestWrite(gate_slot);
+            } else if (write_done == WriteDone::Full) [[unlikely]] {
                 CompleteRasterizerWrite();
             }
             return stored;
         }
-        if (rasterizer) [[unlikely]] {
+        if (write_done == WriteDone::GateOnly) [[unlikely]] {
+            Core::SessionLandingWriteGate().EndGuestWrite(gate_slot);
+        } else if (write_done == WriteDone::Full) [[unlikely]] {
             CompleteRasterizerWrite(); // nothing stored; no answer stays pending on this thread
         }
         return true;
@@ -1423,6 +1443,65 @@ struct Memory::Impl {
         }
     }
 
+    /// Ultra-lean inline fast path for single-alias guest CPU scalar stores on held Vulkan pages:
+    /// - CoreStoreMemo hit returns WriteDone::None (skips LandingWriteGate + Collect + CompleteRasterizerWrite).
+    /// - Normal HeldWriteMirror hit enters LandingWriteGate, verifies page is not listed under gate, collects directly,
+    ///   and returns WriteDone::GateOnly (caller executes a single inline EndGuestWrite instead of CompleteRasterizerWrite).
+    [[nodiscard]] inline WriteDone HandleRasterizerWriteFast(VAddr v_address, size_t size,
+                                                             VideoCommon::BackStats::DirtySource src,
+                                                             const u8* host_ptr, std::size_t& out_gate_slot) {
+        const size_t host_thread_id = system.GetCurrentHostThreadID();
+        if (held_mirror_direct && host_ptr != nullptr && gpu_device_memory != nullptr &&
+            host_thread_id < Core::Hardware::NUM_CPU_CORES && size != 0 &&
+            (read_traps_policy || buffer_notice_self) && thread_landing_gate.depth == 0 &&
+            !VideoCommon::ListDiag::BindingPossible() && !VideoCommon::BackStats::VerifyHeldMirror() &&
+            !VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                            VideoCommon::BackStatsSelection::Level::Full)) [[likely]] {
+            if (auto* const mirror = VideoCommon::session_page_ledger.HeldMirror(); mirror != nullptr) [[likely]] {
+                if (const DAddr address = gpu_device_memory->FastSingleDeviceAddress(host_ptr);
+                    address != 0) [[likely]] {
+                    auto& dirty_mgr = gpu_dirty_managers[host_thread_id];
+                    const u32 memo_grain_shift = dirty_mgr.Grain() == Core::DirtyGrain::B4 ? 2u : 6u;
+                    const bool single_grain =
+                        ((address + size - 1) >> memo_grain_shift) == (address >> memo_grain_shift);
+                    auto& gate = Core::SessionLandingWriteGate();
+                    if (store_memo_enabled && single_grain) [[likely]] {
+                        const u64 grain_key = address >> memo_grain_shift;
+                        const CoreStoreMemo& memo = store_memos[host_thread_id][grain_key & (kStoreMemoSlots - 1)];
+                        if (memo.grain_key == grain_key && memo.gather_epoch == dirty_mgr.GatherEpoch() &&
+                            memo.mirror_epoch == mirror->UnmarkEpoch() &&
+                            memo.landing_epoch == gate.LandingEpoch() && !gate.AnyLandingActive()) [[likely]] {
+                            return WriteDone::None;
+                        }
+                    }
+                    const u64 mirror_epoch = mirror->UnmarkEpoch();
+                    const u64 landing_epoch = gate.LandingEpoch();
+                    if (mirror->AllHeld(address, size)) [[likely]] {
+                        gate.BeginGuestWrite(host_thread_id);
+                        if (!mirror->HasAnyListed() || !mirror->AnyListed(address, size)) [[likely]] {
+                            const u64 gather_epoch = dirty_mgr.GatherEpoch();
+                            dirty_mgr.Collect(address, size);
+                            if (store_memo_enabled && single_grain) [[likely]] {
+                                const u64 grain_key = address >> memo_grain_shift;
+                                store_memos[host_thread_id][grain_key & (kStoreMemoSlots - 1)] = CoreStoreMemo{
+                                    .grain_key = grain_key,
+                                    .gather_epoch = gather_epoch,
+                                    .landing_epoch = landing_epoch,
+                                    .mirror_epoch = mirror_epoch,
+                                };
+                            }
+                            out_gate_slot = host_thread_id;
+                            return WriteDone::GateOnly;
+                        }
+                        gate.EndGuestWrite(host_thread_id);
+                    }
+                }
+            }
+        }
+        HandleRasterizerWrite(v_address, size, src, host_ptr);
+        return WriteDone::Full;
+    }
+
     /// `host_ptr`: the host pointer of `v_address` when the caller's walk already found it (GetPointerImpl hands it to an
     /// `on_rasterizer` that takes it; 10.65.1 piece 1); null walks the page table here, as before.
     void HandleRasterizerWrite(VAddr v_address, size_t size,
@@ -1512,7 +1591,7 @@ struct Memory::Impl {
                         memo.gather_epoch == gpu_dirty_managers[core].GatherEpoch() &&
                         memo.mirror_epoch == mirror->UnmarkEpoch() &&
                         memo.landing_epoch == Core::SessionLandingWriteGate().LandingEpoch() &&
-                        !Core::SessionLandingWriteGate().AnyLandingActive() && !mirror->HasAnyListed()) {
+                        !Core::SessionLandingWriteGate().AnyLandingActive()) {
                         memo_hit = true;
                         memo_hit_addr = address;
                         return;
@@ -1646,7 +1725,7 @@ struct Memory::Impl {
             }
             if (can_store_memo && alias_count == 1 && collect_count == 1 && mirror_answered &&
                 ((first_collect_addr + size - 1) >> memo_grain_shift) == (first_collect_addr >> memo_grain_shift) &&
-                !mirror->HasAnyListed()) {
+                (!mirror->HasAnyListed() || !mirror->AnyListed(first_collect_addr, size))) {
                 const u64 grain_key = first_collect_addr >> memo_grain_shift;
                 store_memos[core][grain_key & (kStoreMemoSlots - 1)] = CoreStoreMemo{
                     .grain_key = grain_key,
@@ -1765,7 +1844,7 @@ struct Memory::Impl {
         u64 landing_epoch{};
         u64 mirror_epoch{};
     };
-    static constexpr size_t kStoreMemoSlots = 8;
+    static constexpr size_t kStoreMemoSlots = 16;
     struct alignas(64) CoreStoreMemoTable {
         std::array<CoreStoreMemo, kStoreMemoSlots> slots{};
         CoreStoreMemo& operator[](size_t i) noexcept { return slots[i]; }

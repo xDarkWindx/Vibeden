@@ -590,6 +590,17 @@ GraphicsPipeline::GraphicsPipeline(
                     has_shader_stores = true;
                 }
             }
+            if (!info.texture_buffer_descriptors.empty() || !info.image_buffer_descriptors.empty()) {
+                has_texel_buffers = true;
+            }
+            if (!info.texture_descriptors.empty() || !info.image_descriptors.empty()) {
+                capture_stages_mask |= static_cast<u8>(1u << stage);
+            }
+            for (const auto& desc : info.texture_descriptors) {
+                if (desc.buffer_source.enabled) {
+                    has_buffer_texture_source = true;
+                }
+            }
             // Per DescriptorLayoutBuilder::Add and NumDescriptorEntries: the buffer side writes the constant buffer, storage
             // buffer, texture buffer and image buffer entries of a stage (BindHostStageBuffers); the texture side writes the
             // texture and image entries (PushImageDescriptors).
@@ -829,6 +840,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
         return on;
     }();
     capture.Clear();
+    if (capture_stages_mask == 0) {
+        return RV::LendReason::Posted;
+    }
     const auto& regs{engine.regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
     const bool page_bits_fed = fast_capture && Core::Policy::Session().gpu_written_lists_cut;
@@ -839,29 +853,29 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                (address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE;
     };
     // Persistent thread-local 64-entry direct-mapped 4 KiB page translation cache validated by
-    // (memory_id, CommandMapGeneration()) so repeated cbuf handle reads, root pairs, gpu_modified checks,
-    // and ResolveSingleRecord reads across draws avoid re-translating the same pages.
+    // (memory_id, CommandMapGeneration()). Trivially constructible (gpu_page == 0 means empty, since
+    // page 0 is never a valid guest handle page) to avoid MSVC per-call TLS guard overhead.
     struct LocalPage {
-        GPUVAddr gpu_page{~GPUVAddr{0}};
-        DAddr dev_page{};
-        const u8* host_ptr{};
-        bool overlaps_shim{};
+        GPUVAddr gpu_page;
+        DAddr dev_page;
+        const u8* host_ptr;
+        bool overlaps_shim;
     };
     static constexpr std::size_t kCapturePageEntries = 64;
     struct CapturePageCache {
-        std::size_t memory_id{~std::size_t{0}};
-        u64 generation{};
-        std::array<LocalPage, kCapturePageEntries> entries{};
+        std::size_t memory_id;
+        u64 generation;
+        std::array<LocalPage, kCapturePageEntries> entries;
 
         void Reset(std::size_t id, u64 gen) noexcept {
             for (auto& e : entries) {
-                e.gpu_page = ~GPUVAddr{0};
+                e.gpu_page = 0;
             }
             memory_id = id;
             generation = gen;
         }
     };
-    thread_local CapturePageCache page_cache{};
+    static thread_local CapturePageCache page_cache{};
     const std::size_t memory_id = memory.GetID();
     u64 cache_map_gen = memory.CommandMapGeneration();
     if (page_cache.memory_id != memory_id || page_cache.generation != cache_map_gen ||
@@ -909,15 +923,21 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
             next_evict = 0;
         }
     };
-    thread_local HandleSnapLocalCache handle_snap_cache{};
-    const u64 snap_epoch_entry = handle_snap_enabled ? buffer_cache.HandleSnapEpoch() : 0;
-    if (handle_snap_enabled &&
-        (handle_snap_cache.owner != &buffer_cache || handle_snap_cache.seen_epoch != snap_epoch_entry)) [[unlikely]] {
-        handle_snap_cache.Clear(&buffer_cache, snap_epoch_entry);
+    HandleSnapLocalCache* handle_snap_ptr = nullptr;
+    if (has_buffer_texture_source && handle_snap_enabled) {
+        static thread_local HandleSnapLocalCache handle_snap_cache{};
+        handle_snap_ptr = &handle_snap_cache;
+        const u64 snap_epoch_entry = buffer_cache.HandleSnapEpoch();
+        if (handle_snap_cache.owner != &buffer_cache || handle_snap_cache.seen_epoch != snap_epoch_entry) [[unlikely]] {
+            handle_snap_cache.Clear(&buffer_cache, snap_epoch_entry);
+        }
     }
     const auto clear_page_cache = [&]() noexcept { page_cache.Reset(memory_id, cache_map_gen); };
     const auto lookup_page = [&](GPUVAddr addr) -> const LocalPage* {
         const GPUVAddr gpu_page = addr & ~Core::DEVICE_PAGEMASK;
+        if (gpu_page == 0) [[unlikely]] {
+            return nullptr;
+        }
         const std::size_t idx =
             static_cast<std::size_t>(((gpu_page >> Core::DEVICE_PAGEBITS) ^ (gpu_page >> (Core::DEVICE_PAGEBITS + 6))) &
                                      (kCapturePageEntries - 1));
@@ -1007,7 +1027,8 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
         }
         return gen;
     };
-    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+    for (u32 stage_bits = capture_stages_mask; stage_bits != 0; stage_bits &= stage_bits - 1) {
+        const size_t stage = static_cast<size_t>(std::countr_zero(stage_bits));
         const Shader::Info& info{stage_infos[stage]};
         const auto& cbufs{engine.state.shader_stages[stage].const_buffers};
         // The address read_handle computes for element `index` of a descriptor (a word past the bound buffer reads as 0
@@ -1175,8 +1196,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                         if (read_u64(root + 8) != source.size || !base || base + source.size < base) {
                             return RV::LendReason::HandleTables;
                         }
-                        if (staged && handle_snap_enabled && page_bits_fed && fast_read &&
-                            handle_snap_cache.count > 0 && handle_snap_cache.owner == &buffer_cache) {
+                        if (staged && handle_snap_ptr != nullptr && page_bits_fed && fast_read &&
+                            handle_snap_ptr->count > 0 && handle_snap_ptr->owner == &buffer_cache) {
+                            auto& handle_snap_cache = *handle_snap_ptr;
                             for (std::size_t i = 0; i < handle_snap_cache.count; ++i) {
                                 const HandleSnapEntry& e = handle_snap_cache.entries[i];
                                 if (e.base == base && e.span == span && e.source_size >= source.size &&
@@ -1208,8 +1230,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                         RV::BlockCapture& block = capture.AddBlock(desc_key);
                         block.base = base;
                         if (staged) {
-                            if (matched_snap != nullptr &&
-                                handle_snap_cache.seen_epoch == buffer_cache.HandleSnapEpoch()) [[likely]] {
+                            if (matched_snap != nullptr && handle_snap_ptr != nullptr &&
+                                handle_snap_ptr->seen_epoch == buffer_cache.HandleSnapEpoch()) [[likely]] {
+                                auto& handle_snap_cache = *handle_snap_ptr;
                                 capture.AttachSharedBlockBytes(block, matched_snap->data);
                                 ++handle_snap_cache.hits;
                                 handle_snap_cache.bytes_saved += span;
@@ -1232,7 +1255,8 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                     if (const LocalPage* const page = lookup_page(base); page && page->host_ptr) {
                                         const DAddr dev_addr = page->dev_page + (base & Core::DEVICE_PAGEMASK);
                                         if (!VideoCommon::SessionGpuWrittenPages().Any(dev_addr, span)) {
-                                            if (handle_snap_enabled && span >= 64) {
+                                            if (handle_snap_ptr != nullptr && span >= 64) {
+                                                auto& handle_snap_cache = *handle_snap_ptr;
                                                 {
                                                     std::scoped_lock lock{buffer_cache.mutex};
                                                     const VideoCommon::RenderThread::CacheLockMark lock_mark;
@@ -1289,7 +1313,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                 } else {
                                     bool all_clean = true;
                                     boost::container::small_vector<DAddr, 16> unique_pages;
-                                    const bool try_snap = handle_snap_enabled && span >= 64 && span <= 256 * 1024;
+                                    const bool try_snap = handle_snap_ptr != nullptr && span >= 64 && span <= 256 * 1024;
                                     GPUVAddr cur = base;
                                     u64 rem = span;
                                     while (rem != 0) {
@@ -1310,6 +1334,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                     }
                                     if (all_clean) {
                                         if (try_snap && !unique_pages.empty()) {
+                                            auto& handle_snap_cache = *handle_snap_ptr;
                                             {
                                                 std::scoped_lock lock{buffer_cache.mutex};
                                                 const VideoCommon::RenderThread::CacheLockMark lock_mark;

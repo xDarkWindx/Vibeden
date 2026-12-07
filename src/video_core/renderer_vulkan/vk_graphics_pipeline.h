@@ -239,12 +239,10 @@ public:
     /// docs/draw-path-plan.md 29 (PD-2 E3 forecast): texture or image buffer descriptors in any stage (the buffer cache
     /// fills them while it binds, so such a draw stays lent once draws post).
     bool HasTexelBuffers() const noexcept {
-        for (const Shader::Info& info : stage_infos) {
-            if (!info.texture_buffer_descriptors.empty() || !info.image_buffer_descriptors.empty()) {
-                return true;
-            }
-        }
-        return false;
+        return has_texel_buffers;
+    }
+    bool HasBufferTextureSource() const noexcept {
+        return has_buffer_texture_source;
     }
     /// P2-B (10.257): storage image descriptors written by any graphics stage (may modify/register overlapping images on R).
     bool HasWrittenImages() const noexcept {
@@ -446,6 +444,9 @@ private:
     bool occl_flag_injected{}; ///< true when guest fragment SPIR-V has BDA occl_flag_store injected
     VkShaderModule occl_flag_module{VK_NULL_HANDLE}; ///< non-owning host fragment module owned by PipelineCache
     bool has_shader_stores{}; ///< any graphics stage writes storage buffers, storage images, or global memory
+    bool has_texel_buffers{};
+    bool has_buffer_texture_source{};
+    u8 capture_stages_mask{};
     bool is_mesh_pipeline{};
     bool has_task_program{};
     /// Stages of the push constant range: every graphics stage, plus task and mesh in a mesh pipeline.

@@ -13,8 +13,12 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 #include "core/device_memory_manager.h"
 #include "core/policy_registry.h"
@@ -390,11 +394,48 @@ private:
         return result;
     }
 
+    /// Inline spinlock replacing std::mutex on the hot 128 B transformation swap path (avoids MSVCP140 DLL hops).
+    class DirtySpinLock {
+    public:
+        void lock() noexcept {
+            if (locked_.exchange(1, std::memory_order_acquire) == 0) [[likely]] {
+                return;
+            }
+            LockSlow();
+        }
+        void unlock() noexcept {
+            locked_.store(0, std::memory_order_release);
+        }
+
+    private:
+        void LockSlow() noexcept {
+            u32 spins = 0;
+            for (;;) {
+                while (locked_.load(std::memory_order_relaxed) != 0) {
+                    if (++spins < 64) {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+                        _mm_pause();
+#elif defined(__aarch64__)
+                        asm volatile("yield");
+#endif
+                    } else {
+                        std::this_thread::yield();
+                        spins = 0;
+                    }
+                }
+                if (locked_.exchange(1, std::memory_order_acquire) == 0) {
+                    return;
+                }
+            }
+        }
+        std::atomic<u32> locked_{0};
+    };
+
     std::atomic<TransformAddress> current{};
     /// The grain, fixed at construction (next to `current`: the same cache line).
     const bool fine_grain; ///< true: 4 B grain (transformation 128 B); false: 64 B (2 KiB)
     const bool count_guard; ///< the statistics are on: count the guard takes
-    mutable std::mutex guard; ///< mutable: ForEachHeld reads under it
+    mutable DirtySpinLock guard; ///< mutable: ForEachHeld reads under it
     std::atomic<u64> gather_epoch{};
     std::atomic<u64> guard_takes{}; ///< cumulative; written only inside `guard`
     std::vector<TransformAddress> back_buffer;

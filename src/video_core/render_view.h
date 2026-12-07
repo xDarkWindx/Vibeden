@@ -272,6 +272,33 @@ struct Delta {
     FlagMask raised{};
 };
 
+/// L2-compact register delta for the 256-slot posted ring: inline storage covers typical draws (<= InlinePairs)
+/// with zero heap allocation, while larger deltas spill into `extra_pairs` without bloating every ring slot.
+template <std::size_t InlinePairs, std::size_t MaxPairs>
+struct CompactDelta {
+    static constexpr std::size_t kInlinePairs = InlinePairs;
+    static constexpr std::size_t kMaxPairs = MaxPairs;
+    std::array<WordPair, InlinePairs> inline_pairs{};
+    std::vector<WordPair> extra_pairs;
+    std::uint32_t count{};
+    bool seed{};
+    bool overflow{};
+    FlagMask raised{};
+
+    void Push(WordPair pair) {
+        if (count < InlinePairs) [[likely]] {
+            inline_pairs[count++] = pair;
+        } else {
+            extra_pairs.push_back(pair);
+            ++count;
+        }
+    }
+
+    [[nodiscard]] const WordPair& At(std::uint32_t index) const noexcept {
+        return index < InlinePairs ? inline_pairs[index] : extra_pairs[index - InlinePairs];
+    }
+};
+
 /// E: the delta of the words written since the last packet, with the flags their writes raised through the engine's dirty
 /// tables (`tables[t][index]` is a flag; 0 is the engine's null entry and raises nothing). Clears `written`. `seed`: the
 /// caller asks for a seed (an overflow asks for one too).
@@ -312,6 +339,49 @@ void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Tabl
     out.seed = seed || out.overflow;
 }
 
+template <bool ComputeRaised = true, std::size_t Words, std::size_t InlinePairs, std::size_t MaxPairs,
+          std::size_t Tables, class Table>
+void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Table, Tables>& tables, bool seed,
+          CompactDelta<InlinePairs, MaxPairs>& out) {
+    if (!seed && written.Count() == 0) {
+        out.count = 0;
+        if (!out.extra_pairs.empty()) [[unlikely]] {
+            out.extra_pairs.clear();
+        }
+        out.overflow = false;
+        out.seed = false;
+        if constexpr (ComputeRaised) {
+            out.raised = {};
+        }
+        return;
+    }
+    out.count = 0;
+    if (!out.extra_pairs.empty()) [[unlikely]] {
+        out.extra_pairs.clear();
+    }
+    out.overflow = written.Count() > MaxPairs;
+    if constexpr (ComputeRaised) {
+        out.raised = {};
+        written.TakeEach([&](std::uint32_t index) {
+            if (!out.overflow) {
+                out.Push(WordPair{index, words[index]});
+            }
+            for (const Table& table : tables) {
+                if (const std::size_t flag = table[index]; flag != 0) {
+                    out.raised.Set(flag);
+                }
+            }
+        });
+    } else if (out.overflow) {
+        written.Clear();
+    } else {
+        written.TakeEach([&](std::uint32_t index) {
+            out.Push(WordPair{index, words[index]});
+        });
+    }
+    out.seed = seed || out.overflow;
+}
+
 /// E4's flag move (the reference's rule 1, one_follower.h PacketRenderState), run by E at a posted packet: the forwarded
 /// flags set on E's engine (by its write funnel, an invalidation, a channel bind) go to R with the packet as its `raised`,
 /// and the R-only ones are cleared on E (R is their only reader); the shared ones stay set for E's own reader. In E4 the
@@ -327,10 +397,10 @@ void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Tabl
 /// still running re-noted first (an HLE program draws several times and assigns its fields directly between the draws: a
 /// note made only when it starts would be consumed by its first draw). `note_open_writer(written)` notes that producer's
 /// field set; it is called only while `open_writer` holds.
-template <bool ComputeRaised = true, std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table,
+template <bool ComputeRaised = true, std::size_t Words, class DeltaType, std::size_t Tables, class Table,
           class NoteFields>
 void PackAtDraw(WrittenWords<Words>& written, const Word* words, const std::array<Table, Tables>& tables, bool seed,
-                bool open_writer, NoteFields&& note_open_writer, Delta<MaxPairs>& out) {
+                bool open_writer, NoteFields&& note_open_writer, DeltaType& out) {
     if (open_writer) {
         note_open_writer(written);
     }
@@ -348,9 +418,14 @@ struct ViewUpdate {
     using StageInfo = typename Engine::State::ShaderStageInfo;
     using ConstBuffer = typename decltype(StageInfo::const_buffers)::value_type;
     static constexpr std::size_t kPairs = 512;
-    Delta<kPairs> delta;
+    static constexpr std::size_t kInlinePairs = 32;
+    static constexpr std::size_t kInlineCbufs = 8;
+    struct SeedPayload {
+        std::array<Word, Regs::NUM_REGS> words{};
+        std::array<StageInfo, Regs::MaxShaderStage> stages{};
+    };
+    CompactDelta<kInlinePairs, kPairs> delta;
     typename Engine::DirtyState::Flags moved;
-    std::array<StageInfo, Regs::MaxShaderStage> stages;
     /// XP-3 C2-2 (docs/draw-path-plan.md 32.136, 32.140): `stages` is carried whole only for a seed (the first packet to
     /// a view engine); otherwise only the constant buffer bindings that differ from the last packet to the same view.
     struct CbufChange {
@@ -360,34 +435,70 @@ struct ViewUpdate {
     };
     static constexpr std::size_t kCbufBindings = Regs::MaxShaderStage * Regs::MaxConstBuffers;
     bool stages_full{true};
+    bool execute_on{true};
+    bool host_conditional{};
     std::uint32_t cbuf_change_count{};
-    std::array<CbufChange, kCbufBindings> cbuf_changes;
+    std::array<CbufChange, kInlineCbufs> cbuf_inline{};
+    std::vector<CbufChange> cbuf_extra;
     /// The plain part of the draw state only (docs/critical-path-study.md 10.145 HD2): the inline index bytes stay on E, a draw
     /// that has them is lent (LendReason::InlineIndex), so a packet never needs them and never copies the vector.
     typename Engine::DrawManager::FlatState draw_state;
     typename Engine::EngineHint engine_state{};
-    bool execute_on{true};
-    bool host_conditional{};
-    /// Every word, only when the delta asks for a seed (a channel bind, more words than a packet holds).
-    std::array<Word, Regs::NUM_REGS> words{};
+    /// Lazily allocated only on slots that carry a full register/stage seed (~0.05% of packets), keeping
+    /// each slot compact enough for the entire 256-slot posted ring to stay inside L2 cache.
+    std::unique_ptr<SeedPayload> seed_payload;
+
+    SeedPayload& EnsureSeedPayload() {
+        if (!seed_payload) [[unlikely]] {
+            seed_payload = std::make_unique<SeedPayload>();
+        }
+        return *seed_payload;
+    }
+
+    void PushCbufChange(const CbufChange& change) {
+        if (cbuf_change_count < kInlineCbufs) [[likely]] {
+            cbuf_inline[cbuf_change_count++] = change;
+        } else {
+            cbuf_extra.push_back(change);
+            ++cbuf_change_count;
+        }
+    }
+
+    [[nodiscard]] const CbufChange& CbufAt(std::uint32_t index) const noexcept {
+        return index < kInlineCbufs ? cbuf_inline[index] : cbuf_extra[index - kInlineCbufs];
+    }
 };
 
 template <class Engine>
 void ApplyViewUpdate(const ViewUpdate<Engine>& update, Engine& view) {
-    if (update.delta.seed) {
-        view.regs.reg_array = update.words;
+    if (update.delta.seed) [[unlikely]] {
+        view.regs.reg_array = update.seed_payload->words;
     } else {
-        for (std::uint32_t i = 0; i < update.delta.count; ++i) {
-            view.regs.reg_array[update.delta.pairs[i].index] = update.delta.pairs[i].value;
+        const std::uint32_t inline_n =
+            (std::min)(update.delta.count, static_cast<std::uint32_t>(ViewUpdate<Engine>::kInlinePairs));
+        for (std::uint32_t i = 0; i < inline_n; ++i) {
+            view.regs.reg_array[update.delta.inline_pairs[i].index] = update.delta.inline_pairs[i].value;
+        }
+        if (update.delta.count > ViewUpdate<Engine>::kInlinePairs) [[unlikely]] {
+            for (const WordPair& pair : update.delta.extra_pairs) {
+                view.regs.reg_array[pair.index] = pair.value;
+            }
         }
     }
     view.dirty.flags |= update.moved;
-    if (update.stages_full) {
-        view.state.shader_stages = update.stages;
+    if (update.stages_full) [[unlikely]] {
+        view.state.shader_stages = update.seed_payload->stages;
     } else {
-        for (std::uint32_t i = 0; i < update.cbuf_change_count; ++i) {
-            const auto& change = update.cbuf_changes[i];
+        const std::uint32_t inline_c =
+            (std::min)(update.cbuf_change_count, static_cast<std::uint32_t>(ViewUpdate<Engine>::kInlineCbufs));
+        for (std::uint32_t i = 0; i < inline_c; ++i) {
+            const auto& change = update.cbuf_inline[i];
             view.state.shader_stages[change.stage].const_buffers[change.index] = change.info;
+        }
+        if (update.cbuf_change_count > ViewUpdate<Engine>::kInlineCbufs) [[unlikely]] {
+            for (const auto& change : update.cbuf_extra) {
+                view.state.shader_stages[change.stage].const_buffers[change.index] = change.info;
+            }
         }
     }
     // A slice: the view engine never executes a method, its own inline index vector stays as it is (empty).
@@ -427,9 +538,9 @@ struct ViewFeed {
     const Engine* sent_bound{};
     void FillStages(Update& update, Engine& bound) {
         const auto& stages = bound.state.shader_stages;
-        if (update.delta.seed || sent_engine != engine || sent_bound != &bound || !render_thread_on_policy) {
+        if (update.delta.seed || sent_engine != engine || sent_bound != &bound || !render_thread_on_policy) [[unlikely]] {
             update.stages_full = true;
-            update.stages = stages;
+            update.EnsureSeedPayload().stages = stages;
             sent_stages = stages;
             sent_engine = engine;
             sent_bound = &bound;
@@ -446,7 +557,10 @@ struct ViewFeed {
             return;
         }
         update.stages_full = false;
-        std::uint32_t count = 0;
+        update.cbuf_change_count = 0;
+        if (!update.cbuf_extra.empty()) [[unlikely]] {
+            update.cbuf_extra.clear();
+        }
         if constexpr (requires {
                           bound.state.dirty_cbuf_stages;
                           bound.state.dirty_cbuf_masks;
@@ -463,7 +577,7 @@ struct ViewFeed {
                         const auto& now = stages[stage].const_buffers[index];
                         auto& sent = sent_stages[stage].const_buffers[index];
                         if (now.address != sent.address || now.size != sent.size || now.enabled != sent.enabled) {
-                            update.cbuf_changes[count++] = {stage, index, now};
+                            update.PushCbufChange({stage, index, now});
                             sent = now;
                         }
                     }
@@ -475,14 +589,13 @@ struct ViewFeed {
                     const auto& now = stages[stage].const_buffers[index];
                     auto& sent = sent_stages[stage].const_buffers[index];
                     if (now.address != sent.address || now.size != sent.size || now.enabled != sent.enabled) {
-                        update.cbuf_changes[count++] = {stage, index, now};
+                        update.PushCbufChange({stage, index, now});
                         sent = now;
                     }
                 }
             }
         }
-        update.cbuf_change_count = count;
-        Stats::StagesDelta(count);
+        Stats::StagesDelta(update.cbuf_change_count);
     }
     /// XP-3 C2-2 is part of render_thread=on, the only mode that posts packets.
     bool render_thread_on_policy;
@@ -495,8 +608,8 @@ struct ViewFeed {
             written, bound.regs.reg_array.data(), bound.dirty.tables, need_seed, bound.hle_writing,
             [&bound](auto&) { bound.NoteHleMacroFields(); }, update.delta);
         need_seed = false;
-        if (update.delta.seed) {
-            update.words = bound.regs.reg_array;
+        if (update.delta.seed) [[unlikely]] {
+            update.EnsureSeedPayload().words = bound.regs.reg_array;
         }
         update.moved = bound.dirty.flags & forwarded_bits;
         bound.dirty.flags &= ~r_only_bits;
