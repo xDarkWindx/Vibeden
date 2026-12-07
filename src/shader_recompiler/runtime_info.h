@@ -125,6 +125,12 @@ struct RuntimeInfo {
     /// Task program (S15-D29, docs/native-shader-gaps.md S15.52): the mesh workgroup count it launches is clamped to
     /// this device limit (maxMeshWorkGroupCount x); 0 leaves it as the program wrote it.
     u32 mesh_max_task_launch{};
+    /// EDEN_OCCL_FLAG (fragment, Vulkan): emit a 64-bit BDA store of 4096 to push constant offset 48 at prologue
+    /// (with early fragment tests) for colour-writing Lean draws so no host VkQueryPool is needed.
+    bool occl_flag_store{};
+    /// EDEN_OCCL_FLAG (fragment, Vulkan): as occl_flag_store, but emitted at epilogue after alpha-test/discards
+    /// for discarding draws that write neither depth nor stencil.
+    bool occl_flag_store_at_end{};
 };
 
 } // namespace Shader

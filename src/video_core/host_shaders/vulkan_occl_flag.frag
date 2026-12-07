@@ -22,5 +22,8 @@ layout(push_constant) uniform OcclFlagPush {
 };
 
 void main() {
-    OcclFlagSlot(slot_address).value = uvec2(4096u, 0u);
+    OcclFlagSlot slot = OcclFlagSlot(slot_address);
+    if (slot.value.x == 0u) {
+        slot.value = uvec2(4096u, 0u);
+    }
 }

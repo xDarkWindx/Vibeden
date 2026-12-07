@@ -792,15 +792,15 @@ int OcclFlagPipelineMode() noexcept {
     static const int mode = [] {
         const char* val = std::getenv("EDEN_OCCL_FLAG");
         if (val == nullptr || val[0] == '\0') {
-            return 1; // Default ON (outside GPU High): early-fragment-tests BDA flag pipelines.
+            return 1; // Default ON (outside GPU High): full BDA flag pipelines (host + colour + discard-no-writes).
         }
         const int parsed = std::atoi(val);
-        return parsed >= 0 && parsed <= 2 ? parsed : 1;
+        return (parsed >= 0 && parsed <= 3) ? parsed : 1;
     }();
     return mode;
 }
 
-bool IsColorWriteOffForOcclLean(const Maxwell& regs) noexcept {
+bool OcclFlagRegsAllowed(const Maxwell& regs) noexcept {
     if (regs.anti_alias_alpha_control.alpha_to_coverage != 0 ||
         regs.anti_alias_alpha_control.alpha_to_one != 0) {
         return false;
@@ -808,6 +808,13 @@ bool IsColorWriteOffForOcclLean(const Maxwell& regs) noexcept {
     if (regs.alpha_test_enabled != 0 &&
         regs.alpha_test_func != Maxwell::ComparisonOp::Always_GL &&
         regs.alpha_test_func != Maxwell::ComparisonOp::Always_D3D) {
+        return false;
+    }
+    return true;
+}
+
+bool IsColorWriteOffForOcclLean(const Maxwell& regs) noexcept {
+    if (!OcclFlagRegsAllowed(regs)) {
         return false;
     }
     const auto mask_of = [&regs](u32 idx) noexcept -> u32 {
@@ -866,6 +873,28 @@ bool OcclVertexSideMatches(const GraphicsPipeline& full, const GraphicsPipeline&
         }
     }
     return true;
+}
+
+bool OcclAllStagesMatch(const GraphicsPipeline& full, const GraphicsPipeline& variant) noexcept {
+    if (!OcclVertexSideMatches(full, variant)) {
+        return false;
+    }
+    const size_t frag = full.StageInfos().size() - 1;
+    if (full.UniformBufferMasks()[frag] != variant.UniformBufferMasks()[frag] ||
+        full.UniformBufferSizes()[frag] != variant.UniformBufferSizes()[frag]) {
+        return false;
+    }
+    const Shader::Info& a = full.StageInfos()[frag];
+    const Shader::Info& b = variant.StageInfos()[frag];
+    return a.constant_buffer_mask == b.constant_buffer_mask &&
+           a.storage_buffers_descriptors == b.storage_buffers_descriptors &&
+           a.texture_descriptors == b.texture_descriptors &&
+           a.image_descriptors == b.image_descriptors &&
+           a.texture_buffer_descriptors == b.texture_buffer_descriptors &&
+           a.image_buffer_descriptors == b.image_buffer_descriptors &&
+           a.index_programs == b.index_programs &&
+           a.uses_rescaling_uniform == b.uses_rescaling_uniform &&
+           a.uses_render_area == b.uses_render_area;
 }
 
 } // namespace
@@ -1003,26 +1032,93 @@ GraphicsPipeline* PipelineCache::FindOrMakeOcclFlagSibling(GraphicsPipeline& ful
     return ptr;
 }
 
+GraphicsPipeline* PipelineCache::FindOrMakeOcclFlagInjected(GraphicsPipeline& full, u8 inject_mode) {
+    auto& cache = (inject_mode == 1) ? occl_flag_colour_cache : occl_flag_discard_cache;
+    const GraphicsPipelineCacheKey& key = full.Key();
+    if (const auto it = cache.find(key); it != cache.end()) {
+        return it->second.get();
+    }
+    if (graphics_key.unique_hashes != key.unique_hashes) {
+        return nullptr;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - occl_budget_window >= std::chrono::milliseconds(16)) {
+        occl_budget_window = now;
+        occl_builds_in_window = 0;
+    }
+    if (occl_builds_in_window >= 4) {
+        return nullptr;
+    }
+    ++occl_builds_in_window;
+
+    std::unique_ptr<GraphicsPipeline> made;
+    try {
+        GraphicsEnvironments environments;
+        GetGraphicsEnvironments(environments, key.unique_hashes);
+        main_pools.ReleaseContents();
+        made = CreateGraphicsPipeline(main_pools, key, environments.Span(), nullptr, true,
+                                      VK_NULL_HANDLE, inject_mode);
+    } catch (const std::exception& exception) {
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_WARNING(Render_Vulkan, "[OcclFlag] injected variant (mode={}) build failed: {} ({} total)",
+                        inject_mode, exception.what(), note.total);
+        }
+        made.reset();
+    }
+    if (!made) {
+        ++occl_flag_failed;
+        if (inject_mode == 1) {
+            full.occl_flag_colour_state = 2;
+        } else {
+            full.occl_flag_discard_state = 2;
+        }
+        return nullptr;
+    }
+    if (inject_mode == 1) {
+        ++occl_flag_colour_made;
+    } else {
+        ++occl_flag_discard_made;
+    }
+    GraphicsPipeline* const ptr = made.get();
+    cache.emplace(key, std::move(made));
+    return ptr;
+}
+
 GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const Maxwell& regs) {
     if (full == nullptr) {
         return nullptr;
     }
-    const bool eligible = full->IsFragmentOcclFlagEligible() || full->IsFragmentOcclLeanEligible();
-    const bool color_off = eligible && IsColorWriteOffForOcclLean(regs);
-    if (!color_off) {
-        if (regs.zpass_pixel_count_enable != 0) {
-            if (!eligible) {
-                ++occl_flag_refuse_ineligible;
-            } else {
-                ++occl_flag_refuse_color_on;
+    const int flag_mode = OcclFlagPipelineMode();
+    const bool zpass = regs.zpass_pixel_count_enable != 0;
+    const auto maybe_log_occl = [&]() {
+        const u64 total_flag = occl_flag_draws + occl_flag_colour_draws + occl_flag_discard_draws;
+        if ((total_flag & 4095U) == 0) [[unlikely]] {
+            const auto now = std::chrono::steady_clock::now();
+            if (occl_last_report.time_since_epoch().count() == 0) {
+                occl_last_report = now;
+            } else if (now - occl_last_report >= std::chrono::seconds(10)) {
+                LOG_INFO(Render_Vulkan,
+                         "[OcclFlag] draws(host={} colour={} discard={}) made(host={} colour={} discard={}) "
+                         "failed={} differs={} (mode={}) refused(color_on={} discard_depth={} ineligible={} not_built={}) "
+                         "| [OcclLean] draws={} made={}",
+                         occl_flag_draws, occl_flag_colour_draws, occl_flag_discard_draws,
+                         occl_flag_made, occl_flag_colour_made, occl_flag_discard_made,
+                         occl_flag_failed, occl_flag_differ, flag_mode,
+                         occl_flag_refuse_color_on, occl_flag_refuse_discard_depth,
+                         occl_flag_refuse_ineligible, occl_flag_refuse_not_built,
+                         occl_lean_draws, occl_lean_made);
+                occl_last_report = now;
             }
         }
-        return full;
-    }
-    // EDEN_OCCL_FLAG: for counted color-off draws outside GPU High, return the early-Z BDA flag sibling.
-    const int flag_mode = OcclFlagPipelineMode();
-    if (flag_mode != 0 && regs.zpass_pixel_count_enable != 0 && occl_flag_module &&
-        !Settings::IsGPULevelHigh() && full->IsFragmentOcclFlagEligible() &&
+    };
+
+    const bool regs_allowed = OcclFlagRegsAllowed(regs);
+    const bool color_off = regs_allowed && IsColorWriteOffForOcclLean(regs);
+    const bool can_flag = flag_mode != 0 && zpass && occl_flag_module && !Settings::IsGPULevelHigh();
+
+    // 1. Counted colour-off Lean draws: fastest path uses the tiny host early-Z BDA flag shader.
+    if (can_flag && color_off && full->IsFragmentOcclFlagEligible() &&
         full->occl_flag_sibling_state != 2) {
         GraphicsPipeline* flag_sib = full->occl_flag_sibling;
         if (full->occl_flag_sibling_state == 0) {
@@ -1046,23 +1142,83 @@ GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const 
         }
         if (flag_sib != nullptr && flag_sib->IsBuilt()) {
             ++occl_flag_draws;
-            if ((occl_flag_draws & 4095U) == 0) [[unlikely]] {
-                const auto now = std::chrono::steady_clock::now();
-                if (occl_last_report.time_since_epoch().count() == 0) {
-                    occl_last_report = now;
-                } else if (now - occl_last_report >= std::chrono::seconds(10)) {
-                    LOG_INFO(Render_Vulkan,
-                             "[OcclFlag] draws={} made={} failed={} vertex_differs={} (mode={}) "
-                             "refused(color_on={} ineligible={} not_built={}) | [OcclLean] draws={} made={}",
-                             occl_flag_draws, occl_flag_made, occl_flag_failed, occl_flag_differ,
-                             flag_mode, occl_flag_refuse_color_on, occl_flag_refuse_ineligible,
-                             occl_flag_refuse_not_built, occl_lean_draws, occl_lean_made);
-                    occl_last_report = now;
-                }
-            }
+            maybe_log_occl();
             return flag_sib;
         }
         ++occl_flag_refuse_not_built;
+    }
+
+    // 2. Counted colour-writing Lean draws (and discard-no-writes draws): injected BDA store in guest fragment SPIR-V.
+    if (can_flag && flag_mode != 3 && regs_allowed && device.IsShaderInt64Supported()) {
+        if (!color_off && full->IsFragmentOcclColourEligible() && full->occl_flag_colour_state != 2) {
+            GraphicsPipeline* colour_sib = full->occl_flag_colour;
+            if (full->occl_flag_colour_state == 0) {
+                colour_sib = FindOrMakeOcclFlagInjected(*full, 1);
+                if (colour_sib != nullptr) {
+                    if (!OcclAllStagesMatch(*full, *colour_sib)) {
+                        ++occl_flag_differ;
+                        full->occl_flag_colour_state = 2;
+                        colour_sib = nullptr;
+                    } else {
+                        full->occl_flag_colour = colour_sib;
+                        full->occl_flag_colour_state = 1;
+                    }
+                }
+            }
+            if (colour_sib != nullptr && colour_sib->IsBuilt()) {
+                ++occl_flag_colour_draws;
+                maybe_log_occl();
+                return colour_sib;
+            }
+            ++occl_flag_refuse_not_built;
+            return full;
+        }
+        if (full->IsFragmentOcclDiscardEligible() && full->occl_flag_discard_state != 2) {
+            const bool stencil_writes =
+                regs.stencil_enable != 0 &&
+                (regs.stencil_front_mask != 0 ||
+                 (regs.stencil_two_side_enable != 0 && regs.stencil_back_mask != 0));
+            if (regs.depth_write_enabled == 0 && !stencil_writes) {
+                GraphicsPipeline* discard_sib = full->occl_flag_discard;
+                if (full->occl_flag_discard_state == 0) {
+                    discard_sib = FindOrMakeOcclFlagInjected(*full, 2);
+                    if (discard_sib != nullptr) {
+                        if (!OcclAllStagesMatch(*full, *discard_sib)) {
+                            ++occl_flag_differ;
+                            full->occl_flag_discard_state = 2;
+                            discard_sib = nullptr;
+                        } else {
+                            full->occl_flag_discard = discard_sib;
+                            full->occl_flag_discard_state = 1;
+                        }
+                    }
+                }
+                if (discard_sib != nullptr && discard_sib->IsBuilt()) {
+                    ++occl_flag_discard_draws;
+                    maybe_log_occl();
+                    return discard_sib;
+                }
+                ++occl_flag_refuse_not_built;
+                return full;
+            }
+            ++occl_flag_refuse_discard_depth;
+            return full;
+        }
+    }
+
+    if (!color_off) {
+        if (zpass) {
+            if (full->IsFragmentOcclFlagEligible() || full->IsFragmentOcclLeanEligible()) {
+                ++occl_flag_refuse_color_on;
+            } else {
+                ++occl_flag_refuse_ineligible;
+            }
+        }
+        return full;
+    }
+    if (zpass && !full->IsFragmentOcclFlagEligible() && !full->IsFragmentOcclLeanEligible()) {
+        ++occl_flag_refuse_ineligible;
+        return full;
     }
     const int mode = OcclLeanMode();
     if (mode == 0 || !full->IsFragmentOcclLeanEligible() || full->occl_sibling_state == 2) {
@@ -1561,7 +1717,7 @@ bool PipelineCache::IsIndirectResetShader() const {
 std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     ShaderPools& pools, const GraphicsPipelineCacheKey& key,
     std::span<Shader::Environment* const> envs, PipelineStatistics* statistics,
-    bool build_in_parallel, VkShaderModule occl_flag_module_) try {
+    bool build_in_parallel, VkShaderModule occl_flag_module_, u8 occl_flag_inject_mode) try {
     auto hash = key.Hash();
     LOG_DEBUG(Render_Vulkan, "{:#016x}", hash);
     size_t env_index{0};
@@ -1664,7 +1820,12 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             return nullptr;
         }
         VideoCommon::ShaderBuildStats::StageTimer spirv_stage{VideoCommon::ShaderBuildStats::Stage::Spirv};
-        const auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
+        auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
+        if (occl_flag_inject_mode != 0 && program.stage == Shader::Stage::Fragment) {
+            runtime_info.force_early_z = true;
+            runtime_info.occl_flag_store = (occl_flag_inject_mode == 1);
+            runtime_info.occl_flag_store_at_end = (occl_flag_inject_mode == 2);
+        }
         ConvertLegacyToGeneric(program, runtime_info);
         const std::vector<u32> code{EmitSPIRV(profile, runtime_info, program, binding)};
         spirv_stage.Stop();
@@ -1768,7 +1929,8 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify, device,
         descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring, shared_cbuf_arrays,
         thread_worker, statistics, render_pass_cache, key,
-        std::make_shared<GraphicsShaderModules>(std::move(modules)), infos, occl_flag_module_);
+        std::make_shared<GraphicsShaderModules>(std::move(modules)), infos, occl_flag_module_,
+        occl_flag_inject_mode != 0);
 
 } catch (const Shader::Exception& exception) {
     auto hash = key.Hash();

@@ -460,13 +460,14 @@ GraphicsPipeline::GraphicsPipeline(
     SharedCbufTextureArrays& shared_cbuf_arrays_, Common::ThreadWorker* worker_thread,
     PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
     const GraphicsPipelineCacheKey& key_, std::shared_ptr<const GraphicsShaderModules> modules,
-    const std::array<const Shader::Info*, NUM_STAGES>& infos, VkShaderModule occl_flag_module_)
+    const std::array<const Shader::Info*, NUM_STAGES>& infos, VkShaderModule occl_flag_module_,
+    bool occl_flag_injected_)
     : key{key_}, device{device_}, texture_cache{texture_cache_}, buffer_cache{buffer_cache_},
       pipeline_cache(pipeline_cache_), scheduler{scheduler_},
       guest_descriptor_queue{guest_descriptor_queue_},
       descriptor_buffer_ring{descriptor_buffer_ring_},
       shared_cbuf_arrays{shared_cbuf_arrays_}, spv_modules{std::move(modules)},
-      occl_flag_module{occl_flag_module_} {
+      occl_flag_injected{occl_flag_injected_}, occl_flag_module{occl_flag_module_} {
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
@@ -508,6 +509,12 @@ GraphicsPipeline::GraphicsPipeline(
             key.state.alpha_test_func.Value() ==
                 FixedPipelineState::PackComparisonOp(Maxwell::ComparisonOp::Always_GL) &&
             key.state.attachment0_dual_source_blend == 0;
+        const bool key_allows_occl_inject =
+            key.unique_hashes[5] != 0 &&
+            key.state.alpha_test_func.Value() ==
+                FixedPipelineState::PackComparisonOp(Maxwell::ComparisonOp::Always_GL) &&
+            key.state.attachment0_dual_source_blend == 0 &&
+            key.state.alpha_to_coverage_enabled == 0;
         const bool writes_storage = std::ranges::any_of(
             frag.storage_buffers_descriptors, [](const auto& desc) { return desc.is_written; });
         const bool writes_images =
@@ -515,14 +522,27 @@ GraphicsPipeline::GraphicsPipeline(
                                 [](const auto& desc) { return desc.is_written; }) ||
             std::ranges::any_of(frag.image_buffer_descriptors,
                                 [](const auto& desc) { return desc.is_written; });
-        // PD2-E5-D1 / OCCL_LEAN: what must be false for a fragment stage that has no effect but its color outputs.
-        // Read-only storage buffers, read-only images, and global loads have no side effects when color writes are off.
-        fragment_occl_lean_eligible =
-            key_allows_occl_lean && !frag.uses_demote_to_helper_invocation &&
+        const bool frag_side_effect_free =
             !frag.stores_frag_depth && !frag.stores_sample_mask &&
             !frag.stores_global_memory && !frag.uses_typeless_image_writes && !frag_atomics &&
             !writes_storage && !writes_images;
-        fragment_occl_flag_eligible = fragment_occl_lean_eligible && occl_flag_module == VK_NULL_HANDLE;
+        const bool frag_early_z_safe =
+            !frag.uses_subgroup_vote && !frag.uses_subgroup_mask &&
+            !frag.uses_subgroup_shuffles && !frag.uses_subgroup_invocation_id &&
+            !frag.uses_is_helper_invocation && !frag.uses_quad_shuffles && !frag.uses_fswzadd;
+        // PD2-E5-D1 / OCCL_LEAN: what must be false for a fragment stage that has no effect but its color outputs.
+        // Read-only storage buffers, read-only images, and global loads have no side effects when color writes are off.
+        fragment_occl_lean_eligible =
+            key_allows_occl_lean && !frag.uses_demote_to_helper_invocation && frag_side_effect_free;
+        const bool already_flag = occl_flag_module != VK_NULL_HANDLE || occl_flag_injected;
+        fragment_occl_flag_eligible = fragment_occl_lean_eligible && !already_flag;
+        fragment_occl_colour_eligible =
+            key_allows_occl_inject && !frag.uses_demote_to_helper_invocation &&
+            frag_side_effect_free && frag_early_z_safe && !already_flag;
+        fragment_occl_discard_eligible =
+            key_allows_occl_inject && key.state.early_z == 0 && key.state.xfb_enabled == 0 &&
+            frag.uses_demote_to_helper_invocation && frag_side_effect_free && frag_early_z_safe &&
+            !already_flag;
         fragment_store_mask = 0;
         for (size_t rt = 0; rt < frag.stores_frag_color.size(); ++rt) {
             fragment_store_mask |= frag.stores_frag_color[rt] ? 1u << rt : 0u;

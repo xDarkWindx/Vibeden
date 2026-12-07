@@ -302,7 +302,7 @@ public:
         int requested_flag_mode = 1;
         if (const char* env = std::getenv("EDEN_OCCL_FLAG"); env != nullptr && env[0] != '\0') {
             const int parsed = std::atoi(env);
-            requested_flag_mode = (parsed >= 0 && parsed <= 2) ? parsed : 1;
+            requested_flag_mode = (parsed == 0 || parsed == 2) ? parsed : 1;
         }
         if (!cpu_only && device.IsOcclFlagDeviceAddressEnabled()) {
             constexpr size_t total_slots = MaxBanks * SamplesQueryBank::BANK_SIZE + 1;

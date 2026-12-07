@@ -339,6 +339,21 @@ public:
     Id render_area_push_constant{};
     u32 render_are_member_index{};
 
+    Id occl_flag_push_constant{};
+    u32 occl_flag_member_index{};
+    Id occl_flag_u64{};
+    Id occl_flag_slot_pointer{};
+    Id occl_flag_store_function{};
+
+    [[nodiscard]] bool UsesOcclFlagStore() const noexcept {
+        return stage == Stage::Fragment && profile.unified_descriptor_binding &&
+               (runtime_info.occl_flag_store || runtime_info.occl_flag_store_at_end);
+    }
+
+    [[nodiscard]] bool OcclFlagStoreAtEnd() const noexcept {
+        return UsesOcclFlagStore() && runtime_info.occl_flag_store_at_end;
+    }
+
     Id local_memory{};
 
     bool uses_explicit_workgroup_layout{};
@@ -468,6 +483,7 @@ private:
     void DefineRescalingInputPushConstant();
     void DefineRescalingInputUniformConstant();
     void DefineRenderArea(const Info& info);
+    void DefineOcclFlag();
 
     void DefineInputs(const IR::Program& program);
     void DefineOutputs(const IR::Program& program);

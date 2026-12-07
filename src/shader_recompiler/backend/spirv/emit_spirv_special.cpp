@@ -94,6 +94,10 @@ void AlphaTest(EmitContext& ctx) {
 } // Anonymous namespace
 
 void EmitPrologue(EmitContext& ctx) {
+    if (ctx.UsesOcclFlagStore() && !ctx.OcclFlagStoreAtEnd()) {
+        // EDEN_OCCL_FLAG: with early fragment tests, runs only for fragments passing depth/stencil.
+        ctx.OpFunctionCall(ctx.void_id, ctx.occl_flag_store_function);
+    }
     if (ctx.stage == Stage::Fragment && ctx.runtime_info.dual_source_blend) {
         // Initialize dual-source blending outputs - prevents MoltenVK crash.
         const Id zero{ctx.Const(0.0f)};
@@ -153,6 +157,10 @@ void EmitEpilogue(EmitContext& ctx) {
     }
     if (ctx.stage == Stage::Fragment) {
         AlphaTest(ctx);
+        if (ctx.OcclFlagStoreAtEnd()) {
+            // EDEN_OCCL_FLAG: emitted after alpha-test and all discards so only surviving fragments flag the slot.
+            ctx.OpFunctionCall(ctx.void_id, ctx.occl_flag_store_function);
+        }
     }
 }
 

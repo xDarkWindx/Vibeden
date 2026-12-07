@@ -174,7 +174,8 @@ public:
         const GraphicsPipelineCacheKey& key,
         std::shared_ptr<const GraphicsShaderModules> modules,
         const std::array<const Shader::Info*, NUM_STAGES>& infos,
-        VkShaderModule occl_flag_module_ = VK_NULL_HANDLE);
+        VkShaderModule occl_flag_module_ = VK_NULL_HANDLE,
+        bool occl_flag_injected_ = false);
 
     bool HasDynamicVertexInput() const noexcept { return key.state.dynamic_vertex_input; }
     /// A task/mesh pipeline (B4, docs/native-shader-gaps.md S15.44 step 7): no vertex input, no index buffer.
@@ -184,8 +185,12 @@ public:
     bool IsFragmentOcclLeanEligible() const noexcept { return fragment_occl_lean_eligible; }
     /// EDEN_OCCL_FLAG: either a lean fragment stage or a depth-only pipeline with no fragment stage.
     bool IsFragmentOcclFlagEligible() const noexcept { return fragment_occl_flag_eligible; }
-    /// True when this pipeline is a host early-fragment-tests occlusion flag variant.
-    bool IsOcclFlag() const noexcept { return occl_flag_module != VK_NULL_HANDLE; }
+    /// EDEN_OCCL_FLAG: colour-writing Lean fragment stage without subgroup/quad/helper/A2C ops.
+    bool IsFragmentOcclColourEligible() const noexcept { return fragment_occl_colour_eligible; }
+    /// EDEN_OCCL_FLAG: discarding fragment stage without depth/sample/memory writes or subgroup/quad/A2C ops.
+    bool IsFragmentOcclDiscardEligible() const noexcept { return fragment_occl_discard_eligible; }
+    /// True when this pipeline writes the EDEN_OCCL_FLAG BDA slot (host shader or injected guest fragment).
+    bool IsOcclFlag() const noexcept { return occl_flag_module != VK_NULL_HANDLE || occl_flag_injected; }
     [[nodiscard]] VkPipelineLayout PipelineLayout() const noexcept { return *pipeline_layout; }
     [[nodiscard]] VkShaderStageFlags PushConstantStages() const noexcept { return push_constant_stages; }
     [[nodiscard]] const std::shared_ptr<const GraphicsShaderModules>& SpvModules() const noexcept {
@@ -209,6 +214,11 @@ public:
     /// EDEN_OCCL_FLAG (pipeline cache owned, draw thread only): cached early-Z flag sibling and state.
     GraphicsPipeline* occl_flag_sibling{};
     u8 occl_flag_sibling_state{};
+    /// EDEN_OCCL_FLAG colour variant (prologue BDA store in guest fragment) and discard-no-writes variant (epilogue store).
+    GraphicsPipeline* occl_flag_colour{};
+    u8 occl_flag_colour_state{};
+    GraphicsPipeline* occl_flag_discard{};
+    u8 occl_flag_discard_state{};
     /// With a task program the draw launches task workgroups, else mesh workgroups.
     bool HasTaskProgram() const noexcept { return has_task_program; }
     /// docs/draw-path-plan.md 29 (PD-2 E3 forecast): texture or image buffer descriptors in any stage (the buffer cache
@@ -411,6 +421,9 @@ private:
     bool fragment_has_color0_output{};
     bool fragment_occl_lean_eligible{}; ///< computed once in the constructor, see IsFragmentOcclLeanEligible
     bool fragment_occl_flag_eligible{}; ///< computed once in the constructor, see IsFragmentOcclFlagEligible
+    bool fragment_occl_colour_eligible{}; ///< colour-writing Lean fragment eligible for prologue BDA flag store
+    bool fragment_occl_discard_eligible{}; ///< discarding fragment eligible for epilogue BDA flag store (no Z/S writes)
+    bool occl_flag_injected{}; ///< true when guest fragment SPIR-V has BDA occl_flag_store injected
     VkShaderModule occl_flag_module{VK_NULL_HANDLE}; ///< non-owning host fragment module owned by PipelineCache
     bool has_shader_stores{}; ///< any graphics stage writes storage buffers, storage images, or global memory
     bool is_mesh_pipeline{};

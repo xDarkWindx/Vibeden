@@ -189,6 +189,8 @@ private:
     [[nodiscard]] GraphicsPipeline* FindOrMakeOcclSibling(GraphicsPipeline& full);
     /// Builds or looks up the early-fragment-tests flag sibling of `full` for EDEN_OCCL_FLAG (not serialized to disk).
     [[nodiscard]] GraphicsPipeline* FindOrMakeOcclFlagSibling(GraphicsPipeline& full);
+    /// Builds or looks up an injected-fragment OcclFlag variant (inject_mode: 1=colour prologue, 2=discard epilogue).
+    [[nodiscard]] GraphicsPipeline* FindOrMakeOcclFlagInjected(GraphicsPipeline& full, u8 inject_mode);
 
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline();
 
@@ -226,7 +228,8 @@ private:
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(
         ShaderPools& pools, const GraphicsPipelineCacheKey& key,
         std::span<Shader::Environment* const> envs, PipelineStatistics* statistics,
-        bool build_in_parallel, VkShaderModule occl_flag_module_ = VK_NULL_HANDLE);
+        bool build_in_parallel, VkShaderModule occl_flag_module_ = VK_NULL_HANDLE,
+        u8 occl_flag_inject_mode = 0);
 
     std::unique_ptr<ComputePipeline> CreateComputePipeline(const ComputePipelineCacheKey& key,
                                                            const ShaderInfo* shader);
@@ -280,6 +283,8 @@ private:
     ::Common::unordered_map<ComputePipelineCacheKey, std::unique_ptr<ComputePipeline>> compute_cache;
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> graphics_cache;
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> occl_flag_cache;
+    ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> occl_flag_colour_cache;
+    ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> occl_flag_discard_cache;
 
     ShaderPools main_pools;
 
@@ -317,10 +322,15 @@ private:
     u64 occl_lean_failed{};
     u64 occl_lean_differ{};
     u64 occl_flag_draws{};
+    u64 occl_flag_colour_draws{};
+    u64 occl_flag_discard_draws{};
     u64 occl_flag_made{};
+    u64 occl_flag_colour_made{};
+    u64 occl_flag_discard_made{};
     u64 occl_flag_failed{};
     u64 occl_flag_differ{};
     u64 occl_flag_refuse_color_on{};
+    u64 occl_flag_refuse_discard_depth{};
     u64 occl_flag_refuse_ineligible{};
     u64 occl_flag_refuse_not_built{};
     std::chrono::steady_clock::time_point occl_last_report{};
