@@ -271,7 +271,7 @@ bool DmaPusher::Step() {
             const auto log_lws = [&] {
                 const u64 total = lws_skipped_no_copy + lws_skipped_copy_disjoint + lws_wait_mid_method +
                                   lws_wait_copy_overlap + lws_wait_copy_unranged;
-                if (total != 0 && (total & 16383ULL) == 0) {
+                if (total != 0 && (total & ((1ULL << 24) - 1ULL)) == 0) {
                     LOG_INFO(HW_GPU,
                              "[ListWaitSkip] no_copy={} copy_disjoint={} wait(mid_method={} copy_overlap={} copy_unranged={}) retry_gpu_written={}",
                              lws_skipped_no_copy, lws_skipped_copy_disjoint, lws_wait_mid_method,
