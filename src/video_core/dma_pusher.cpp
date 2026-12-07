@@ -14,6 +14,7 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/policy_registry.h"
+#include "video_core/accuracy_parts.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/engines/kepler_compute.h"
@@ -266,22 +267,6 @@ bool DmaPusher::Step() {
         VideoCommon::DiscardWatch::ObserveGpuRead(memory_manager, dma_state.dma_get,
                                                   u64{header.size} * sizeof(u32),
                                                   VideoCommon::DiscardWatch::Reader::CommandList);
-        {
-            const EntryStart entry_start = ClassifyEntryStart();
-            if (entry_start == EntryStart::MacroData || entry_start == EntryStart::InlineData) {
-                const size_t words = std::min<size_t>(dma_state.method_count, header.size);
-                auto* const engine_state = subchannels[dma_state.subchannel];
-                if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
-                    // The caches behind IsMemoryDirty belong to the split's back thread.
-                    split.Defer([engine_state, memory = &memory_manager,
-                                 address = GPUVAddr{dma_state.dma_get}, bytes = words * sizeof(u32)] {
-                        engine_state->current_dirty = memory->IsMemoryDirty(address, bytes);
-                    });
-                } else {
-                    engine_state->current_dirty = memory_manager.IsMemoryDirty(dma_state.dma_get, words * sizeof(u32));
-                }
-            }
-        }
         // A safe read flushes the caches, which belong to the split's back thread while it runs
         // (the split only starts with unsafe reads; the settings can change mid-game).
         const bool use_safe = !VideoCommon::GpuSplit::Get().Active() &&
@@ -294,6 +279,34 @@ bool DmaPusher::Step() {
             entry_pages = ClassifyGpuWrittenEntry(dma_state.dma_get, u64{header.size} * sizeof(u32));
             if (!entry_pages.written && entry_pages.reach_page) {
                 NoteReachedEntry(dma_state.dma_get, *entry_pages.reach_page);
+            }
+        }
+        {
+            const EntryStart entry_start = ClassifyEntryStart();
+            if (entry_start == EntryStart::MacroData || entry_start == EntryStart::InlineData) {
+                const size_t words = std::min<size_t>(dma_state.method_count, header.size);
+                auto* const engine_state = subchannels[dma_state.subchannel];
+                if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
+                    // Exact fast path: with gpu_written_lists cut active and TextureFlush off,
+                    // MustFlushRegion checks only BufferCache guarded by SessionGpuWrittenPages,
+                    // which ClassifyGpuWrittenEntry above already checked after WaitListCut.
+                    const bool need_dirty_check =
+                        !lists_cut || entry_pages.written ||
+                        VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::TextureFlush);
+                    if (need_dirty_check) {
+                        subchannel_dirty_maybe[dma_state.subchannel] = true;
+                        // The caches behind IsMemoryDirty belong to the split's back thread.
+                        split.Defer([engine_state, memory = &memory_manager,
+                                     address = GPUVAddr{dma_state.dma_get}, bytes = words * sizeof(u32)] {
+                            engine_state->current_dirty = memory->IsMemoryDirty(address, bytes);
+                        });
+                    } else if (subchannel_dirty_maybe[dma_state.subchannel]) {
+                        subchannel_dirty_maybe[dma_state.subchannel] = false;
+                        split.Defer([engine_state] { engine_state->current_dirty = false; });
+                    }
+                } else {
+                    engine_state->current_dirty = memory_manager.IsMemoryDirty(dma_state.dma_get, words * sizeof(u32));
+                }
             }
         }
         const bool gpu_written = entry_pages.written;

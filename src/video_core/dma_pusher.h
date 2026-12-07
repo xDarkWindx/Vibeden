@@ -153,6 +153,7 @@ public:
     void BindSubchannel(Engines::EngineInterface* engine, u32 subchannel_id, Engines::EngineTypes engine_type) {
         subchannels[subchannel_id] = engine;
         subchannel_type[subchannel_id] = engine_type;
+        subchannel_dirty_maybe[subchannel_id] = true;
         NoteBoundEngine(engine, engine_type);
     }
 
@@ -250,6 +251,8 @@ public:
     DmaState dma_state{};
     std::array<Engines::EngineInterface*, max_subchannels> subchannels{};
     std::array<Engines::EngineTypes, max_subchannels> subchannel_type;
+    /// Front-side shadow of whether subchannels[i]->current_dirty may still be true on the back thread.
+    std::array<bool, max_subchannels> subchannel_dirty_maybe{true, true, true, true, true, true, true, true};
 
     Engines::Puller puller;
     std::mutex sync_mutex;

@@ -1320,6 +1320,18 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     if (method >= Regs::NUM_REGS) [[unlikely]] {
         return Outcome::OutsideRegisters;
     }
+    // EXP14 (adapted from Fritchii): unchanged non-executable register writes in the common
+    // Track/TrackWithFilter/Passthrough path skip shadow_ram_control mutation, list_draw_front checks,
+    // and the FrontMethodClass table read.
+    if (!execution_mask[method] && fs.regs[method] == argument && !fs.instance_pending &&
+        !fs.owner.Any()) {
+        if (((fs.control == Regs::ShadowRamControl::Track ||
+              fs.control == Regs::ShadowRamControl::TrackWithFilter) &&
+             fs.shadow[method] == argument) ||
+            (fs.control == Regs::ShadowRamControl::Passthrough && list_draw_front == nullptr)) {
+            return Outcome::NotExecutableRepeat;
+        }
+    }
     // macro_on_back: a copy below may be a back-run call's; the write takes it over (Replay waits for the shadow word),
     // and the "unchanged" tests below compare stale copies then, so the write is sent. One branch with the policy off.
     bool back_owned = false;
