@@ -705,6 +705,18 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         // else takes the drained path below, as with drain, and the word is read only there (C3-B1, 30.1). verify
         // decides the same, drains as drain does and compares after the drain.
         const AA::Mode answer_mode = dma_pusher.channel_state.native_abi ? AnswerMode() : AA::Mode::Drain;
+        static const bool zero_gequal_skip = [] {
+            const char* const env = std::getenv("EDEN_ZERO_ACQUIRE_SKIP");
+            return env == nullptr || env[0] != '0';
+        }();
+        if (zero_gequal_skip && answer_mode == AA::Mode::Noted && op == GpuSemaphoreOperation::AcquireGequal &&
+            regs.semaphore_sequence == 0 && VideoCommon::GpuSplit::Get().Active() &&
+            !dma_pusher.memory_manager.OverlapsSyncpointShim(regs.semaphore_address.SemaphoreAddress(), sizeof(u32))) {
+            // Unsigned `word >= 0` is always satisfied regardless of memory contents; apply held CPU writes in
+            // stream order on the back thread without draining GPUBack or stalling Front.
+            OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->InvalidateGPUCache(); });
+            return;
+        }
         std::optional<AA::Decision> noted;
         // SL-3 (acquire_equal=latched): a fresh equal acquire is decided too, even with acquire_answer=drain.
         const bool latched_equal = dma_pusher.channel_state.native_abi && op == GpuSemaphoreOperation::AcquireEqual &&
@@ -752,6 +764,17 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         // reads the word before the drain (docs/draw-path-plan.md 28.2, C3-B1: the guest CPU may be
         // storing it, and a plain read racing that store is a data race on the host).
         const bool probe = VideoCommon::BackStats::Enabled() && dma_pusher.channel_state.native_abi;
+        if (noted && noted->reason == AA::Reason::Untranslated) [[unlikely]] {
+            static std::atomic<u32> untranslated_logs{0};
+            if (untranslated_logs.fetch_add(1, std::memory_order_relaxed) < 6) {
+                const GPUVAddr sem_addr = regs.semaphore_address.SemaphoreAddress();
+                const auto dev = dma_pusher.memory_manager.GpuToCpuAddress(sem_addr);
+                LOG_INFO(HW_GPU,
+                         "[AcquireUntranslated] ch={} op={} addr={:#x} seq={:#x} mapped={} aligned={}",
+                         dma_pusher.channel_state.bind_id, static_cast<u32>(op), sem_addr,
+                         regs.semaphore_sequence, dev.has_value(), (sem_addr & 3) == 0);
+            }
+        }
         DrainBack(VideoCommon::BackStats::DrainSemaphoreAcquire);
         do {
             u32 word = dma_pusher.memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress());
