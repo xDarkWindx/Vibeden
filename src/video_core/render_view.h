@@ -892,6 +892,7 @@ struct BlockCapture {
     std::size_t offset{};
     std::size_t size{};
     std::shared_ptr<const SharedBlockBytes> shared_bytes;
+    bool has_shared{false};
 };
 
 /// E4e: the one record of a one-element descriptor as E resolved it (SingleRecord with the index and its cbuf words).
@@ -929,13 +930,14 @@ public:
         FlushStreamHits(true);
     }
     void Clear() {
-        FlushStreamHits();
+        if (stream_hits != 0) {
+            FlushStreamHits();
+        }
         words.clear();
-        if (has_shared_blocks) {
-            for (std::size_t i = 0; i < blocks_used; ++i) {
-                blocks[i].shared_bytes.reset();
-            }
-            has_shared_blocks = false;
+        // Retain block.shared_bytes pointers across draws so steady-state handle-table snapshots reuse the same
+        // control block without atomic refcount traffic; unused tail slots are released in Seal().
+        for (std::size_t i = 0; i < blocks_used; ++i) {
+            blocks[i].has_shared = false;
         }
         blocks_used = 0;
         records_used = 0;
@@ -956,16 +958,19 @@ public:
         block.secondary_inside_bytes = 0;
         block.offset = arena_used;
         block.size = 0;
-        if (block.shared_bytes) {
-            block.shared_bytes.reset();
-        }
+        block.has_shared = false;
         sealed = false;
         return block;
     }
-    void AttachSharedBlockBytes(BlockCapture& block, std::shared_ptr<const SharedBlockBytes> bytes) noexcept {
+    void AttachSharedBlockBytes(BlockCapture& block, const std::shared_ptr<const SharedBlockBytes>& bytes) noexcept {
         block.size = bytes ? bytes->size : 0;
-        block.shared_bytes = std::move(bytes);
-        has_shared_blocks = true;
+        if (block.shared_bytes.get() != bytes.get()) [[unlikely]] {
+            block.shared_bytes = bytes;
+        }
+        block.has_shared = static_cast<bool>(bytes);
+        if (blocks_used > retained_shared_blocks) {
+            retained_shared_blocks = blocks_used;
+        }
     }
     /// E: allocates `size` uninitialized bytes in the contiguous arena for `block`.
     /// Contract (H1-D1): the returned span is invalidated by the next call to AllocateBlockBytes (the arena may grow
@@ -999,7 +1004,7 @@ public:
     }
     /// R: read-only view of `block`'s bytes in the arena; empty when `block.size == 0`.
     [[nodiscard]] std::span<const std::uint8_t> BlockBytes(const BlockCapture& block) const noexcept {
-        if (block.shared_bytes) {
+        if (block.has_shared) {
             return {block.shared_bytes->data.get(), block.shared_bytes->size};
         }
         if (block.size == 0) {
@@ -1009,7 +1014,7 @@ public:
     }
     /// R: monotonic ID of `block`'s immutable zero-copy snapshot, or 0 when copied into the arena.
     [[nodiscard]] std::uint64_t BlockSharedId(const BlockCapture& block) const noexcept {
-        return block.shared_bytes ? block.shared_bytes->id : 0;
+        return block.has_shared ? block.shared_bytes->id : 0;
     }
     /// R: patch captured CPU bytes with a completed GPU readback before Configure reads the arena.
     void OverlayBlockBytes(std::size_t offset, std::span<const std::uint8_t> bytes) {
@@ -1070,6 +1075,12 @@ public:
     }
     /// E, after the last Add: sorts for the lookups (a duplicate address keeps its first value: the same word read twice).
     void Seal() {
+        if (retained_shared_blocks > blocks_used) [[unlikely]] {
+            for (std::size_t i = blocks_used; i < retained_shared_blocks; ++i) {
+                blocks[i].shared_bytes.reset();
+            }
+            retained_shared_blocks = blocks_used;
+        }
         if (capture_stream_order) {
             cursor = 0;
             sorted_ready = false;
@@ -1145,8 +1156,8 @@ private:
     std::size_t arena_capacity{};
     std::size_t arena_used{};
     std::size_t blocks_used{};
+    std::size_t retained_shared_blocks{};
     std::size_t records_used{};
-    bool has_shared_blocks{false};
     bool sealed{true};
 };
 

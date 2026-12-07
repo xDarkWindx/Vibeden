@@ -372,6 +372,10 @@ private:
     template <typename Spec>
     bool ConfigureSplitImpl(bool is_indexed);
 
+    /// Dedicated fast path for E's half of a posted draw (buffer side only, no texture scratch or dirty-flag overlay).
+    template <typename Spec>
+    bool ConfigureEHalf(bool is_indexed);
+
     /// `writes_depth_stencil`: the draw may write depth or stencil (Scheduler::RequestRenderpass, policy feedback_barrier).
     bool ConfigureDraw(const RescalingPushConstant& rescaling, const RenderAreaPushConstant& render_are,
                        const void* descriptor_data, u64 descriptor_generation, bool writes_depth_stencil);

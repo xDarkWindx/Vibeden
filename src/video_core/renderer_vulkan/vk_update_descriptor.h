@@ -7,6 +7,7 @@
 #pragma once
 
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstring>
 #include <variant>
@@ -32,29 +33,34 @@ union DescriptorUpdateEntry {
     // The whole entry is zeroed and only the member's value bytes are copied: an image or address entry has 4 bytes of
     // padding and a texel buffer 16, and draws compare payloads with memcmp (GraphicsPipeline's reuse of the last
     // descriptor payload). Padding copied from the temporary made equal descriptors compare different.
-    DescriptorUpdateEntry(VkDescriptorImageInfo image_) {
-        Set(&image_, offsetof(VkDescriptorImageInfo, imageLayout) + sizeof(VkImageLayout));
+    DescriptorUpdateEntry(VkDescriptorImageInfo image_) noexcept {
+        static_assert(sizeof(DescriptorUpdateEntry) == 24);
+        static_assert(offsetof(VkDescriptorImageInfo, imageLayout) == 16 && sizeof(VkImageLayout) == 4);
+        raw_words[0] = std::bit_cast<u64>(image_.sampler);
+        raw_words[1] = std::bit_cast<u64>(image_.imageView);
+        raw_words[2] = static_cast<u64>(static_cast<u32>(image_.imageLayout));
     }
-    DescriptorUpdateEntry(VkDescriptorBufferInfo buffer_) {
-        Set(&buffer_, sizeof(buffer_));
+    DescriptorUpdateEntry(VkDescriptorBufferInfo buffer_) noexcept {
+        static_assert(sizeof(VkDescriptorBufferInfo) == sizeof(DescriptorUpdateEntry));
+        buffer = buffer_;
     }
-    DescriptorUpdateEntry(VkBufferView texel_buffer_) {
-        Set(&texel_buffer_, sizeof(texel_buffer_));
+    DescriptorUpdateEntry(VkBufferView texel_buffer_) noexcept {
+        raw_words[0] = std::bit_cast<u64>(texel_buffer_);
+        raw_words[1] = 0;
+        raw_words[2] = 0;
     }
-    DescriptorUpdateEntry(DescriptorAddress address_) {
-        Set(&address_, offsetof(DescriptorAddress, format) + sizeof(VkFormat));
+    DescriptorUpdateEntry(DescriptorAddress address_) noexcept {
+        static_assert(offsetof(DescriptorAddress, format) == 16 && sizeof(VkFormat) == 4);
+        raw_words[0] = address_.address;
+        raw_words[1] = address_.range;
+        raw_words[2] = static_cast<u64>(static_cast<u32>(address_.format));
     }
     std::monostate empty{};
     VkDescriptorImageInfo image;
     VkDescriptorBufferInfo buffer;
     VkBufferView texel_buffer;
     DescriptorAddress address;
-
-private:
-    void Set(const void* value, size_t bytes) noexcept {
-        std::memset(static_cast<void*>(this), 0, sizeof(*this));
-        std::memcpy(static_cast<void*>(this), value, bytes);
-    }
+    u64 raw_words[3];
 };
 
 /// docs/draw-path-plan.md 26 (PD-1b, item 4): a cursor of its own over the entries a draw acquired, for the side that does not
@@ -125,7 +131,21 @@ public:
 
     void TickFrame();
     void Acquire(Scheduler& scheduler, size_t required_entries = 0,
-                 bool use_descriptor_buffer_ = false);
+                 bool use_descriptor_buffer_ = false) {
+        VideoCommon::DrawSides::SharedWrite(VideoCommon::DrawSides::Site::QueueAcquire);
+        use_descriptor_buffer = supports_descriptor_buffer && use_descriptor_buffer_;
+        static constexpr size_t DEFAULT_REQUIRED_ENTRIES = 0x400;
+        const size_t reserve = required_entries > 0 ? required_entries : DEFAULT_REQUIRED_ENTRIES;
+        DEBUG_ASSERT_MSG(reserve < frame_payload_size, "Descriptor reservation {} >= frame capacity {}",
+                         reserve, frame_payload_size);
+        const size_t used = static_cast<size_t>(payload_cursor - payload_start);
+        if (used + reserve >= frame_payload_size) [[unlikely]] {
+            AcquireSlow(scheduler, used, reserve);
+        }
+        draw_start = payload_cursor;
+        draw_reserved = reserve;
+        upload_start = payload_cursor;
+    }
     /// docs/draw-path-plan.md 29.9 (PD2-E4-B2): whether an Acquire of `required_entries` stays inside the frame's slice (no
     /// wait for the worker, no reallocation of the payload posted draws point into).
     [[nodiscard]] bool Fits(size_t required_entries) const noexcept {
@@ -152,8 +172,8 @@ public:
     /// video_core/draw_split.h and tile the pipeline's entries); OffsetInDraw says where it is; EndDrawRanges leaves it
     /// where the legacy order leaves it when every entry of the draw was written, so that the next Acquire starts there.
     void SeekInDraw(size_t offset) noexcept {
-        ASSERT_MSG(offset <= draw_reserved, "Descriptor range offset {} past the {} entries reserved", offset,
-                   draw_reserved);
+        DEBUG_ASSERT_MSG(offset <= draw_reserved, "Descriptor range offset {} past the {} entries reserved", offset,
+                         draw_reserved);
         payload_cursor = draw_start + offset;
     }
     [[nodiscard]] size_t OffsetInDraw() const noexcept {
@@ -162,8 +182,8 @@ public:
     /// A writer of its own at an entry offset inside the entries the last Acquire reserved; the queue's cursor does not move
     /// (docs/draw-path-plan.md 26).
     [[nodiscard]] DescriptorRangeWriter RangeWriter(size_t offset) noexcept {
-        ASSERT_MSG(offset <= draw_reserved, "Descriptor range offset {} past the {} entries reserved", offset,
-                   draw_reserved);
+        DEBUG_ASSERT_MSG(offset <= draw_reserved, "Descriptor range offset {} past the {} entries reserved", offset,
+                         draw_reserved);
         return DescriptorRangeWriter{draw_start, draw_start + offset};
     }
     /// docs/draw-path-plan.md 29 (PD-2 E4b): the first entry of the draw Acquire reserved (a posted draw's texture side writes
@@ -172,7 +192,8 @@ public:
         return draw_start;
     }
     void EndDrawRanges(size_t total) noexcept {
-        ASSERT_MSG(total <= draw_reserved, "Descriptor draw of {} entries past the {} reserved", total, draw_reserved);
+        DEBUG_ASSERT_MSG(total <= draw_reserved, "Descriptor draw of {} entries past the {} reserved", total,
+                         draw_reserved);
         payload_cursor = draw_start + total;
     }
     /// Payload self-check (full statistics level only): the first `count` entries of the draw hold a pattern that no entry
@@ -248,6 +269,8 @@ public:
     }
 
 private:
+    void AcquireSlow(Scheduler& scheduler, size_t used, size_t reserve);
+
     const Device& device;
     size_t frame_payload_size;
     const size_t max_frame_payload_size;

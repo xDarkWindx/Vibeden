@@ -1931,6 +1931,11 @@ struct Counters {
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Consumer::Count)> consumer_freed{};
     /// process, by Consumer: the ledger catches up where the sticky marks go on (each must be 0)
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Consumer::Count)> consumer_disagree{};
+
+    /// Single-writer increment (E only, taken on E by MaybeReport): avoids a LOCK XADD per draw.
+    static void AddSingleWriter(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
+        counter.store(counter.load(std::memory_order_relaxed) + value, std::memory_order_relaxed);
+    }
 };
 inline Counters counters;
 

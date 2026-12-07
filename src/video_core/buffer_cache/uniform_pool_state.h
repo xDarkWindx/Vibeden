@@ -67,6 +67,8 @@ struct UniformPoolState {
     alignas(64) std::array<EntryState, Slots> entries{};
     std::array<u8, NumSets> next_way{};
     UniformPoolPages pages;
+    u64 live_min_page{~u64{0}};
+    u64 live_max_page{0};
     std::array<RootTableEntry, NumRootTables> root_tables{};
     std::unique_ptr<std::array<std::vector<u8>, Slots>> verify_shadows;
 
@@ -213,6 +215,16 @@ struct UniformPoolState {
         }
         // pages.Add updates slot ownership in place (no-op when the replacement stays on the same page span).
         pages.Add(slot, addr, size);
+        if (size != 0) {
+            const u64 first_page = addr >> RenderPages::kPageBits;
+            const u64 last_page = (addr + size - 1) >> RenderPages::kPageBits;
+            if (first_page < live_min_page) {
+                live_min_page = first_page;
+            }
+            if (last_page > live_max_page) {
+                live_max_page = last_page;
+            }
+        }
         next_way[set_idx] = static_cast<u8>((chosen_way + 1) & (Ways - 1));
         return slot;
     }
@@ -252,9 +264,12 @@ struct UniformPoolState {
         if (end <= addr || (pages.Pages() == 0 && !pages.Lost())) {
             return;
         }
-        // Single-page fast reject: ~95% of writes touch pages with no live pooled UBO.
+        // Single-page and bounding-box fast reject: ~95%+ of writes touch pages with no live pooled UBO.
         const u64 first_page = addr >> RenderPages::kPageBits;
         const u64 last_page = (end - 1) >> RenderPages::kPageBits;
+        if (last_page < live_min_page || first_page > live_max_page) [[likely]] {
+            return;
+        }
         if (first_page == last_page && !pages.MayHoldSinglePage(first_page)) [[likely]] {
             return;
         }
@@ -287,6 +302,8 @@ struct UniformPoolState {
             entry.valid = false;
         }
         pages.Clear();
+        live_min_page = ~u64{0};
+        live_max_page = 0;
     }
 
     /// Recomputes a 64-bit page filter mask over the currently live uniform entries so stale
@@ -312,6 +329,8 @@ struct UniformPoolState {
             rt.valid = false;
         }
         pages.Clear();
+        live_min_page = ~u64{0};
+        live_max_page = 0;
     }
 
     void SetShadowBytes(std::size_t slot, std::span<const u8> bytes) {

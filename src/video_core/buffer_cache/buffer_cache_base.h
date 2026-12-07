@@ -612,6 +612,10 @@ public:
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 
     bool InlineMemory(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer);
+    /// Batched inline upload of the same payload to multiple device addresses under one cache lock, one staging
+    /// allocation, and one pre/post copy barrier pair (avoids N locks and N barriers in indirect resets).
+    void InlineMemoryBatch(std::span<const DAddr> dest_addresses, std::span<const u8> inlined_buffer,
+                           bool defer_active, std::vector<u8>& uploaded_flags);
 
     void BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr gpu_addr, u32 size);
 
@@ -1545,7 +1549,8 @@ private:
 
     /// Queues the parts of a GPU write to [addr, addr + size) that are copied back at the next
     /// fence.
-    void QueueDownload(DAddr addr, u64 size, bool revoke_write_keeper = true) {
+    void QueueDownload(DAddr addr, u64 size, bool revoke_write_keeper = true,
+                       bool* out_had_cpu_read_overlap = nullptr) {
         if (size == 0) {
             return;
         }
@@ -1588,7 +1593,10 @@ private:
                 // docs/draw-path-plan.md 32.188 (trap-early): the parts over pages the guest read before are copied back
                 // at the next RecordEarlyDownloads (after the dispatch, or at the frame's end).
                 std::scoped_lock cpu_read_lock{cpu_read_mutex};
-                cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
+                cpu_read_ranges.ForEachInRange(addr, size, [this, out_had_cpu_read_overlap](DAddr start, DAddr end) {
+                    if (out_had_cpu_read_overlap != nullptr) {
+                        *out_had_cpu_read_overlap = true;
+                    }
                     AddToLot(VideoCommon::DownloadLots::Kind::Early, start, end - start);
                     VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Early); // EDEN_LOT_CENSUS (SB1)
                 });
@@ -1607,7 +1615,10 @@ private:
             return;
         }
         std::scoped_lock cpu_read_lock{cpu_read_mutex};
-        cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
+        cpu_read_ranges.ForEachInRange(addr, size, [this, out_had_cpu_read_overlap](DAddr start, DAddr end) {
+            if (out_had_cpu_read_overlap != nullptr) {
+                *out_had_cpu_read_overlap = true;
+            }
             AddToLot(VideoCommon::DownloadLots::Kind::Download, start, end - start);
             VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Download); // EDEN_LOT_CENSUS (SB1)
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
@@ -2052,6 +2063,25 @@ private:
         }
     };
     UniformBindGlobalMemo uniform_bind_global_memo{};
+    /// Exact L1D-resident memo for repeated MarkWrittenBuffer calls on the same (device_addr, size) range
+    /// while no GPU-modified bit, read trap, write_keeper Put, cpu_read_ranges addition, or list-page copy
+    /// changed in between. 64 * 32 B = 2 KiB.
+    struct WrittenMarkMemoEntry {
+        DAddr addr{};
+        u64 epoch{};
+        u64 keeper_put_epoch{};
+        u32 size{};
+        u8 had_cpu_read_overlap{};
+        u8 traps_active{};
+        u8 pad[2]{};
+    };
+    static_assert(sizeof(WrittenMarkMemoEntry) == 32);
+    static constexpr size_t WRITTEN_MARK_MEMO_SIZE = 64;
+    std::array<WrittenMarkMemoEntry, WRITTEN_MARK_MEMO_SIZE> written_mark_memo{};
+    std::atomic<u64> written_mark_epoch{1};
+    void InvalidateWrittenMarkMemo() noexcept {
+        written_mark_epoch.fetch_add(1, std::memory_order_release);
+    }
     /// Per-draw vertex-buffer clean-skip state: when no dirty VB flag is set and none of these changed,
     /// all enabled VBs were already touched on this frame_tick and synced at this dirty_gen/binding_epoch.
     const ChannelInfo* vb_clean_channel{};

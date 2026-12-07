@@ -1527,10 +1527,10 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
 
 template <typename Spec>
 bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
-    // XP-3 C2-1: E's half of a posted draw goes straight to the split body's buffer side; the VPRS check reads the
+    // XP-3 C2-1: E's half of a posted draw goes straight to the lean buffer-side path; the VPRS check reads the
     // texture side's engine and is made by the render thread's half of the same draw.
-    if (RenderHalves::phase == RenderHalves::Phase::EHalf && split_body) {
-        return ConfigureSplitImpl<Spec>(is_indexed);
+    if (RenderHalves::phase == RenderHalves::Phase::EHalf && split_body) [[likely]] {
+        return ConfigureEHalf<Spec>(is_indexed);
     }
     if (std::any_of(stage_infos.begin(), stage_infos.end(), [](const auto& info) {
             return info.stores[Shader::IR::Attribute::VprsTableIndex];
@@ -3621,6 +3621,88 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                                                              : guest_descriptor_queue.Generation(),
                          VideoCommon::FeedbackBarrier::DrawWritesDepthStencil(
                              regs.depth_test_enable != 0, regs.depth_write_enabled != 0, regs.stencil_enable != 0));
+}
+
+template <typename Spec>
+bool GraphicsPipeline::ConfigureEHalf(bool is_indexed) {
+    namespace Split = VideoCommon::DrawSplit;
+    using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
+    using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
+    if (VideoCommon::BackStats::SidesProbes() || VideoCommon::CompactTextureStats::Enabled() ||
+        VideoCommon::BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full) ||
+        VideoCommon::BackStats::Probes(BackStatsGroup::Textures, BackStatsLevel::Full)) [[unlikely]] {
+        return ConfigureSplitImpl<Spec>(is_indexed);
+    }
+
+    RenderHalves::Continuation* const continuation = RenderHalves::continuation;
+    guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
+    continuation->descriptor_data = guest_descriptor_queue.UpdateData();
+    continuation->descriptor_generation = guest_descriptor_queue.Generation();
+    continuation->draw_start = guest_descriptor_queue.DrawStart();
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::Setup);
+
+    const auto for_each_stage{[&](auto&& body) LAMBDA_FORCEINLINE {
+        if constexpr (Spec::enabled_stages[0]) {
+            body(size_t{0});
+        }
+        if constexpr (Spec::enabled_stages[1]) {
+            body(size_t{1});
+        }
+        if constexpr (Spec::enabled_stages[2]) {
+            body(size_t{2});
+        }
+        if constexpr (Spec::enabled_stages[3]) {
+            body(size_t{3});
+        }
+        if constexpr (Spec::enabled_stages[4]) {
+            body(size_t{4});
+        }
+    }};
+
+    BufferCacheRuntime::DrawCommandsScope buffer_commands{buffer_cache.runtime};
+    buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
+    for_each_stage([&](size_t stage) {
+        buffer_cache.UnbindGraphicsStorageBuffers(stage);
+        if constexpr (Spec::has_storage_buffers) {
+            size_t ssbo_index{};
+            for (const auto& desc : stage_infos[stage].storage_buffers_descriptors) {
+                DEBUG_ASSERT(desc.count == 1);
+                buffer_cache.BindGraphicsStorageBuffer(stage, ssbo_index, desc.cbuf_index,
+                                                       desc.cbuf_offset, desc.is_written, desc.indirect_offset);
+                ++ssbo_index;
+            }
+        }
+    });
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::StorageBind);
+    for_each_stage([&](size_t stage) { buffer_cache.UnbindGraphicsTextureBuffers(stage); });
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::BindStage);
+    if (maxwell3d->regs.transform_feedback_enabled != 0) [[unlikely]] {
+        scheduler.RequestOutsideRenderPassOperationContext();
+    }
+    const bool geometry{!is_mesh_pipeline};
+    buffer_cache.UpdateGraphicsBuffers(is_indexed && geometry, geometry);
+    if (geometry) {
+        buffer_cache.BindHostGeometryBuffers(is_indexed);
+    }
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::Buffers);
+    buffer_cache.PrepareGraphicsUniforms();
+    for_each_stage([&](size_t stage) {
+        const Split::StageRange& range = descriptor_ranges.stage[stage];
+        guest_descriptor_queue.SeekInDraw(range.buffer_offset);
+        buffer_cache.BindHostStageBuffers(stage, false);
+        VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
+    });
+    guest_descriptor_queue.EndDrawRanges(descriptor_ranges.total);
+    if (buffer_cache.any_buffer_uploaded) {
+        buffer_cache.runtime.PostCopyBarrier();
+        buffer_cache.any_buffer_uploaded = false;
+    }
+    buffer_commands.Detach(continuation->commands.Target());
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::PostConfigure);
+    if (IsBuilt() && !pipeline) [[unlikely]] {
+        return false;
+    }
+    return true;
 }
 
 bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,

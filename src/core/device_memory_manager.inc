@@ -461,19 +461,16 @@ void DeviceMemoryManager<Traits>::WalkBlock(DAddr addr, std::size_t size, auto o
             phys_addr == 0 ? 1 : std::size_t(tracked_entries[page_index].continuity_tracker + 1);
         const std::size_t copy_amount = (std::min)((next_pages << Memory::YUZU_PAGEBITS) - page_offset, remaining_size);
         const auto current_vaddr = u64((page_index << Memory::YUZU_PAGEBITS) + page_offset);
-        SCOPE_EXIT{
-            page_index += next_pages;
-            page_offset = 0;
-            increment(copy_amount);
-            remaining_size -= copy_amount;
-        };
-
-        if (phys_addr == 0) {
+        if (phys_addr == 0) [[unlikely]] {
             on_unmapped(copy_amount, current_vaddr);
-            continue;
+        } else {
+            auto* mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::YUZU_PAGEBITS) + page_offset);
+            on_memory(copy_amount, mem_ptr);
         }
-        auto* mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::YUZU_PAGEBITS) + page_offset);
-        on_memory(copy_amount, mem_ptr);
+        page_index += next_pages;
+        page_offset = 0;
+        increment(copy_amount);
+        remaining_size -= copy_amount;
     }
 }
 

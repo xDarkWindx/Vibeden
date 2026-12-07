@@ -1544,7 +1544,7 @@ struct RasterizerVulkan::PostedDraws {
         // The fast path of every draw: the same targets in the same mapping, all of them named.
         if (settled && rt_marked.Same(memory_id, generation, epoch) && !rt_marking_uncertain && rt_key.Matches(regs)) {
             if (ledger_marks && VideoCommon::BackStats::Enabled()) {
-                VideoCommon::RenderMarks::counters.memo_hits.fetch_add(1, std::memory_order_relaxed);
+                VideoCommon::RenderMarks::Counters::AddSingleWriter(VideoCommon::RenderMarks::counters.memo_hits, 1);
             }
             return;
         }
@@ -1737,8 +1737,8 @@ struct RasterizerVulkan::PostedDraws {
         pools.Note({regs.tex_header.Address(), regs.tex_header.limit, &memory}, generation, packet, mark, release);
         pools.Note({regs.tex_sampler.Address(), linked ? regs.tex_header.limit : regs.tex_sampler.limit, &memory},
                    generation, packet, mark, release);
-        if (ledger_marks) {
-            VideoCommon::RenderMarks::counters.pool_uses.fetch_add(2, std::memory_order_relaxed);
+        if (ledger_marks && VideoCommon::BackStats::Enabled()) {
+            VideoCommon::RenderMarks::Counters::AddSingleWriter(VideoCommon::RenderMarks::counters.pool_uses, 2);
         }
     }
     /// E, before a guarded write through `memory`: the kept pools follow a map change made meanwhile. `posted`: the
@@ -2629,6 +2629,10 @@ bool RasterizerVulkan::TryNx2IndirectReset() {
     std::vector<u64> pointers(count);
     gpu_memory->ReadBlockUnsafe(range->begin, pointers.data(), range->size);
     static constexpr std::array<u32, 5> record{0, 1, 0, 0, 0};
+    std::vector<GPUVAddr> gpu_targets;
+    std::vector<DAddr> dev_targets;
+    gpu_targets.reserve(count);
+    dev_targets.reserve(count);
     for (const u64 pointer : pointers) {
         if (!pointer) {
             continue;
@@ -2645,11 +2649,85 @@ bool RasterizerVulkan::TryNx2IndirectReset() {
             segments[0].second != sizeof(record)) {
             return reject("record crosses a mapping boundary");
         }
+        const auto dev_addr = gpu_memory->GpuToCpuAddress(pointer);
+        if (!dev_addr) {
+            return reject("record not mapped");
+        }
+        gpu_targets.push_back(pointer);
+        dev_targets.push_back(*dev_addr);
     }
     const std::span<const u8> bytes{reinterpret_cast<const u8*>(record.data()), sizeof(record)};
-    for (const u64 pointer : pointers) {
-        if (pointer) {
-            AccelerateInlineToMemory(pointer, bytes.size(), bytes);
+    const auto defer_mode = Core::Policy::Session().inline_upload_defer;
+    const bool defer_active = defer_mode != Core::Policy::InlineUploadDefer::Immediate;
+    const bool defer_all = defer_mode == Core::Policy::InlineUploadDefer::All;
+    const bool compare = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                                        VideoCommon::BackStatsSelection::Level::Full);
+    if (!gpu_targets.empty()) {
+        if (compare || !defer_active) [[unlikely]] {
+            for (const u64 pointer : gpu_targets) {
+                AccelerateInlineToMemory(pointer, bytes.size(), bytes);
+            }
+        } else {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                               VideoCommon::BackStatsSelection::Level::Medium)) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.inline_upload_runs.uploads,
+                                            gpu_targets.size());
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.inline_upload_runs.bytes,
+                                            gpu_targets.size() * bytes.size());
+                if (render_thread_on) {
+                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_caught_up,
+                                                gpu_targets.size());
+                }
+            }
+            VideoCommon::Bw3EnterReenteringConsumer(render_thread && render_thread->OnRender(),
+                                                    [this] { FlushPendingBw3Fallbacks(); });
+            CatchUpCensus::NoteBlit(CatchUpCensus::Blit::InlineToMemory, render_thread_on, render_thread.get(), false);
+            CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
+            const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
+            for (size_t i = 0; i < gpu_targets.size(); ++i) {
+                VideoCommon::RenderPages::NoteStreamWrite(gpu_memory, gpu_targets[i], bytes.size());
+                VideoCommon::BackStats::NoteUnifiedMemoryWrite(dev_targets[i], bytes.size());
+                device_memory.WriteBlockUnsafe(dev_targets[i], bytes.data(), bytes.size());
+            }
+            std::vector<u8> uploaded_flags;
+            {
+                std::unique_lock lock{buffer_cache.mutex};
+                buffer_cache.InlineMemoryBatch(dev_targets, bytes, defer_active, uploaded_flags);
+            }
+            VideoCommon::QuietPages* const seg_tex_quiet =
+                VideoCommon::SessionOwnerQuietPages(VideoCommon::QuietOwner::Texture);
+            const VideoCommon::LiveImagePages* const seg_live_images =
+                VideoCommon::session_page_ledger.LiveImages();
+            std::vector<DAddr> tex_targets;
+            for (size_t i = 0; i < gpu_targets.size(); ++i) {
+                const DAddr seg_device = dev_targets[i];
+                const bool uploaded = uploaded_flags[i] != 0;
+                if (query_cache.HasActiveQueryInRange(seg_device, bytes.size())) [[unlikely]] {
+                    query_cache.InvalidateRegion(seg_device, bytes.size());
+                }
+                if (!uploaded) {
+                    gpu_memory->AccumulateInvalidation(gpu_targets[i], bytes.size());
+                    if (defer_all) {
+                        continue;
+                    }
+                }
+                const bool skip_texture_write =
+                    (seg_tex_quiet != nullptr && seg_tex_quiet->AllQuiet(seg_device, bytes.size())) ||
+                    (seg_live_images != nullptr && !seg_live_images->Any(seg_device, bytes.size()));
+                if (!skip_texture_write) [[unlikely]] {
+                    tex_targets.push_back(seg_device);
+                }
+                if (uploaded) {
+                    pipeline_cache.InvalidateRegion(seg_device, bytes.size());
+                }
+            }
+            if (!tex_targets.empty()) [[unlikely]] {
+                std::scoped_lock lock_texture{texture_cache.mutex};
+                const VideoCommon::RenderThread::CacheLockMark lock_texture_mark;
+                for (const DAddr seg_device : tex_targets) {
+                    texture_cache.WriteMemory(seg_device, bytes.size());
+                }
+            }
         }
     }
     static std::atomic<u32> reported{};
@@ -3740,7 +3818,8 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         return false; // lent: the caller catches R up, which refreshes the budget
     }
     if (!zpass_charged && VideoCommon::BackStats::Enabled()) {
-        VideoCommon::E2SamplesBudget::Counters::Add(VideoCommon::E2SamplesBudget::counters.uncharged_draws, 1);
+        VideoCommon::E2SamplesBudget::Counters::AddSingleWriter(
+            VideoCommon::E2SamplesBudget::counters.uncharged_draws, 1);
     }
     v.synced_at_catchup = false; // PD2-SYNC-DIRTY: the packet carries the view's next move
     // PD2-E4-B3: a caught-up moment before E stamps for this draw (R played every packet, E not preparing yet): the cap
@@ -3887,6 +3966,14 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number, bool force_flu
     buffer_cache.RecordPacketTick(number, scheduler.CurrentTick());
     if (force_flush) {
         pending_early_flush = true;
+    }
+    // Fast-reject before touching SubmitGate when E already posted a later packet (monotone: once > number, never == number).
+    if (render_thread->PostedPublished() != number) [[likely]] {
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::RenderView::CheckCounters::AddSingleWriter(VideoCommon::RenderView::checks.flushes_held, 1);
+        }
+        ++draw_counter;
+        return;
     }
     // Only with nothing posted after this packet (their stamped ticks would complete before their commands are recorded)
     // and E not preparing one (the gate); otherwise held, counted, and a later packet or a catch-up entry submits.

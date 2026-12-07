@@ -20,7 +20,7 @@ namespace Common {
 class SpinRecursiveMutex {
 public:
     void lock() {
-        const std::thread::id self = std::this_thread::get_id();
+        const std::uint32_t self = CurrentThreadToken();
         if (owner.load(std::memory_order_relaxed) == self) {
             ++depth;
             return;
@@ -35,7 +35,7 @@ public:
     }
 
     [[nodiscard]] bool try_lock() {
-        const std::thread::id self = std::this_thread::get_id();
+        const std::uint32_t self = CurrentThreadToken();
         if (owner.load(std::memory_order_relaxed) == self) {
             ++depth;
             return true;
@@ -54,7 +54,7 @@ public:
         if (--depth != 0) {
             return;
         }
-        owner.store(std::thread::id{}, std::memory_order_relaxed);
+        owner.store(0, std::memory_order_relaxed);
         if (state.exchange(0, std::memory_order_seq_cst) == 2) {
             state.notify_one();
         }
@@ -62,6 +62,18 @@ public:
 
 private:
     static constexpr int SpinCount = 1024;
+
+    // Zero-initialized TLS token avoids MSVC's std::this_thread::get_id() -> _Thrd_id -> GetCurrentThreadId DLL hops.
+    [[nodiscard]] static std::uint32_t CurrentThreadToken() noexcept {
+        if (tls_token == 0) [[unlikely]] {
+            std::uint32_t id = next_token.fetch_add(1, std::memory_order_relaxed);
+            if (id == 0) {
+                id = next_token.fetch_add(1, std::memory_order_relaxed);
+            }
+            tls_token = id;
+        }
+        return tls_token;
+    }
 
     static void Pause() noexcept {
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
@@ -87,8 +99,11 @@ private:
         }
     }
 
+    static inline std::atomic<std::uint32_t> next_token{1};
+    static inline thread_local std::uint32_t tls_token{0};
+
     std::atomic<std::uint32_t> state{0}; ///< 0 free, 1 held, 2 held with sleepers
-    std::atomic<std::thread::id> owner{};
+    std::atomic<std::uint32_t> owner{0};
     std::uint32_t depth{};
 };
 

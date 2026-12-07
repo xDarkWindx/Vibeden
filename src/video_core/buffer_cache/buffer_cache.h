@@ -199,6 +199,7 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
     // Ensure the first slot is used for the null buffer
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
+    InvalidateWrittenMarkMemo();
     inline_buffer_id = NULL_BUFFER_ID;
 #ifdef YUZU_LEGACY
     immediately_free = (Settings::values.vram_usage_mode.GetValue() == Settings::VramUsageMode::Aggressive);
@@ -483,6 +484,7 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool engine_write)
     if (was_gpu) {
         ClearDownload(device_addr, size);
         gpu_modified_ranges.Subtract(device_addr, size);
+        InvalidateWrittenMarkMemo();
     }
     if (engine_write && WrittenTrackedEnabled() && !was_gpu && !memory_tracker.IsRegionGpuModified(device_addr, size)) {
         // Engine write to non-GPU-modified pages: mark CPU-dirty while keeping host write-protection armed so
@@ -1098,6 +1100,7 @@ u64 BufferCache<P>::CollectReadCopies(DAddr device_addr, u64 size, ReadCopies& o
             gpu_modified_ranges.ForEachInRange(device_addr_out, range_size, add_download);
             ClearDownload(device_addr_out, range_size, VideoCommon::LotCensus::ClearSite::CollectReadCopies);
             gpu_modified_ranges.Subtract(device_addr_out, range_size);
+            InvalidateWrittenMarkMemo();
         });
     });
     return copied_bytes;
@@ -1223,6 +1226,9 @@ u64 BufferCache<P>::LandReadCopiesGuarded(ReadCopies& copies) {
         const DAddr copy_device_addr = slot_buffers[entry.buffer_id].CpuAddr() + entry.copy.src_offset;
         ClearDownload(copy_device_addr, entry.copy.size, VideoCommon::LotCensus::ClearSite::CollectReadCopies);
         gpu_modified_ranges.Subtract(copy_device_addr, entry.copy.size);
+    }
+    if (!copies.copies.empty()) {
+        InvalidateWrittenMarkMemo();
     }
     return groups;
 }
@@ -1566,6 +1572,7 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
                 },
                 [&](DAddr addr, u64 length) {
                     gpu_modified_ranges.Subtract(addr, length);
+                    InvalidateWrittenMarkMemo();
                     if (entry.early) {
                         // docs/draw-path-plan.md 32.188: in guest memory as the GPU has them, until a write takes them.
                         early_landed.Add(addr, length);
@@ -1816,6 +1823,7 @@ void BufferCache<P>::LandReadDownloadBatch(std::span<VideoCommon::ReadDownloads:
                 },
                 [&](std::size_t index, DAddr addr, u64 length) {
                     gpu_modified_ranges.Subtract(addr, length);
+                    InvalidateWrittenMarkMemo();
                     if (entries[index].early) {
                         // docs/draw-path-plan.md 32.188: in guest memory as the GPU has them, until a write takes them.
                         early_landed.Add(addr, length);
@@ -2106,6 +2114,7 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
     }
     // The core keeps the area and skips later reads inside: the next GPU write there must arm the pages again.
     read_trapped_ranges.Forget(area.start_address, area.end_address - area.start_address);
+    InvalidateWrittenMarkMemo();
     if (!area.preemtive) {
         const DAddr begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
         const DAddr end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
@@ -2208,6 +2217,7 @@ bool BufferCache<P>::DMACopyDevice(DAddr cpu_src_address, DAddr cpu_dest_address
     gpu_modified_ranges.ForEachInRange(cpu_src_address, amount, mirror);
     // This subtraction in this order is important for overlapping copies.
     gpu_modified_ranges.Subtract(cpu_dest_address, amount);
+    InvalidateWrittenMarkMemo();
     const bool has_new_downloads = tmp_intervals.size() != 0;
     if (!tmp_intervals.empty()) {
         // docs/draw-path-plan.md 20.1: pages that become GPU-modified stop being quiet (WriteMemory over them does work);
@@ -2287,6 +2297,7 @@ bool BufferCache<P>::DMAClearDevice(DAddr cpu_dst_address, u64 amount, u32 value
 
     ClearDownload(cpu_dst_address, size, VideoCommon::LotCensus::ClearSite::DMAClearDevice);
     gpu_modified_ranges.Subtract(cpu_dst_address, size);
+    InvalidateWrittenMarkMemo();
 
     const BufferId buffer = FindBuffer(cpu_dst_address, static_cast<u32>(size), false);
     Buffer& dest_buffer = slot_buffers[buffer];
@@ -2334,6 +2345,7 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
         NoteUniformWrite(device_addr, size);
         ClearDownload(device_addr, size, VideoCommon::LotCensus::ClearSite::DiscardWrite);
         gpu_modified_ranges.Subtract(device_addr, size);
+        InvalidateWrittenMarkMemo();
         // LW-2 (32.42): counted with the GPU writes that are not producers (no kind of its own).
         NoteListPageBufferMutation(device_addr, size, VideoCommon::ListPageCopies::MutationKind::Draw);
         break;
@@ -2975,6 +2987,7 @@ void BufferCache<P>::PopAsyncBuffers() {
             // docs/critical-path-study.md 10.159 SB2-B2: the bytes the GPU wrote again since the commit keep their mark.
             const u64 kept = fence_rewrites.Landed(start, end, [&](DAddr lower, DAddr upper) {
                 gpu_modified_ranges.Subtract(lower, upper - lower);
+                InvalidateWrittenMarkMemo();
             });
             if (kept != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                           VideoCommon::BackStatsSelection::Level::Medium)) {
@@ -3001,6 +3014,7 @@ void BufferCache<P>::NoteCpuRead(DAddr addr, size_t size) {
                                    [&](DAddr start, DAddr end) { covered += end - start; });
     if (covered < size) {
         cpu_read_ranges.Add(addr, size);
+        InvalidateWrittenMarkMemo();
     }
     const DAddr begin = Common::AlignDown(addr, Core::DEVICE_PAGESIZE);
     const DAddr end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
@@ -3568,6 +3582,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
 
                 TouchBuffer(buffer, binding.buffer_id);
                 PublishUniformKeepPages(device_addr, size);
+                if (IsRegionGpuModified(device_addr, size)) [[unlikely]] {
+                    // Misaligned fast UBO over a GPU-modified range can insert into UniformPool; ensure the
+                    // next MarkWrittenBuffer invalidates UniformPool rather than hitting WrittenMarkMemo.
+                    InvalidateWrittenMarkMemo();
+                }
                 std::optional<std::size_t> inserted_slot;
                 const auto upload = runtime.CopyPooledUniform(device_addr, size, &inserted_slot);
                 if (shadow_mode) {
@@ -3806,40 +3825,80 @@ void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, b
             binding.segment_written = written;
             return;
         }
-        if (valid_count == 2 && !any_written) {
-            // Fast path for 2 read-only storage bindings that do not overlap in GPU VA: skips
-            // GroupStorageRanges sorting/vector setup and resolves each binding via single_seg_memo.
-            size_t second_valid = first_valid + 1;
-            while (second_valid < bindings.size() &&
-                   (bindings[second_valid].first->gpu_addr == 0 || bindings[second_valid].first->size == 0)) {
-                ++second_valid;
+        if (valid_count >= 2 && valid_count <= 4) {
+            // Fast path for 2..4 storage bindings that are disjoint in GPU VA (and in physical device addr when
+            // any is written): skips GroupStorageRanges sorting/vector setup and resolves via single_seg_memo.
+            std::array<Binding*, 4> valid_b{};
+            std::array<bool, 4> valid_w{};
+            std::array<SingleSegMemoEntry*, 4> valid_e{};
+            std::array<DAddr, 4> valid_dev{};
+            size_t n = 0;
+            for (size_t i = first_valid; i < bindings.size(); ++i) {
+                Binding* const b = bindings[i].first;
+                if (b->gpu_addr != 0 && b->size != 0) {
+                    valid_b[n] = b;
+                    valid_w[n] = bindings[i].second;
+                    ++n;
+                }
             }
-            Binding& b0 = *bindings[first_valid].first;
-            Binding& b1 = *bindings[second_valid].first;
-            const u64 b0_end = b0.gpu_addr + b0.size;
-            const u64 b1_end = b1.gpu_addr + b1.size;
-            if (b0_end <= b1.gpu_addr || b1_end <= b0.gpu_addr) {
-                DAddr dev0 = 0, dev1 = 0;
-                SingleSegMemoEntry* e0 = nullptr;
-                SingleSegMemoEntry* e1 = nullptr;
-                if (try_single_seg_hit(b0.gpu_addr, b0.size, dev0, e0) &&
-                    try_single_seg_hit(b1.gpu_addr, b1.size, dev1, e1)) {
-                    const auto resolve_hit = [&](Binding& b, SingleSegMemoEntry* e) {
-                        if (can_reuse_buf_id && e->binding_epoch == binding_epoch && e->buffer_id &&
-                            e->device_addr == b.device_addr) {
-                            b.buffer_id = e->buffer_id;
-                            return;
+            bool disjoint_va = true;
+            for (size_t i = 0; i < n && disjoint_va; ++i) {
+                const u64 i_begin = valid_b[i]->gpu_addr;
+                const u64 i_end = i_begin + valid_b[i]->size;
+                for (size_t j = i + 1; j < n; ++j) {
+                    const u64 j_begin = valid_b[j]->gpu_addr;
+                    const u64 j_end = j_begin + valid_b[j]->size;
+                    if (i_begin < j_end && j_begin < i_end) {
+                        disjoint_va = false;
+                        break;
+                    }
+                }
+            }
+            if (disjoint_va) {
+                bool all_hit = true;
+                for (size_t i = 0; i < n; ++i) {
+                    if (!try_single_seg_hit(valid_b[i]->gpu_addr, valid_b[i]->size, valid_dev[i], valid_e[i])) {
+                        all_hit = false;
+                        break;
+                    }
+                }
+                if (all_hit) {
+                    bool alias = false;
+                    if (any_written) {
+                        for (size_t i = 0; i < n && !alias; ++i) {
+                            const u64 i_begin = valid_dev[i];
+                            const u64 i_end = i_begin + valid_b[i]->size;
+                            for (size_t j = i + 1; j < n; ++j) {
+                                if (!valid_w[i] && !valid_w[j]) {
+                                    continue;
+                                }
+                                const u64 j_begin = valid_dev[j];
+                                const u64 j_end = j_begin + valid_b[j]->size;
+                                if (i_begin < j_end && j_begin < i_end) {
+                                    alias = true;
+                                    break;
+                                }
+                            }
                         }
-                        const BufferId id = FindBuffer(b.device_addr, b.size, false);
-                        b.buffer_id = id;
-                        if (can_reuse_buf_id && id && e->device_addr == b.device_addr) {
-                            e->binding_epoch = binding_epoch;
-                            e->buffer_id = id;
+                    }
+                    if (!alias) {
+                        for (size_t i = 0; i < n; ++i) {
+                            Binding& b = *valid_b[i];
+                            SingleSegMemoEntry* const e = valid_e[i];
+                            if (can_reuse_buf_id && e->binding_epoch == binding_epoch && e->buffer_id &&
+                                e->device_addr == b.device_addr) {
+                                b.buffer_id = e->buffer_id;
+                                continue;
+                            }
+                            const BufferId id = FindBuffer(b.device_addr, b.size, false);
+                            b.buffer_id = id;
+                            if (can_reuse_buf_id && id && e->device_addr == b.device_addr) {
+                                e->binding_epoch = binding_epoch;
+                                e->buffer_id = id;
+                            }
                         }
-                    };
-                    resolve_hit(b0, e0);
-                    resolve_hit(b1, e1);
-                    return;
+                        return;
+                    }
                 }
             }
         }
@@ -4447,6 +4506,10 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
             UpdateVertexBuffers();
             UpdateTransformFeedbackBuffers();
         }
+        bool use_grouped_storage = false;
+        if constexpr (requires { runtime.UseGroupedStorage(); }) {
+            use_grouped_storage = runtime.UseGroupedStorage();
+        }
         u32 any_storage = 0;
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             if (channel_state->enabled_uniform_buffer_masks[stage] != 0) {
@@ -4454,7 +4517,9 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
             }
             if (channel_state->enabled_storage_buffers[stage] != 0) {
                 any_storage |= channel_state->enabled_storage_buffers[stage];
-                UpdateStorageBuffers(stage);
+                if (!use_grouped_storage) {
+                    UpdateStorageBuffers(stage);
+                }
             }
             if (channel_state->enabled_texture_buffers[stage] != 0) {
                 UpdateTextureBuffers(stage);
@@ -4464,12 +4529,14 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
             UpdateDrawIndirect();
         }
         if constexpr (requires { runtime.UseGroupedStorage(); }) {
-            if (any_storage != 0 && runtime.UseGroupedStorage()) {
+            if (any_storage != 0 && use_grouped_storage) {
                 std::vector<std::pair<Binding*, bool>>& bindings = grouped_bindings;
                 bindings.clear();
                 for (size_t stage = 0; stage < NUM_STAGES; ++stage)
                     ForEachEnabledBit(channel_state->enabled_storage_buffers[stage], [&](u32 index) {
-                        bindings.emplace_back(&channel_state->storage_buffers[stage][index],
+                        Binding& binding = channel_state->storage_buffers[stage][index];
+                        binding.buffer_id = NULL_BUFFER_ID;
+                        bindings.emplace_back(&binding,
                             ((channel_state->written_storage_buffers[stage] >> index) & 1) != 0);
                     });
                 PrepareGroupedStorage(bindings, graphics_segments);
@@ -4880,7 +4947,6 @@ void BufferCache<P>::UpdateComputeTextureBuffers() {
 
 template <class P>
 void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u32 size, bool needs_sync) {
-    NoteUniformWrite(device_addr, size);
     if constexpr (!IS_OPENGL) {
         if (needs_sync) {
             Buffer& buffer = slot_buffers[buffer_id];
@@ -4888,6 +4954,66 @@ void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u3
         }
     }
     VideoCommon::CmdDiag::Producer(device_addr, size, "storage-binding", false);
+
+    // Exact L1D-resident memo for repeated draw writes to the same (device_addr, size) range: skips
+    // redundant 2048-page walks in UniformPool, write_keeper, memory_tracker, quiet_pages, gpu_modified_ranges,
+    // ArmReadTraps, gpu_written_registry, and list_page_copies when nothing invalidated the range since.
+    const bool split_full = VideoCommon::BackStats::Probes(
+        VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Full);
+    const bool traps_active = read_traps_policy && ReadTrapsActive();
+    const bool memo_eligible = size != 0 && !list_copy_producer && !split_full &&
+                               (traps_active || !AsyncBufferDownloads()) &&
+                               async_downloads.Empty() &&
+                               !(read_back_async && !read_downloads.Empty()) &&
+                               !(read_back_early && !early_landed.Empty());
+    const u64 cur_epoch = memo_eligible ? written_mark_epoch.load(std::memory_order_acquire) : 0;
+    const u64 cur_put_epoch = (memo_eligible && write_keeper) ? write_keeper->PutEpoch() : 0;
+    const size_t memo_slot = static_cast<size_t>(((device_addr >> 12) ^ (device_addr >> 18) ^ (size >> 12)) &
+                                                 (WRITTEN_MARK_MEMO_SIZE - 1));
+    if (memo_eligible) [[likely]] {
+        const WrittenMarkMemoEntry& entry = written_mark_memo[memo_slot];
+        if (entry.addr == device_addr && entry.size == size && entry.epoch == cur_epoch &&
+            entry.keeper_put_epoch == cur_put_epoch &&
+            entry.traps_active == static_cast<u8>(traps_active)) [[likely]] {
+            if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+                if (side_copy_mode != 0) {
+                    const u64 pkt = VideoCommon::RenderPages::preparing_packet;
+                    write_tick_ring[write_tick_head & (kWriteTickSlots - 1)] = WriteTickEntry{
+                        .begin = device_addr,
+                        .end = device_addr + size,
+                        .tick = pkt == 0 ? runtime.CurrentTick() : u64{0},
+                        .packet = pkt,
+                    };
+                    ++write_tick_head;
+                }
+            }
+            if (entry.had_cpu_read_overlap != 0) [[unlikely]] {
+                if (traps_active) {
+                    if (read_back_early) {
+                        std::scoped_lock cpu_read_lock{cpu_read_mutex};
+                        cpu_read_ranges.ForEachInRange(device_addr, size, [this](DAddr start, DAddr end) {
+                            AddToLot(VideoCommon::DownloadLots::Kind::Early, start, end - start);
+                            VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Early);
+                        });
+                    }
+                } else {
+                    std::scoped_lock cpu_read_lock{cpu_read_mutex};
+                    cpu_read_ranges.ForEachInRange(device_addr, size, [this](DAddr start, DAddr end) {
+                        AddToLot(VideoCommon::DownloadLots::Kind::Download, start, end - start);
+                        VideoCommon::LotCensus::NoteAdd(VideoCommon::LotCensus::Lot::Download);
+                        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                           VideoCommon::BackStatsSelection::Level::Medium)) {
+                            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes,
+                                                        end - start);
+                        }
+                    });
+                }
+            }
+            return;
+        }
+    }
+
+    NoteUniformWrite(device_addr, size);
     if (write_keeper && write_keeper->Revoke(device_addr, size) != 0) [[unlikely]] {
         // BW3: a guest core claimed a page between SynchronizeBuffer and MarkWrittenBuffer;
         // upload folded CPU bytes and clear CPU/Untracked before marking GPU-modified so
@@ -4902,12 +5028,23 @@ void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u3
     }
     gpu_modified_ranges.Add(device_addr, size);
     // write_keeper->Revoke(device_addr, size) already ran above; avoid a second 2048-page scan inside QueueDownload.
-    QueueDownload(device_addr, size, false);
+    bool had_cpu_read_overlap = false;
+    QueueDownload(device_addr, size, false, &had_cpu_read_overlap);
     NoteGpuWrite(device_addr, size);
     // LW-2 (32.42): a compute dispatch's or a DMA's write is a producer (its copy follows); a draw's is not.
     NoteListPageBufferMutation(device_addr, size,
                                list_copy_producer ? VideoCommon::ListPageCopies::MutationKind::ProducerCopy
                                                   : VideoCommon::ListPageCopies::MutationKind::Draw);
+    if (memo_eligible) {
+        written_mark_memo[memo_slot] = WrittenMarkMemoEntry{
+            .addr = device_addr,
+            .epoch = written_mark_epoch.load(std::memory_order_acquire),
+            .keeper_put_epoch = write_keeper ? write_keeper->PutEpoch() : 0,
+            .size = size,
+            .had_cpu_read_overlap = static_cast<u8>(had_cpu_read_overlap ? 1 : 0),
+            .traps_active = static_cast<u8>(traps_active ? 1 : 0),
+        };
+    }
 }
 
 template <class P>
@@ -4945,6 +5082,7 @@ void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {
     if (!BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Full) || !gpu_written_registry.MeetsListPages(device_addr, size)) {
         if (gpu_written_registry.RetireCpuWrite(device_addr, size).removed) {
             VideoCommon::GpuWrittenList::NoteCpuOverwrite();
+            InvalidateWrittenMarkMemo();
         }
         return;
     }
@@ -4956,6 +5094,7 @@ void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {
     BackStats::Add(lists.retire_removed, retired.removed ? 1 : 0);
     if (retired.removed) {
         VideoCommon::GpuWrittenList::NoteCpuOverwrite();
+        InvalidateWrittenMarkMemo();
     }
 }
 
@@ -5001,9 +5140,12 @@ u32 BufferCache<P>::RegisterGpuWrittenListPages(std::span<const VideoCommon::Gpu
     }
     // The pages become list pages (the CPU reuse counter, the retirement of 15.36 and the indicators).
     const auto pages = gpu_written_registry.RegisterListPages(chunks);
-    if (pages.new_pages != 0 && VideoCommon::BackStats::Enabled()) {
-        VideoCommon::BackStats::shared.gpu_lists.known_pages.store(gpu_written_registry.KnownListPages(),
-                                                                  std::memory_order_relaxed);
+    if (pages.new_pages != 0) {
+        InvalidateWrittenMarkMemo();
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::shared.gpu_lists.known_pages.store(gpu_written_registry.KnownListPages(),
+                                                                      std::memory_order_relaxed);
+        }
     }
     return pages.new_pages;
 }
@@ -5304,6 +5446,7 @@ bool BufferCache<P>::RecordListedPageCopies() {
             recorded.push_back(copy);
         }
         // Read after every copy is recorded: the chunk the producer flushes next holds them all.
+        InvalidateWrittenMarkMemo();
         const u64 tick = runtime.CurrentTick();
         u64 kept = 0;
         for (Recorded& copy : recorded) {
@@ -5845,6 +5988,7 @@ struct BufferCache<P>::UploadEnv {
 
     void SubtractGpuModified(DAddr dest_address, size_t copy_size) {
         cache.gpu_modified_ranges.Subtract(dest_address, copy_size);
+        cache.InvalidateWrittenMarkMemo();
     }
 
     Buffer& FindBuffer(DAddr dest_address, u32 copy_size) {
@@ -5892,6 +6036,136 @@ bool BufferCache<P>::InlineMemory(DAddr dest_address, size_t copy_size,
     NoteGuestWrite(dest_address, copy_size);
 
     return true;
+}
+
+template <class P>
+void BufferCache<P>::InlineMemoryBatch(std::span<const DAddr> dest_addresses, std::span<const u8> inlined_buffer,
+                                       bool defer_active, std::vector<u8>& uploaded_flags) {
+    const size_t count = dest_addresses.size();
+    const size_t copy_size = inlined_buffer.size();
+    uploaded_flags.assign(count, 0);
+    if (count == 0 || copy_size == 0) {
+        return;
+    }
+    if constexpr (!USE_MEMORY_MAPS) {
+        for (size_t i = 0; i < count; ++i) {
+            const bool uploaded = InlineMemory(dest_addresses[i], copy_size, inlined_buffer);
+            uploaded_flags[i] = static_cast<u8>(uploaded ? 1 : 0);
+            if (!uploaded) {
+                if (!defer_active) {
+                    WriteMemory(dest_addresses[i], copy_size, true);
+                } else {
+                    NoteUniformWrite(dest_addresses[i], copy_size);
+                }
+            }
+        }
+        return;
+    } else {
+        std::vector<DAddr> gpu_targets;
+        gpu_targets.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            const DAddr dest_address = dest_addresses[i];
+            const bool is_dirty = IsRegionRegistered(dest_address, copy_size);
+            if (!is_dirty) {
+                if (!defer_active) {
+                    WriteMemory(dest_address, copy_size, true);
+                } else {
+                    NoteUniformWrite(dest_address, copy_size);
+                }
+                continue;
+            }
+            const DAddr aligned_start = Common::AlignDown(dest_address, DEVICE_PAGESIZE);
+            const DAddr aligned_end = Common::AlignUp(dest_address + copy_size, DEVICE_PAGESIZE);
+            if (!IsRegionGpuModified(aligned_start, aligned_end - aligned_start)) {
+                if (!defer_active) {
+                    WriteMemory(dest_address, copy_size, true);
+                } else {
+                    NoteUniformWrite(dest_address, copy_size);
+                }
+                continue;
+            }
+            uploaded_flags[i] = 1;
+            NoteListPageBufferMutation(dest_address, copy_size, VideoCommon::ListPageCopies::MutationKind::Inline);
+            if (read_back_async && !read_downloads.Empty()) [[unlikely]] {
+                const u64 replaced = read_downloads.Replaced(dest_address, copy_size);
+                if (replaced != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                                    VideoCommon::BackStatsSelection::Level::Medium)) {
+                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_replaced_bytes, replaced);
+                }
+            }
+            if (VideoCommon::ListDiag::BlkcmpPending(dest_address, copy_size) != nullptr) [[unlikely]] {
+                BlkcmpCapture(dest_address, copy_size, inlined_buffer);
+            }
+            ClearDownload(dest_address, copy_size, VideoCommon::LotCensus::ClearSite::InlineMemory);
+            gpu_modified_ranges.Subtract(dest_address, copy_size);
+            const BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size), false);
+            SynchronizeBuffer(slot_buffers[buffer_id], dest_address, static_cast<u32>(copy_size));
+            gpu_targets.push_back(dest_address);
+        }
+        if (gpu_targets.empty()) {
+            return;
+        }
+        InvalidateWrittenMarkMemo();
+
+        // Re-resolve BufferIds after all FindBuffer calls have settled so buffer merges never leave stale IDs.
+        struct BatchCopy {
+            BufferId buffer_id;
+            u64 dst_offset;
+        };
+        std::vector<BatchCopy> resolved;
+        resolved.reserve(gpu_targets.size());
+        for (const DAddr dest_address : gpu_targets) {
+            const BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size), false);
+            const Buffer& buffer = slot_buffers[buffer_id];
+            resolved.push_back({buffer_id, buffer.Offset(dest_address)});
+        }
+        std::sort(resolved.begin(), resolved.end(), [](const BatchCopy& a, const BatchCopy& b) {
+            return a.buffer_id.index != b.buffer_id.index ? a.buffer_id.index < b.buffer_id.index
+                                                          : a.dst_offset < b.dst_offset;
+        });
+
+        auto upload_staging = runtime.UploadStagingBuffer(copy_size);
+        std::memcpy(upload_staging.mapped_span.data(), inlined_buffer.data(), copy_size);
+        runtime.PreCopyBarrier();
+        std::vector<BufferCopy> group_copies;
+        for (size_t first = 0; first < resolved.size();) {
+            const BufferId bid = resolved[first].buffer_id;
+            Buffer& buffer = slot_buffers[bid];
+            group_copies.clear();
+            u64 last_end = 0;
+            bool has_last = false;
+            size_t end = first;
+            while (end < resolved.size() && resolved[end].buffer_id == bid) {
+                const u64 dst_off = resolved[end].dst_offset;
+                if (has_last && dst_off == last_end - copy_size) {
+                    ++end; // exact duplicate target: skip
+                    continue;
+                }
+                if (has_last && dst_off < last_end) {
+                    // Rare overlapping destination: flush current batch first so VkBufferCopy regions stay disjoint.
+                    runtime.CopyBuffer(buffer, upload_staging.buffer, group_copies, false, false);
+                    group_copies.clear();
+                }
+                group_copies.push_back(BufferCopy{
+                    .src_offset = upload_staging.offset,
+                    .dst_offset = dst_off,
+                    .size = copy_size,
+                });
+                buffer.MarkUsage(dst_off, copy_size);
+                last_end = dst_off + copy_size;
+                has_last = true;
+                ++end;
+            }
+            if (!group_copies.empty()) {
+                runtime.CopyBuffer(buffer, upload_staging.buffer, group_copies, false, false);
+            }
+            first = end;
+        }
+        runtime.PostCopyBarrier();
+        for (const DAddr dest_address : gpu_targets) {
+            NoteGuestWrite(dest_address, copy_size);
+        }
+    }
 }
 
 template <class P>
@@ -6010,6 +6284,7 @@ u64 BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 
             gpu_modified_ranges.ForEachInRange(device_addr_out, range_size, add_download);
             ClearDownload(device_addr_out, range_size, VideoCommon::LotCensus::ClearSite::DownloadBufferMemory);
             gpu_modified_ranges.Subtract(device_addr_out, range_size);
+            InvalidateWrittenMarkMemo();
         });
     if (total_size_bytes == 0) {
         return 0;

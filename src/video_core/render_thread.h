@@ -96,19 +96,39 @@ public:
     /// Producer: false when full.
     [[nodiscard]] bool TryPush(const Packet& packet) {
         const std::uint64_t at = tail.load(std::memory_order_relaxed);
-        if (at - head.load(std::memory_order_acquire) == Capacity) {
-            return false;
+        if (at - cached_head == Capacity) {
+            cached_head = head.load(std::memory_order_acquire);
+            if (at - cached_head == Capacity) {
+                return false;
+            }
         }
         slots[at & (Capacity - 1)] = packet;
         // Sequentially consistent: the store half of the waker's side of Dekker (the producer then loads R's sleep flag).
         tail.store(at + 1, std::memory_order_seq_cst);
         return true;
     }
+    /// Producer: release-only push for Channel::Push, which immediately publishes `posted_published` with seq_cst
+    /// (paired with R's WaitForPacket checking `posted_published` with seq_cst). Saves one XCHG per packet.
+    [[nodiscard]] bool TryPushRelease(const Packet& packet) {
+        const std::uint64_t at = tail.load(std::memory_order_relaxed);
+        if (at - cached_head == Capacity) {
+            cached_head = head.load(std::memory_order_acquire);
+            if (at - cached_head == Capacity) {
+                return false;
+            }
+        }
+        slots[at & (Capacity - 1)] = packet;
+        tail.store(at + 1, std::memory_order_release);
+        return true;
+    }
     /// Consumer: false when empty.
     [[nodiscard]] bool TryPop(Packet& out) {
         const std::uint64_t at = head.load(std::memory_order_relaxed);
-        if (at == tail.load(std::memory_order_acquire)) {
-            return false;
+        if (at == cached_tail) {
+            cached_tail = tail.load(std::memory_order_acquire);
+            if (at == cached_tail) {
+                return false;
+            }
         }
         out = slots[at & (Capacity - 1)];
         head.store(at + 1, std::memory_order_release);
@@ -117,6 +137,16 @@ public:
     /// Producer: packets in the ring (the consumer may be taking one).
     [[nodiscard]] std::uint64_t Size() const {
         return tail.load(std::memory_order_relaxed) - head.load(std::memory_order_acquire);
+    }
+    /// Producer: conservative upper bound without touching R's `head` cache line; refreshes `cached_head` only when
+    /// the upper bound exceeds `threshold`.
+    [[nodiscard]] std::uint64_t SizeIfAbove(std::uint64_t threshold) {
+        const std::uint64_t cur_tail = tail.load(std::memory_order_relaxed);
+        if (cur_tail - cached_head <= threshold) [[likely]] {
+            return 0;
+        }
+        cached_head = head.load(std::memory_order_acquire);
+        return cur_tail - cached_head;
     }
     /// Consumer: whether the producer published a packet not taken yet (sequentially consistent: R's sleep check).
     [[nodiscard]] bool HasPacket() const {
@@ -133,7 +163,9 @@ public:
 private:
     std::array<Packet, Capacity> slots{};
     alignas(64) std::atomic<std::uint64_t> head{0};
+    std::uint64_t cached_tail{0}; ///< consumer-private shadow of tail
     alignas(64) std::atomic<std::uint64_t> tail{0};
+    std::uint64_t cached_head{0}; ///< producer-private shadow of head
 };
 
 /// The counters of the "Render thread" line. Relaxed atomics: E and R both write them (E2 serializes them anyway).
@@ -532,22 +564,23 @@ private:
     std::uint64_t Push(void (*function)(void*), void* argument) {
         const std::uint64_t number = ++next_number;
         const Packet packet{number, function, argument, timed_packets ? clock() : 0};
-        if (!ring.TryPush(packet)) {
+        if (!ring.TryPushRelease(packet)) [[unlikely]] {
             // Full (only with Post): wait for R to take one.
             Detail::Add(counters.ring_full, 1);
             do {
                 Park(number - Capacity);
-            } while (!ring.TryPush(packet));
+            } while (!ring.TryPushRelease(packet));
         }
+        // The ledger's image retire pairs this publication with its epoch before sampling the last post;
+        // it also serves as the seq_cst store half of Dekker's wakeup (WaitForPacket reads it with seq_cst).
+        posted_published.store(number, std::memory_order_seq_cst);
+        WakeRender();
         if (clock != nullptr) {
-            const std::uint64_t size = ring.Size();
             std::uint64_t seen = counters.high_water.load(std::memory_order_relaxed);
+            const std::uint64_t size = ring.SizeIfAbove(seen);
             while (size > seen && !counters.high_water.compare_exchange_weak(seen, size, std::memory_order_relaxed)) {
             }
         }
-        // The ledger's image retire pairs this publication with its epoch before sampling the last post.
-        posted_published.store(number, std::memory_order_seq_cst);
-        WakeRender();
         return number;
     }
 
@@ -697,7 +730,9 @@ private:
         Common::ThreadBudget::SpinEnd(spin);
         r_sleeping.store(true, std::memory_order_seq_cst);
         const std::uint32_t seen = r_wake.load(std::memory_order_seq_cst);
-        if (!ring.HasPacket() && !stopping.load(std::memory_order_seq_cst)) {
+        // Check posted_published (seq_cst) as the load half of Dekker paired with Push's posted_published.store(seq_cst).
+        if (ring.HeadRelaxed() == posted_published.load(std::memory_order_seq_cst) && !ring.HasPacket() &&
+            !stopping.load(std::memory_order_seq_cst)) {
             if (clock != nullptr) {
                 Detail::Add(counters.r_slept, 1);
             }
@@ -819,7 +854,7 @@ public:
     }
     /// E, after the post (the render thread knows the packet from then on).
     void EndPrepare() {
-        preparing.store(false, std::memory_order_seq_cst);
+        preparing.store(false, std::memory_order_release);
     }
     [[nodiscard]] bool Preparing() const {
         return preparing.load(std::memory_order_seq_cst);
@@ -828,18 +863,19 @@ public:
     [[nodiscard]] bool TryBeginSubmit() {
         submitting.store(true, std::memory_order_seq_cst);
         if (preparing.load(std::memory_order_seq_cst)) {
-            submitting.store(false, std::memory_order_seq_cst);
+            submitting.store(false, std::memory_order_release);
             return false;
         }
         return true;
     }
     void EndSubmit() {
-        submitting.store(false, std::memory_order_seq_cst);
+        submitting.store(false, std::memory_order_release);
     }
 
 private:
-    std::atomic<bool> preparing{false};
-    std::atomic<bool> submitting{false};
+    // Separate cache lines: E writes `preparing` on every posted draw and R writes `submitting` at catch-up flushes.
+    alignas(64) std::atomic<bool> preparing{false};
+    alignas(64) std::atomic<bool> submitting{false};
 };
 
 /// PD2-E4-B2 (third round): which cache locks the calling thread holds, kept at every site that takes the buffer or texture
@@ -949,6 +985,9 @@ public:
     /// after seeing R played everything, R only inside a packet, so they never overlap; a spin flag still serializes the
     /// ring in case they do (counted nowhere: it only orders two stores).
     void Publish(std::uint64_t current) {
+        if (current <= cap.load(std::memory_order_acquire)) [[likely]] {
+            return;
+        }
         while (writing.test_and_set(std::memory_order_acquire)) {
         }
         const std::uint64_t newest = cap.load(std::memory_order_relaxed);

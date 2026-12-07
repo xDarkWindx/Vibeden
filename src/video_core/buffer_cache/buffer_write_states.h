@@ -535,6 +535,7 @@ public:
                 const State state = classify(context, page << BufferWriteStates::PageBits);
                 if (state != State::Ask && states->Put(page, state)) {
                     ++(state == State::Clean ? counters.put_clean : counters.put_quiet);
+                    ++put_epoch;
                 }
             }
         }
@@ -588,6 +589,9 @@ public:
     [[nodiscard]] std::size_t CandidateRuns() const noexcept {
         return candidates.size();
     }
+    [[nodiscard]] std::uint64_t PutEpoch() const noexcept {
+        return put_epoch;
+    }
 
 private:
     struct PageRun {
@@ -613,6 +617,7 @@ private:
     std::vector<PageRun> candidates; ///< this take's pages to classify (runs may overlap; Put only moves an ask page)
     Counters counters{};
     std::uint64_t folded_epoch{};
+    std::uint64_t put_epoch{};
 };
 
 // ---------------------------------------------------------------------------------------------------------------------

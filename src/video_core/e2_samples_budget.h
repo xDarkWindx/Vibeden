@@ -78,6 +78,10 @@ struct Counters {
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
         counter.fetch_add(value, std::memory_order_relaxed);
     }
+    /// Single-writer increment (E only, taken on E by MaybeReport): avoids a LOCK XADD per draw.
+    static void AddSingleWriter(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
+        counter.store(counter.load(std::memory_order_relaxed) + value, std::memory_order_relaxed);
+    }
     [[nodiscard]] Snapshot Take() noexcept {
         const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
         Snapshot s;
