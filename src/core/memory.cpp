@@ -1494,7 +1494,7 @@ struct Memory::Impl {
                 if (can_store_memo && alias_count == 1 &&
                     ((address + size - 1) >> memo_grain_shift) == (address >> memo_grain_shift)) {
                     const u64 grain_key = address >> memo_grain_shift;
-                    const CoreStoreMemo& memo = store_memos[core];
+                    const CoreStoreMemo& memo = store_memos[core][grain_key & (kStoreMemoSlots - 1)];
                     if (memo.grain_key == grain_key &&
                         memo.gather_epoch == gpu_dirty_managers[core].GatherEpoch() &&
                         memo.mirror_epoch == mirror->UnmarkEpoch() &&
@@ -1627,8 +1627,9 @@ struct Memory::Impl {
             if (can_store_memo && alias_count == 1 && collect_count == 1 && mirror_answered &&
                 ((first_collect_addr + size - 1) >> memo_grain_shift) == (first_collect_addr >> memo_grain_shift) &&
                 !mirror->HasAnyListed()) {
-                store_memos[core] = CoreStoreMemo{
-                    .grain_key = first_collect_addr >> memo_grain_shift,
+                const u64 grain_key = first_collect_addr >> memo_grain_shift;
+                store_memos[core][grain_key & (kStoreMemoSlots - 1)] = CoreStoreMemo{
+                    .grain_key = grain_key,
                     .gather_epoch = memo_gather_epoch,
                     .landing_epoch = memo_landing_epoch,
                     .mirror_epoch = memo_mirror_epoch,
@@ -1738,15 +1739,21 @@ struct Memory::Impl {
             return words->GetAndFault(index);
         }
     };
-    struct alignas(64) CoreStoreMemo {
+    struct CoreStoreMemo {
         u64 grain_key{~u64{0}};
         u64 gather_epoch{};
         u64 landing_epoch{};
         u64 mirror_epoch{};
     };
+    static constexpr size_t kStoreMemoSlots = 8;
+    struct alignas(64) CoreStoreMemoTable {
+        std::array<CoreStoreMemo, kStoreMemoSlots> slots{};
+        CoreStoreMemo& operator[](size_t i) noexcept { return slots[i]; }
+        const CoreStoreMemo& operator[](size_t i) const noexcept { return slots[i]; }
+    };
     ReadTraps::PageMap<TrapWords> read_trap_pages;
     std::array<GPUDirtyState, Core::Hardware::NUM_CPU_CORES + 1> rasterizer_write_areas{};
-    std::array<CoreStoreMemo, Core::Hardware::NUM_CPU_CORES> store_memos{};
+    std::array<CoreStoreMemoTable, Core::Hardware::NUM_CPU_CORES> store_memos{};
     std::array<Common::ScratchBuffer<u32>, Core::Hardware::NUM_CPU_CORES> scratch_buffers{};
     std::span<Core::GPUDirtyMemoryManager> gpu_dirty_managers;
     std::mutex sys_core_guard;
