@@ -44,8 +44,33 @@ Agente rodando localmente no PC Windows do usuário para compilar/executar parti
      (`MainWindowHandle == 0`), garantindo que `vibeden.ps1 run` salve o log/CSV.
 - **A/B válido:** braços alternados (`A, B, A, B...`) no mesmo dia e no mesmo perfil (`medio`), descartando a 1ª
   partida de build novo quando compilar shaders.
+- **Ruído esperado do FE:** a praça do FE varia `~1–2 FPS` (`~25–30` draws/quadro) conforme o deslocamento dos NPCs
+  entre execuções; sempre comparar junto `draws per frame` e `back busy per draw`.
 
-## 3. O que devolver
+## 3. Operacional: ambiente Windows e ferramentas
+
+- **Compilador e build:** compilar sempre com MSVC (`vibeden.ps1 build` + `vibeden.ps1 deploy`); `clang-cl.exe` não está
+  instalado nesta máquina (`-Clang` indisponível). Existe `-Pgo Generate/Use`, mas nunca misture PGO com build padrão
+  numa mesma comparação A/B sem declarar explicitamente.
+- **PowerShell 5.1:** sem `&&` nem `||` (encadeie com `;` e cheque `$LASTEXITCODE`); usar `python` (não `python3`) e
+  `git grep` em vez de `Select-String -Recurse`.
+- **Árvore de build (`E:\GitRepos\Vibeden`):** nunca rodar `git stash` nem `git reset --hard` lá (há diffs locais
+  intencionais pré-existentes, como `vk_present_manager.cpp` e scripts auxiliares); sincronize apenas com `git fetch` +
+  `git merge --ff-only`.
+- **Variáveis de ambiente (`EDEN_*` / `EDEN_POLICY`):** `vibeden.ps1 run` limpa o ambiente externo antes de abrir o
+  emulador — passe chaves **sempre dentro de `-Profile`** (`-Profile 'medio EDEN_POLICY=... KEY=VAL'`), conferindo
+  depois no log (`[Policy] effective` e linhas de anúncio).
+- **GPU ociosa antes de medir:** conferir `nvidia-smi --query-gpu=utilization.gpu,utilization.memory,clocks.gr,power.draw
+  --format=csv,noheader` (`utilization.gpu < 10%`). Qualquer outro jogo ou carga gráfica em `P0` invalida a medição.
+  Não rodar compilações, WPR ou amostragem (`sample_prof.py`) durante a janela limpa — profiling suspende threads e deve
+  ir em rodada separada.
+- **Dúvida de hang vs menu:** se uma partida parecer parada ou exceder o tempo esperado, **tire um screenshot via
+  servidor de depuração antes de assumir travamento** (com frequência o jogo apenas ficou no menu).
+- **Testes automatizados (`tests.exe`):** `vibeden.ps1 tests` executa apenas a tag padrão `[policy-pure]`; ao validar
+  mudanças em subsistemas cobertos por outras tags (ex.: `[query-segments]`), execute também o binário
+  `build-tests\bin\tests.exe "[<tag>]"` diretamente.
+
+## 4. O que devolver
 
 - Hash curto impresso por `vibeden.ps1 logs -Push`.
 - Tabela por braço: commit/perfil, janela, quadro mediano, `1% low`, `>40 ms/min`, `draws/frame`, `Threads:` / `Back
