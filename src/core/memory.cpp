@@ -96,6 +96,12 @@ struct Memory::Impl {
         const bool vulkan =
             Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
         const auto& session = Core::Policy::Session();
+        {
+            const char* val = std::getenv("EDEN_STORE_MEMO");
+            store_memo_enabled = val == nullptr || val[0] != '0';
+            LOG_INFO(HW_Memory, "[StoreMemo] EDEN_STORE_MEMO={} (per-core held-grain skip)",
+                     store_memo_enabled ? "on" : "off");
+        }
         read_traps_policy = Core::Policy::NativeReadBackTraps(
             Core::Policy::NativeReadBackOnBackend(session.native_read_back, vulkan));
         buffer_notice_self =
@@ -1447,12 +1453,25 @@ struct Memory::Impl {
         };
         // Guest cores own scratch_buffers[host_thread_id] exclusively (HandleRasterizerDownload runs unlocked);
         // keep service threads (host_thread_id >= NUM_CPU_CORES) off slot 5.
-        static thread_local Common::ScratchBuffer<u32> service_write_scratch;
-        auto& scratch = host_thread_id < scratch_buffers.size() ? scratch_buffers[host_thread_id]
-                                                                : service_write_scratch;
+        Common::ScratchBuffer<u32>* scratch_ptr{};
+        if (host_thread_id < scratch_buffers.size()) [[likely]] {
+            scratch_ptr = &scratch_buffers[host_thread_id];
+        } else {
+            static thread_local Common::ScratchBuffer<u32> service_write_scratch;
+            scratch_ptr = &service_write_scratch;
+        }
+        auto& scratch = *scratch_ptr;
         DAddr first_collect_addr = 0;
         u32 collect_count = 0;
-        boost::container::small_vector<DAddr, 4> extra_collect_addrs;
+        std::array<DAddr, 4> extra_collect_inline{};
+        std::vector<DAddr> extra_collect_overflow;
+        const auto push_extra_collect = [&](DAddr addr) {
+            if (collect_count <= extra_collect_inline.size()) [[likely]] {
+                extra_collect_inline[collect_count - 1] = addr;
+            } else {
+                extra_collect_overflow.push_back(addr);
+            }
+        };
         // Guest CPU cores are never GPUBack/GPUFront/Render, so when held_write_answer=mirror is active on Vulkan
         // without verify/full-held stats we can query session_page_ledger.HeldMirror() directly inlined.
         const bool direct_mirror =
@@ -1462,12 +1481,6 @@ struct Memory::Impl {
                                             VideoCommon::BackStatsSelection::Level::Full);
         VideoCommon::HeldWriteMirror* const mirror =
             direct_mirror ? VideoCommon::session_page_ledger.HeldMirror() : nullptr;
-        static const bool store_memo_enabled = [] {
-            const char* val = std::getenv("EDEN_STORE_MEMO");
-            const bool on = val == nullptr || val[0] != '0';
-            LOG_INFO(HW_Memory, "[StoreMemo] EDEN_STORE_MEMO={} (per-core held-grain skip)", on ? "on" : "off");
-            return on;
-        }();
         const bool can_store_memo =
             store_memo_enabled && direct_mirror && mirror != nullptr && size != 0 &&
             thread_landing_gate.depth == 0 && !VideoCommon::ListDiag::BindingPossible();
@@ -1512,7 +1525,7 @@ struct Memory::Impl {
                     if (collect_count == 0) [[likely]] {
                         first_collect_addr = address;
                     } else {
-                        extra_collect_addrs.push_back(address);
+                        push_extra_collect(address);
                     }
                     ++collect_count;
                     return;
@@ -1571,7 +1584,7 @@ struct Memory::Impl {
             if (collect_count == 0) [[likely]] {
                 first_collect_addr = address;
             } else {
-                extra_collect_addrs.push_back(address);
+                push_extra_collect(address);
             }
             ++collect_count;
         });
@@ -1621,8 +1634,15 @@ struct Memory::Impl {
                 memo_gather_epoch = gpu_dirty_managers[core].GatherEpoch();
             }
             collect_one(first_collect_addr);
-            for (const DAddr address : extra_collect_addrs) {
-                collect_one(address);
+            if (collect_count > 1) [[unlikely]] {
+                const size_t inline_n =
+                    (std::min)(static_cast<size_t>(collect_count - 1), extra_collect_inline.size());
+                for (size_t i = 0; i < inline_n; ++i) {
+                    collect_one(extra_collect_inline[i]);
+                }
+                for (const DAddr address : extra_collect_overflow) {
+                    collect_one(address);
+                }
             }
             if (can_store_memo && alias_count == 1 && collect_count == 1 && mirror_answered &&
                 ((first_collect_addr + size - 1) >> memo_grain_shift) == (first_collect_addr >> memo_grain_shift) &&
@@ -1752,6 +1772,7 @@ struct Memory::Impl {
         const CoreStoreMemo& operator[](size_t i) const noexcept { return slots[i]; }
     };
     ReadTraps::PageMap<TrapWords> read_trap_pages;
+    bool store_memo_enabled{true};
     std::array<GPUDirtyState, Core::Hardware::NUM_CPU_CORES + 1> rasterizer_write_areas{};
     std::array<CoreStoreMemoTable, Core::Hardware::NUM_CPU_CORES> store_memos{};
     std::array<Common::ScratchBuffer<u32>, Core::Hardware::NUM_CPU_CORES> scratch_buffers{};
