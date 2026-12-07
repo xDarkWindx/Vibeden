@@ -160,6 +160,21 @@ public:
     virtual void FlushRegion(DAddr addr, u64 size,
                              VideoCommon::CacheType which = VideoCommon::CacheType::All) = 0;
 
+    enum class NonBlockingQueryRead : u8 {
+        Ready,
+        Pending,
+        Fallback,
+    };
+
+    /// Non-blocking query read check for conditional rendering macros under low GPU accuracy.
+    /// Ready: caches are clean and all overlapping queries are synced in guest memory.
+    /// Pending: texture/buffer caches are clean, but a query report is still pending in R or on GPU.
+    /// Fallback: texture or buffer caches may have uncommitted data (caller must run exact ReadBlock).
+    virtual NonBlockingQueryRead TryFlushQueryReadNonBlocking([[maybe_unused]] DAddr addr,
+                                                              [[maybe_unused]] u64 size) {
+        return NonBlockingQueryRead::Fallback;
+    }
+
     /// Check if the the specified memory area requires flushing to CPU Memory.
     virtual bool MustFlushRegion(DAddr addr, u64 size,
                                  VideoCommon::CacheType which = VideoCommon::CacheType::All) = 0;

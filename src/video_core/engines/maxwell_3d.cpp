@@ -2158,6 +2158,56 @@ void Maxwell3D::RunOnBack(Core::System& system, BackMacroState& back, u32 start,
     }
     const auto result = [&] {
         const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's, as CallMacroMethod's
+        static const bool occlusion_no_stall = [] {
+            const char* const env = std::getenv("EDEN_OCCLUSION_NO_STALL");
+            return env == nullptr || env[0] != '0';
+        }();
+        if (occlusion_no_stall && !verify && back_hle_id == NativeMacroHle::Id::ConditionalRender &&
+            parameters.size() >= 3 && parameters[0] == 0 && !Settings::IsGPULevelHigh() &&
+            rasterizer != nullptr) [[likely]] {
+            const u64 address = (u64{parameters[1] & 0xffU} << 32) | parameters[2];
+            if ((address & 3U) == 0) [[likely]] {
+                if (const auto dev_addr = memory_manager.GpuToCpuAddress(address);
+                    dev_addr && memory_manager.DeviceContiguousSize(address, 24) >= 24) [[likely]] {
+                    using NB = VideoCore::RasterizerInterface::NonBlockingQueryRead;
+                    static u64 nb_ready{}, nb_pending{}, nb_fallback{};
+                    const NB nb = rasterizer->TryFlushQueryReadNonBlocking(*dev_addr, 24);
+                    if (nb == NB::Ready) {
+                        std::array<u32, 6> words{};
+                        memory_manager.ReadBlockUnsafe(address, words.data(), words.size() * sizeof(u32));
+                        ++reads;
+                        words_read += words.size();
+                        const u32 differ = (words[0] ^ words[4]) | (words[1] ^ words[5]);
+                        const bool ok = emit(0x556, differ != 0 ? 1U : 0U);
+                        ++nb_ready;
+                        const u64 total = nb_ready + nb_pending + nb_fallback;
+                        if (total == 10000 || total % 500000 == 0) [[unlikely]] {
+                            LOG_INFO(HW_GPU, "[OcclusionNoStall] ready={} pending={} fallback={}",
+                                     nb_ready, nb_pending, nb_fallback);
+                        }
+                        return TuringMacroInterpreter::Result{
+                            ok, start, parameters.size(),
+                            ok ? std::string_view{} : std::string_view{"unsupported emitted method"}};
+                    }
+                    if (nb == NB::Pending) {
+                        // Matches HostConditionalRenderingCompareValues (!is_gpu_high): an in-flight
+                        // occlusion visibility query renders conservatively instead of sleeping GPUBack
+                        // in WaitForFenceSeq / CatchUpRender.
+                        const bool ok = emit(0x556, 1U);
+                        ++nb_pending;
+                        const u64 total = nb_ready + nb_pending + nb_fallback;
+                        if (total == 10000 || total % 500000 == 0) [[unlikely]] {
+                            LOG_INFO(HW_GPU, "[OcclusionNoStall] ready={} pending={} fallback={}",
+                                     nb_ready, nb_pending, nb_fallback);
+                        }
+                        return TuringMacroInterpreter::Result{
+                            ok, start, parameters.size(),
+                            ok ? std::string_view{} : std::string_view{"unsupported emitted method"}};
+                    }
+                    ++nb_fallback;
+                }
+            }
+        }
         if (back_hle_id != NativeMacroHle::Id::None) [[likely]] {
             static_assert(sizeof(back.interpreter.dram) == NativeMacroHle::DataRamWords * sizeof(u32));
             struct BackHleContext {

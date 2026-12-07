@@ -6542,6 +6542,40 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     }
 }
 
+VideoCore::RasterizerInterface::NonBlockingQueryRead RasterizerVulkan::TryFlushQueryReadNonBlocking(
+    DAddr addr, u64 size) {
+    using Result = VideoCore::RasterizerInterface::NonBlockingQueryRead;
+    if (addr == 0 || size == 0 || exact_query_flush != ExactQueryFlushMode::On) {
+        return Result::Fallback;
+    }
+    if (ExactFlushIsClean(addr, size, VideoCommon::CacheType::All)) {
+        VideoCommon::RenderThread::ThrowIfFatalHalt();
+        return Result::Ready;
+    }
+    if (last_exact_flush_fail == 3) {
+        // Texture & buffer caches are clean and no posted query is pending in R; only an active query
+        // exists in query_cache. Semi-flush ready queries without blocking in WaitForFenceSeq.
+        VideoCommon::RenderThread::ThrowIfFatalHalt();
+        return query_cache.TryFlushRegionNonBlocking(addr, size) ? Result::Ready : Result::Pending;
+    }
+    if (last_exact_flush_fail == 2) {
+        // Texture cache is clean, and R has a pending posted query packet covering [addr, addr + size).
+        // Verify buffer cache is clean before reporting Pending.
+        const bool lists_fed = Core::Policy::Session().gpu_written_lists_cut;
+        bool buf_dirty = false;
+        if (!lists_fed || VideoCommon::SessionGpuWrittenPages().Any(addr, size)) {
+            std::scoped_lock lock{buffer_cache.mutex};
+            const VideoCommon::RenderThread::CacheLockMark lock_mark;
+            buf_dirty = buffer_cache.IsRegionGpuModified(addr, size);
+        }
+        if (!buf_dirty) {
+            VideoCommon::RenderThread::ThrowIfFatalHalt();
+            return Result::Pending;
+        }
+    }
+    return Result::Fallback;
+}
+
 std::optional<VideoCommon::GpuWrittenList::EntryRead> RasterizerVulkan::ReadGpuWrittenList(
     std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted, std::span<u8> out) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);

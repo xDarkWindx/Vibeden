@@ -114,6 +114,22 @@ public:
         }
     }
 
+    /// Non-blocking variant of FlushRegion for low-accuracy occlusion predicates: semi-flushes any
+    /// already-synced queries in [addr, addr + size) and returns true iff no query still requires
+    /// waiting on the host GPU.
+    [[nodiscard]] bool TryFlushRegionNonBlocking(VAddr addr, std::size_t size) {
+        bool pending = false;
+        IterateCache<false>(addr, size, [this, &pending](QueryLocation location) {
+            u64 dirty_seq = 0;
+            u32 dirty_flags = 0;
+            DAddr dirty_addr = 0;
+            if (SemiFlushQueryDirtyWithSeq(location, dirty_seq, dirty_flags, dirty_addr)) {
+                pending = true;
+            }
+        });
+        return !pending;
+    }
+
     static u64 BuildMask(std::span<const QueryType> types) {
         u64 mask = 0;
         for (auto query_type : types) {
