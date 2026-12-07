@@ -903,6 +903,25 @@ inline void Bw3DrainPhase2B(PendingBufferPhase2B& phase2b, UncachePageFn&& uncac
     }
 }
 
+/// Batched variant of Bw3DrainPhase2B: delivers all claimed pages in one span so callers can coalesce
+/// contiguous 4 KiB pages into a single UpdatePagesCachedBatch call.
+template <class UncachePagesFn, class ApplyFallbacksLockedFn>
+inline void Bw3DrainPhase2BBatched(PendingBufferPhase2B& phase2b, UncachePagesFn&& uncache_pages,
+                                   ApplyFallbacksLockedFn&& apply_fallbacks_locked) {
+    if (phase2b.Empty()) {
+        return;
+    }
+    const std::uint32_t claimed_count = phase2b.claimed_count;
+    const std::uint32_t fallback_count = phase2b.fallback_count;
+    phase2b.Clear();
+    if (claimed_count != 0) {
+        uncache_pages(std::span<const std::uint64_t>{phase2b.claimed_pages.data(), claimed_count});
+    }
+    if (fallback_count != 0) {
+        apply_fallbacks_locked(std::span<const Bw3Range>{phase2b.fallback_ranges.data(), fallback_count});
+    }
+}
+
 /// GPUBack (Thread E) same-list fallback consumer tracking (10.238, 10.240, 10.243).
 struct Bw3ConsumerState {
     std::atomic<std::uint64_t> applied_epoch{0};

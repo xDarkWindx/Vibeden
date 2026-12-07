@@ -7623,12 +7623,37 @@ void RasterizerVulkan::CompleteCPUWrite() {
         device_memory.EndDeferredCachedUpdates();
     };
     if (bw3_self_active) {
-        VideoCommon::Bw3DrainPhase2B(
+        VideoCommon::Bw3DrainPhase2BBatched(
             VideoCommon::ThreadBufferPhase2B(),
-            [this](u64 page) {
-                // Claiming a Clean page skips buffer_cache.OnCPUWrite; notify UniformPool before unprotecting the page.
-                buffer_cache.NoteExternalUniformWrite(page << 12, Core::DEVICE_PAGESIZE);
-                device_memory.UpdatePagesCachedCount(page << 12, Core::DEVICE_PAGESIZE, -1);
+            [this](std::span<const u64> pages) {
+                if (pages.size() == 1) {
+                    const DAddr page_addr = static_cast<DAddr>(pages[0]) << 12;
+                    // Claiming a Clean page skips buffer_cache.OnCPUWrite; notify UniformPool before unprotecting the page.
+                    buffer_cache.NoteExternalUniformWrite(page_addr, Core::DEVICE_PAGESIZE);
+                    device_memory.UpdatePagesCachedCount(page_addr, Core::DEVICE_PAGESIZE, -1);
+                    return;
+                }
+                boost::container::small_vector<u64, 16> sorted(pages.begin(), pages.end());
+                std::sort(sorted.begin(), sorted.end());
+                boost::container::small_vector<std::pair<DAddr, size_t>, 16> runs;
+                u64 run_start = sorted[0];
+                u64 run_len = 1;
+                for (size_t i = 1; i < sorted.size(); ++i) {
+                    if (sorted[i] == run_start + run_len) {
+                        ++run_len;
+                    } else if (sorted[i] > run_start + run_len) {
+                        runs.emplace_back(static_cast<DAddr>(run_start) << 12,
+                                          static_cast<size_t>(run_len) << 12);
+                        run_start = sorted[i];
+                        run_len = 1;
+                    }
+                }
+                runs.emplace_back(static_cast<DAddr>(run_start) << 12,
+                                  static_cast<size_t>(run_len) << 12);
+                for (const auto& [addr, sz] : runs) {
+                    buffer_cache.NoteExternalUniformWrite(addr, sz);
+                }
+                device_memory.UpdatePagesCachedBatch(runs, -1);
             },
             [this](std::span<const VideoCommon::Bw3Range> fallbacks) {
                 VideoCommon::DeferredPageCaching deferred;
@@ -8803,6 +8828,7 @@ std::optional<bool> RasterizerVulkan::TryPostedBufferOp(VideoCommon::RenderView:
         return on;
     }();
     const VideoCommon::LiveImagePages* const live_images = VideoCommon::session_page_ledger.LiveImages();
+    const VideoCommon::PendingPositions* const pending_pos = VideoCommon::session_page_ledger.Pending();
     const bool inline_via_sticky_guard =
         inline_upload && posted_inline_sticky && render_marks != VideoCommon::RenderMarks::Mode::Ledger &&
         live_images != nullptr;
@@ -8863,8 +8889,13 @@ std::optional<bool> RasterizerVulkan::TryPostedBufferOp(VideoCommon::RenderView:
             // moved meanwhile). Idle: R had nothing to play and the guard read no page.
             const RV::BufferOpDeviceRange& tested = range == RV::BufferOpRange::Source ? *source_range : *dest_range;
             if (inline_via_sticky_guard) {
-                if (live_images->Any(tested.address, tested.size) ||
-                    posted_draws->marks.AnyImage(tested.address, tested.size) ||
+                const bool has_image =
+                    pending_pos != nullptr
+                        ? VideoCommon::RenderMarks::LedgerImage(*live_images, *pending_pos, tested.address, tested.size,
+                                                                render_thread->Played())
+                        : (live_images->Any(tested.address, tested.size) ||
+                           posted_draws->marks.AnyImage(tested.address, tested.size));
+                if (has_image ||
                     query_cache.HasActiveQueryInRange(tested.address, tested.size) ||
                     (exact_query_flush != ExactQueryFlushMode::Off
                          ? posted_draws->posted_queries.HasPending(tested.address, tested.size,
