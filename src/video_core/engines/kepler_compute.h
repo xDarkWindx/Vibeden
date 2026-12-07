@@ -265,6 +265,8 @@ public:
     /// SL-5, the back right after an inline upload data word that is `placeholder`: the slot word lands where the word
     /// went (an owed word).
     void LandListWord(u32 placeholder);
+    /// SL-4 + SL-5: notes a deferred LandListWord into the current inline upload range without poisoning all QMDs.
+    void FrontSendOwed(VideoCommon::GpuSplit& split, u32 placeholder);
 
     bool IsNativeMode() const { return native_mode; }
 
@@ -358,8 +360,6 @@ private:
                         Send&& send);
     template <class Send>
     void FrontNoteFlush(VideoCommon::GpuSplit& split, FrontState& state, Send&& send);
-    /// SL-4 + SL-5: notes a deferred LandListWord into the current inline upload range without poisoning all QMDs.
-    void FrontSendOwed(VideoCommon::GpuSplit& split, FrontState& state, u32 placeholder);
     struct FrontQmd;
     FrontQmd& FrontQmdOf(VideoCommon::GpuSplit& split, FrontState& state);
     std::unique_ptr<FrontState> front;

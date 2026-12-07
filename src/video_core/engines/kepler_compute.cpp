@@ -116,12 +116,10 @@ struct ListCallContext {
     LI::SlotTable& slot_table;
     VideoCommon::GpuSplit& split;
     VideoCore::RasterizerInterface* rasterizer;
-    KeplerCompute* engine;
-    void* front_state;
+    EngineInterface* engine;
     std::array<u32, 0x1000>& front_registers;
     std::array<u32, 0x1000>& engine_registers; ///< Written directly once the split stopped
     const EmitFunc& emit;
-    void (*send_owed)(KeplerCompute*, VideoCommon::GpuSplit&, void*, u32);
 
     void Emit(u32 method, u32 value) const {
         emit(method, value);
@@ -146,7 +144,7 @@ struct ListCallContext {
     }
     void SendOwed(u32 placeholder) const {
         // Right after the data word's write in the ring: the back flushed the word already (DefersPartialFlush).
-        send_owed(engine, split, front_state, placeholder);
+        static_cast<KeplerCompute*>(engine)->FrontSendOwed(split, placeholder);
     }
 };
 
@@ -970,13 +968,13 @@ KeplerCompute::FrontQmd& KeplerCompute::FrontQmdOf(VideoCommon::GpuSplit& split,
     return q;
 }
 
-void KeplerCompute::FrontSendOwed(VideoCommon::GpuSplit& split, FrontState& fs, u32 placeholder) {
+void KeplerCompute::FrontSendOwed(VideoCommon::GpuSplit& split, u32 placeholder) {
     const auto land = [this, placeholder] { LandListWord(placeholder); };
     if (!split.AllReleaseNotes()) {
         split.DeferUnranged(land);
         return;
     }
-    FrontQmd& q = FrontQmdOf(split, fs);
+    FrontQmd& q = FrontQmdOf(split, Front(split));
     auto& view = *q.view;
     if (FrontQmdGapFixEnabled()) {
         const auto ranges = split.ExternalQmdRanges();
@@ -1476,15 +1474,9 @@ bool KeplerCompute::FrontRunCarried(VideoCommon::GpuSplit& split, FrontState& fs
                                   split,
                                   rasterizer,
                                   this,
-                                  &fs,
                                   fs.registers,
                                   native_registers,
-                                  emit,
-                                  [](KeplerCompute* compute, VideoCommon::GpuSplit& s, void* state,
-                                     u32 placeholder) {
-                                      compute->FrontSendOwed(
-                                          s, *static_cast<FrontState*>(state), placeholder);
-                                  }};
+                                  emit};
     bool concretized{};
     LI::ReadBack reason{};
     if (list_front->Run(context, concretized, reason)) {
