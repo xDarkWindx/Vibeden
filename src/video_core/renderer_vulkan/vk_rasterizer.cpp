@@ -1125,6 +1125,8 @@ struct RasterizerVulkan::SpeculativeHandleTableCache {
     struct Entry {
         std::vector<u8> bytes;
         u32 stable_streak{};
+        u32 poison_count{};
+        u32 recover_streak{};
         u64 last_used{};
         bool poisoned{};
     };
@@ -1150,6 +1152,7 @@ struct RasterizerVulkan::SpeculativeHandleTableCache {
     u64 verified_matches{};
     u64 mismatches{};
     u64 poisoned_count{};
+    u64 recovered_count{};
     u64 last_logged_total{};
 };
 
@@ -4374,9 +4377,9 @@ void RasterizerVulkan::ClearSpeculativeHandleTables() {
     if (cache.speculated != 0 || cache.sync_reads != 0 || cache.mismatches != 0) {
         LOG_INFO(Render_Vulkan,
                  "[SpeculativeHandles] shutdown: speculated={} sync={} verified={} mismatches={} "
-                 "poisoned={} pending={} entries={}",
+                 "poisoned={} recovered={} pending={} entries={}",
                  cache.speculated, cache.sync_reads, cache.verified_matches, cache.mismatches,
-                 cache.poisoned_count, cache.pending.size(), cache.entries.size());
+                 cache.poisoned_count, cache.recovered_count, cache.pending.size(), cache.entries.size());
     }
     for (auto& p : cache.pending) {
         buffer_cache.runtime.FreeDeferredStagingBuffer(p.slice);
@@ -4421,8 +4424,10 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
                     auto& entry = cache.entries[reg.key];
                     entry.bytes.assign(actual.begin(), actual.end());
                     entry.stable_streak = 0;
+                    entry.recover_streak = 0;
                     if (!entry.poisoned) {
                         entry.poisoned = true;
+                        ++entry.poison_count;
                         ++cache.poisoned_count;
                     }
                     if (cache.mismatches <= 8 || std::has_single_bit(cache.mismatches)) {
@@ -4523,9 +4528,10 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
                 } else {
                     auto& entry = it->second;
                     entry.last_used = seq;
+                    const bool same = entry.bytes.size() == actual.size() &&
+                                      std::memcmp(entry.bytes.data(), actual.data(), actual.size()) == 0;
                     if (!entry.poisoned) {
-                        if (entry.bytes.size() == actual.size() &&
-                            std::memcmp(entry.bytes.data(), actual.data(), actual.size()) == 0) {
+                        if (same) {
                             if (entry.stable_streak < 1000) {
                                 ++entry.stable_streak;
                             }
@@ -4533,6 +4539,30 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
                             entry.bytes.assign(actual.begin(), actual.end());
                             entry.stable_streak = 1;
                         }
+                    } else if (same) {
+                        // Exponential-backoff recovery (16 -> 32 -> 64 -> 128 -> 256 identical sync reads)
+                        // so a one-time scene-load change does not force permanent per-frame GPU waits.
+                        const u32 shift = entry.poison_count > 1 ? (std::min)(entry.poison_count - 1, 4U) : 0U;
+                        const u32 target = 16U << shift;
+                        if (++entry.recover_streak >= target) {
+                            entry.poisoned = false;
+                            entry.recover_streak = 0;
+                            entry.stable_streak = RequiredStableStreak;
+                            if (cache.poisoned_count > 0) {
+                                --cache.poisoned_count;
+                            }
+                            ++cache.recovered_count;
+                            if (cache.recovered_count <= 16 || std::has_single_bit(cache.recovered_count)) {
+                                LOG_INFO(Render_Vulkan,
+                                         "[SpeculativeHandles] recovered source={} offset={:#x} size={} "
+                                         "after {} identical reads (poison_count={} recovered={})",
+                                         fmt::ptr(key.source), key.source_offset, key.size, target,
+                                         entry.poison_count, cache.recovered_count);
+                            }
+                        }
+                    } else {
+                        entry.bytes.assign(actual.begin(), actual.end());
+                        entry.recover_streak = 0;
                     }
                 }
             }
@@ -4549,9 +4579,9 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
             cache.last_logged_total = total;
             LOG_INFO(Render_Vulkan,
                      "[SpeculativeHandles] speculated={} sync={} verified={} mismatches={} "
-                     "poisoned={} pending={} entries={}",
+                     "poisoned={} recovered={} pending={} entries={}",
                      cache.speculated, cache.sync_reads, cache.verified_matches, cache.mismatches,
-                     cache.poisoned_count, cache.pending.size(), cache.entries.size());
+                     cache.poisoned_count, cache.recovered_count, cache.pending.size(), cache.entries.size());
         }
     }
 }
