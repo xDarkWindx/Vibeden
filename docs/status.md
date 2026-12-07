@@ -4,7 +4,7 @@ Painel único de estado. **Sobrescreva no lugar**; concluiu → tira. O históri
 Tarefas abertas entre sessões que precisem de desenho/parecer ficam em `docs/tasks/<item>.md` (apagar com `git rm` ao
 fechar).
 
-Atualizado: 2026-12-05 · `main` em `3bc71689`
+Atualizado: 2026-12-07 · `main` em `3bc71689`
 
 ---
 
@@ -23,6 +23,7 @@ médias somadas e desserialização.
 | Prioridade | Item | Estado / próximo passo | Com quem |
 | --- | --- | --- | --- |
 | **1** | **Pós-desserialização (`GR-D1`, `BW3`, `T2` e caminho rápido de escrita)** | Promovidos a padrão no `dev` (`guest_read_protection=owner`, `cpu_write_buffer_notice=self`, `cpu_write_texture_notice=map`) com `GR-D1` corrigido, aviso de `UniformPool` na fase 2B do `BW3` e `HeldWriteMirror` inlined sem `LOCK OR`; validado no Ocarina (`28,1 ms`, `>40 ms 0/min`, `1% low 27,0 FPS`) e FE (`30,6 ms`, `>50 ms 0/min`) | Concluído no `dev` |
+| **1b** | **`feedback_barrier=written` (novo padrão no `dev`)** | Draw que amostra o depth ligado não encerra mais o render pass se o passo não gravou depth/stencil (~36k fins/s no Ocarina). A/B `medio` mesmo build: Ocarina `always` 40,4 → `written` 48,3–49,3 FPS (`>40 ms` 142 → 3–17/min, `1% low` 20,9 → 24–31); FE 44,7 (neutro). Agora `GPUBack` e thread do jogo ~19 ms/quadro cada: próximo alvo | Planejador / Windows |
 | **2** | **Ocarina: recuperar ~5 ms do `macro_query_reads=exact`** | P1 já padrão; falta otimizar além de P1 (em investigação) | Planejador |
 | **3** | **Temas Qt (`ui/temas-v1` integrado ao `dev`)** | Validar visual/A-B no Windows; próximo item `4.1b` (tela do buscador) após `--scrape-metadata` | Windows / Planejador |
 | **4** | **Ocarina em `gpu_accuracy=High` sem grama/galhos** | Defeito visual relatado sem triagem (precisa build, log e comparação contra `Low`/Fritchii) | Windows |
@@ -36,7 +37,7 @@ médias somadas e desserialização.
   - `guest_read_protection=owner`, `cpu_write_buffer_notice=self` (com aviso de `UniformPool` na fase 2B e isolamento `alignas(64)`) e `cpu_write_texture_notice=map` promovidos a padrão.
   - Otimizações de caminho quente (`WrittenWords` + `ViewFeed::FillStages`, `UniformPool` 32 B + drenagem 1×/draw + preservação em `SyncOperation`/WFI/compute, `CaptureHandles` rápido + `ExactFlushComparedBytes=256`, `GetGuestCounterTicks` sem divisão 64-bit, `HeldWriteMirror` inlined sem `LOCK OR` + `GPUDirtyMemoryManager` `alignas(64)`).
   - Resultados limpos no `medio`: **Ocarina** `28,1 ms` mediana / `28,4 ms` média (`35,2 FPS`, `>40 ms 0/min`, `1% low 27,0 FPS`, `9,9 us/draw`); **FE** `30,6 ms` mediana / `31,0 ms` média (`32,2 FPS`, `>50 ms 0/min`, `1% low 23,3 FPS`, `6,5 us/draw`).
-- **A/B devidos antes do `main`:** Bananza e Pokopia na nova base; P1 (`exact_query_flush` / `payload_query_on_engine`), P2 (`e2_samples_budget=e2-2`), W1 (`wfi_guest_sync=carry`), B1 (`posted_blit=on`), `inline_upload_defer=caches`.
+- **A/B devidos antes do `main`:** Bananza e Pokopia na nova base; P1 (`exact_query_flush` / `payload_query_on_engine`), P2 (`e2_samples_budget=e2-2`), W1 (`wfi_guest_sync=carry`), B1 (`posted_blit=on`), `inline_upload_defer=caches`, `feedback_barrier=written`.
 - **Temas Qt (`932cc2f`):** conferência visual/funcional (Estúdio, Sala, Vitrine, Launcher, EmuAmp, overlay, temas externos, `--scrape-metadata`) + A/B de suspensão e overlay contra build anterior (orçamento ≤ 3%).
 
 ---

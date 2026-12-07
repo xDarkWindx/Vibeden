@@ -145,6 +145,11 @@ Se o ambiente real (Windows/MSVC/jogo) estiver disponível, prefira validação 
   - `EDEN_NX2_DEBUG_SERVER=<host>:<porta>`, `EDEN_NX2_DEBUG_DIR=<pasta>` — servidor de depuração.
   - `EDEN_LIST_DIAG=pop,blk[,blkcmp]|cmd` — coerência de escritas seguradas / listas GPU (`blkcmp` faz `Finish`).
   - `EDEN_QUERY_SEGMENT_VALUES=1`, `EDEN_TEXTURE_TABLE_STATS=1`, `EDEN_DIAG_DELAY_{RENDER,BACK,FENCE}_US=N`.
+  - `EDEN_GPU_TIME=1` — tempo de dispositivo por envio (timestamps): `[GpuTime]` (ocupação, buracos, dentro/fora de
+    render pass) e `[GpuTimeArea]` (top 10 áreas) a cada 2 s. Interferência: 2 timestamps por render pass + 2 por
+    envio; acima de ~2.500 envios/s descarta envios (contados) e subestima (`vk_scheduler.cpp`).
+  - `EDEN_RP_BREAKS=1` — quem encerra render passes: top 16 pilhas a cada 4 s em `[RpBreaks]` (endereço do marcador
+    para simbolizar contra o exe). Interferência: `RtlCaptureStackBackTrace` + trava por fim de passo.
 - **Experimentos descartáveis ativos hoje (`AGENTS.md` 4.1, desligados por padrão):**
   - `EDEN_CAPTURE_FAST=1`, `EDEN_UBO_GPU_PAGE_FILTER=1`, `EDEN_CONSUMED_EARLY=1`, `EDEN_IDLE_SUBMIT_US=N`,
     `EDEN_VOLATILE_PAGES=1`, `EDEN_LIST_DRAW_FRONT=1`, `EDEN_EARLY_LAND_FIRST=1`, `EDEN_KEEP_PAGE_FILTER=1`,
