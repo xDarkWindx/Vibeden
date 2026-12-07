@@ -880,12 +880,69 @@ void Scheduler::EndPendingOperations() {
     EndRenderPass();
 }
 
+namespace {
+// EDEN_RP_BREAKS=1 (diagnostic experiment, off by default; interference: a stack capture and a locked map update at each end
+// of an open render pass, on the recording thread): who ends render passes, by call stack, logged every 4 s as [RpBreaks]
+// with absolute return addresses and the address of RpBreaksMarker (symbolize offline against the PDB).
+extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long, unsigned long, void**,
+                                                                                    unsigned long*);
+__declspec(noinline) void RpBreaksMarker() {}
+
+void NoteRenderPassBreak() {
+    static const bool on = [] {
+        const char* const v = std::getenv("EDEN_RP_BREAKS");
+        const bool enabled = v != nullptr && v[0] == '1';
+        LOG_INFO(Render_Vulkan, "[RpBreaks] EDEN_RP_BREAKS={} (experiment, diagnostic), marker {}", enabled ? 1 : 0,
+                 reinterpret_cast<const void*>(&RpBreaksMarker));
+        return enabled;
+    }();
+    if (!on) {
+        return;
+    }
+    constexpr unsigned long DEPTH = 7;
+    struct Entry {
+        u64 count;
+        std::array<void*, DEPTH> frames;
+    };
+    static std::mutex mutex;
+    static std::map<unsigned long, Entry> stacks;
+    static auto window = std::chrono::steady_clock::now();
+    std::array<void*, DEPTH> frames{};
+    unsigned long hash = 0;
+    RtlCaptureStackBackTrace(2, DEPTH, frames.data(), &hash);
+    std::scoped_lock lock{mutex};
+    auto& entry = stacks[hash];
+    ++entry.count;
+    entry.frames = frames;
+    const auto now = std::chrono::steady_clock::now();
+    const double seconds = std::chrono::duration<double>(now - window).count();
+    if (seconds < 4.0) {
+        return;
+    }
+    std::vector<const Entry*> sorted;
+    for (const auto& [key, value] : stacks) {
+        sorted.push_back(&value);
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const Entry* l, const Entry* r) { return l->count > r->count; });
+    for (std::size_t i = 0; i < sorted.size() && i < 16; ++i) {
+        std::string text;
+        for (void* frame : sorted[i]->frames) {
+            text += fmt::format(" {}", frame);
+        }
+        LOG_INFO(Render_Vulkan, "[RpBreaks] {:.0f}/s:{}", sorted[i]->count / seconds, text);
+    }
+    stacks.clear();
+    window = now;
+}
+} // namespace
+
 void Scheduler::EndRenderPass()
     {
         RealizeDeferredClear();
         if (!state.renderpass) {
             return;
         }
+        NoteRenderPassBreak();
 
         // Posted WFIs require TFB to be inactive and have no access to its streamer on R.
         if (!VideoCommon::RenderView::PostedWfiScope::Active()) {
