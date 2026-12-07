@@ -590,7 +590,9 @@ private:
     struct GpuTimeProbe;
     std::unique_ptr<GpuTimeProbe> gpu_time;
     void GpuTimeOpen();
-    void GpuTimeClose(u64 signal_value);
+    void GpuTimeClose(vk::CommandBuffer cmdbuf);
+    void GpuTimeSubmitted(u64 signal_value);
+    static void GpuTimeMark(GpuTimeProbe* probe, vk::CommandBuffer cmdbuf, bool pass_begin, u32 width, u32 height);
     /// Owned by the worker thread (claimed by the commands it runs, rearmed by AllocateWorkerCommandBuffer, which it also runs; the
     /// first call is in the constructor, before the worker exists).
     VideoCommon::UploadFlow::UploadBeginGate upload_begin_gate;

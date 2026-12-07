@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <bit>
+#include <algorithm>
 #include <map>
 #include <cstdlib>
 #include <chrono>
@@ -58,68 +59,124 @@ void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf,
     last = nullptr;
 }
 
-// EDEN_GPU_TIME=1 (diagnostic experiment, off by default; interference: two timestamps and a query reset per submission, one
-// non-waiting results read per completed submission on the worker). Measures how long the device runs each submission
-// (upload buffer begin to main buffer end) and the device idle gaps between submissions; logged every 2 s as [GpuTime].
+// EDEN_GPU_TIME=1 (diagnostic experiment, off by default; interference: a query reset and a timestamp per mark, marks at each
+// submission's begin and end and at each render pass's begin and end, one non-waiting results read per completed submission
+// on the worker). Measures how long the device runs each submission (upload buffer begin to main buffer end), the idle gaps
+// between submissions, and splits the device time by bottom-of-pipe marks into render passes (by render area) and work
+// outside render passes; logged every 2 s as [GpuTime] and [GpuTimeArea].
 struct Scheduler::GpuTimeProbe {
-    static constexpr u32 SLOTS = 512;
+    static constexpr u32 QUERIES = 32768;
+    static constexpr u32 MAX_MARKS = 512;
+    enum class Kind : u8 { Begin, PassBegin, PassEnd, End };
+    struct Mark {
+        Kind kind;
+        u32 width;
+        u32 height;
+    };
+    struct Pending {
+        u64 tick;
+        u32 first;
+        std::vector<Mark> marks;
+    };
     vk::QueryPool pool;
     double period_ns{1.0};
     u32 next{};
-    u32 current{};
-    struct Pending {
-        u64 tick;
-        u32 slot;
-    };
+    u32 first{};
+    std::vector<Mark> marks;
+    bool full{};
     std::deque<Pending> pending;
+    std::vector<u64> stamps;
     u64 last_end{};
     u64 submits{};
     u64 dropped{};
     double busy_ns{};
     double gap_ns{};
     double max_ns{};
+    double outside_ns{};
+    double pass_ns{};
+    u64 passes{};
     u64 gaps_over_100us{};
+    std::map<u64, std::pair<double, u64>> areas;
     std::chrono::steady_clock::time_point window{std::chrono::steady_clock::now()};
+
+    void Write(vk::CommandBuffer cmdbuf, Kind kind, u32 width, u32 height) {
+        if (full || marks.size() >= MAX_MARKS) {
+            full = true;
+            return;
+        }
+        const u32 query = first + static_cast<u32>(marks.size());
+        cmdbuf.ResetQueryPool(*pool, query, 1);
+        cmdbuf.WriteTimestamp(kind == Kind::Begin ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                              *pool, query);
+        marks.push_back({kind, width, height});
+    }
 };
+
+void Scheduler::GpuTimeMark(GpuTimeProbe* probe, vk::CommandBuffer cmdbuf, bool pass_begin, u32 width, u32 height) {
+    if (probe != nullptr) {
+        probe->Write(cmdbuf, pass_begin ? GpuTimeProbe::Kind::PassBegin : GpuTimeProbe::Kind::PassEnd, width, height);
+    }
+}
 
 void Scheduler::GpuTimeOpen() {
     if (!gpu_time) {
         return;
     }
     auto& probe = *gpu_time;
-    probe.current = probe.next++ % GpuTimeProbe::SLOTS;
-    current_upload_cmdbuf.ResetQueryPool(*probe.pool, probe.current * 2, 2);
-    current_upload_cmdbuf.WriteTimestamp(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, *probe.pool, probe.current * 2);
+    if (probe.next + GpuTimeProbe::MAX_MARKS > GpuTimeProbe::QUERIES) {
+        probe.next = 0;
+    }
+    probe.first = probe.next;
+    probe.next += GpuTimeProbe::MAX_MARKS;
+    probe.marks.clear();
+    probe.full = false;
+    probe.Write(current_upload_cmdbuf, GpuTimeProbe::Kind::Begin, 0, 0);
 }
 
-void Scheduler::GpuTimeClose(u64 signal_value) {
+void Scheduler::GpuTimeClose(vk::CommandBuffer cmdbuf) {
+    if (gpu_time) {
+        gpu_time->full = false; // the end mark always has its slot: MAX_MARKS - 1 marks before it at most
+        if (gpu_time->marks.size() >= GpuTimeProbe::MAX_MARKS) {
+            gpu_time->marks.pop_back();
+        }
+        gpu_time->Write(cmdbuf, GpuTimeProbe::Kind::End, 0, 0);
+    }
+}
+
+void Scheduler::GpuTimeSubmitted(u64 signal_value) {
     if (!gpu_time) {
         return;
     }
     auto& probe = *gpu_time;
-    probe.pending.push_back({signal_value, probe.current});
-    while (probe.pending.size() > GpuTimeProbe::SLOTS - 16) {
+    probe.pending.push_back({signal_value, probe.first, std::move(probe.marks)});
+    probe.marks = {};
+    while (probe.pending.size() > GpuTimeProbe::QUERIES / GpuTimeProbe::MAX_MARKS - 4) {
         probe.pending.pop_front();
         ++probe.dropped;
     }
     const auto& dev = device.GetLogical();
     while (!probe.pending.empty() && master_semaphore->IsFree(probe.pending.front().tick)) {
-        std::array<u64, 2> stamps{};
-        const u32 slot = probe.pending.front().slot;
-        if (dev.GetQueryResults(*probe.pool, slot * 2, 2, sizeof(stamps), stamps.data(), sizeof(u64),
-                                VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
-            break;
+        const auto& entry = probe.pending.front();
+        const u32 count = static_cast<u32>(entry.marks.size());
+        probe.stamps.resize(count);
+        if (count < 2 || dev.GetQueryResults(*probe.pool, entry.first, count, count * sizeof(u64), probe.stamps.data(),
+                                             sizeof(u64), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+            if (count >= 2) {
+                break;
+            }
+            probe.pending.pop_front();
+            ++probe.dropped;
+            continue;
         }
-        probe.pending.pop_front();
-        const u64 begin = stamps[0];
-        const u64 end = stamps[1];
+        const u64 begin = probe.stamps.front();
+        const u64 end = probe.stamps.back();
         if (end < begin) {
+            probe.pending.pop_front();
             ++probe.dropped;
             continue;
         }
         ++probe.submits;
-        const double span = static_cast<double>(end - begin) * probe.period_ns;
-        probe.max_ns = (std::max)(probe.max_ns, span);
+        probe.max_ns = (std::max)(probe.max_ns, static_cast<double>(end - begin) * probe.period_ns);
         if (probe.last_end != 0 && begin > probe.last_end) {
             const double gap = static_cast<double>(begin - probe.last_end) * probe.period_ns;
             probe.gap_ns += gap;
@@ -130,21 +187,59 @@ void Scheduler::GpuTimeClose(u64 signal_value) {
             probe.busy_ns += static_cast<double>(end - from) * probe.period_ns;
         }
         probe.last_end = (std::max)(probe.last_end, end);
+        // Bottom-of-pipe marks split the submission: an interval that follows a pass begin belongs to that pass.
+        u64 previous = begin;
+        const GpuTimeProbe::Mark* open_pass = nullptr;
+        for (u32 i = 1; i < count; ++i) {
+            const u64 stamp = (std::max)(probe.stamps[i], previous);
+            const double span = static_cast<double>(stamp - previous) * probe.period_ns;
+            previous = stamp;
+            if (open_pass != nullptr) {
+                probe.pass_ns += span;
+                auto& area = probe.areas[(u64{open_pass->width} << 32) | open_pass->height];
+                area.first += span;
+            } else {
+                probe.outside_ns += span;
+            }
+            const auto& mark = entry.marks[i];
+            if (mark.kind == GpuTimeProbe::Kind::PassBegin) {
+                open_pass = &mark;
+                ++probe.passes;
+                ++probe.areas[(u64{mark.width} << 32) | mark.height].second;
+            } else if (mark.kind == GpuTimeProbe::Kind::PassEnd) {
+                open_pass = nullptr;
+            }
+        }
+        probe.pending.pop_front();
     }
     const auto now = std::chrono::steady_clock::now();
     const double seconds = std::chrono::duration<double>(now - probe.window).count();
     if (seconds >= 2.0) {
         LOG_INFO(Render_Vulkan,
                  "[GpuTime] {:.0f} submits/s, device busy {:.1f} ms/s, idle gaps {:.1f} ms/s ({:.0f}/s over 100 us), "
-                 "max submission {:.2f} ms, {} dropped",
+                 "max submission {:.2f} ms, {} dropped; in render passes {:.1f} ms/s ({:.0f} passes/s), outside {:.1f} ms/s",
                  probe.submits / seconds, probe.busy_ns / 1e6 / seconds, probe.gap_ns / 1e6 / seconds,
-                 probe.gaps_over_100us / seconds, probe.max_ns / 1e6, probe.dropped);
+                 probe.gaps_over_100us / seconds, probe.max_ns / 1e6, probe.dropped, probe.pass_ns / 1e6 / seconds,
+                 probe.passes / seconds, probe.outside_ns / 1e6 / seconds);
+        std::vector<std::pair<u64, std::pair<double, u64>>> sorted(probe.areas.begin(), probe.areas.end());
+        std::sort(sorted.begin(), sorted.end(),
+                  [](const auto& l, const auto& r) { return l.second.first > r.second.first; });
+        std::string text;
+        for (std::size_t i = 0; i < sorted.size() && i < 10; ++i) {
+            text += fmt::format("{}x{}: {:.2f} ms/s {:.0f}/s; ", sorted[i].first >> 32, sorted[i].first & 0xffffffff,
+                                sorted[i].second.first / 1e6 / seconds, sorted[i].second.second / seconds);
+        }
+        LOG_INFO(Render_Vulkan, "[GpuTimeArea] {}", text);
         probe.submits = 0;
         probe.dropped = 0;
         probe.busy_ns = 0;
         probe.gap_ns = 0;
         probe.max_ns = 0;
         probe.gaps_over_100us = 0;
+        probe.pass_ns = 0;
+        probe.outside_ns = 0;
+        probe.passes = 0;
+        probe.areas.clear();
         probe.window = now;
     }
 }
@@ -160,7 +255,7 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
             .pNext = nullptr,
             .flags = 0,
             .queryType = VK_QUERY_TYPE_TIMESTAMP,
-            .queryCount = GpuTimeProbe::SLOTS * 2,
+            .queryCount = GpuTimeProbe::QUERIES,
             .pipelineStatistics = 0,
         });
         gpu_time->period_ns = device.GetPhysical().GetProperties().limits.timestampPeriod;
@@ -359,8 +454,9 @@ void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass
     if (after_compute && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium compute write order line (3.38)
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.compute_to_graphics_barriers, 1);
     }
-    Record([renderpass, framebuffer_handle, render_area, values, clear_value_count, after_compute](
-               vk::CommandBuffer cmdbuf) {
+    Record([renderpass, framebuffer_handle, render_area, values, clear_value_count, after_compute,
+            probe = gpu_time.get()](vk::CommandBuffer cmdbuf) {
+        GpuTimeMark(probe, cmdbuf, true, render_area.width, render_area.height);
         const VkRenderPassBeginInfo renderpass_bi{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .pNext = nullptr,
@@ -732,9 +828,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
                 cmdbuf.End();
             }
         } end_sink{upload_cmdbuf, cmdbuf};
-        if (gpu_time) {
-            cmdbuf.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *gpu_time->pool, gpu_time->current * 2 + 1);
-        }
+        GpuTimeClose(cmdbuf);
         UF::EmitSubmissionEnd(end_sink);
 
         if (on_submit) {
@@ -759,7 +853,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             vk::Check(result);
             break;
         }
-        GpuTimeClose(signal_value);
+        GpuTimeSubmitted(signal_value);
     });
     chunk->MarkSubmit();
     DispatchWork();
@@ -810,7 +904,8 @@ void Scheduler::EndRenderPass()
         Record([num_images = num_renderpass_images,
                        images = renderpass_images,
                        ranges = renderpass_image_ranges,
-                       has_transform_feedback = device.IsExtTransformFeedbackSupported()](
+                       has_transform_feedback = device.IsExtTransformFeedbackSupported(),
+                       probe = gpu_time.get()](
                           vk::CommandBuffer cmdbuf) {
             std::array<VkImageMemoryBarrier, 9> barriers;
             for (size_t i = 0; i < num_images; ++i) {
@@ -862,6 +957,7 @@ void Scheduler::EndRenderPass()
                                        VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                                        0, XFB_OUTPUT_BARRIER);
             }
+            GpuTimeMark(probe, cmdbuf, false, 0, 0);
         });
 
         state.renderpass = VkRenderPass{};
