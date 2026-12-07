@@ -130,6 +130,7 @@ public:
     template <typename Func>
     void DeferUnranged(const Func& func) {
         Defer(func);
+        NoteExternalQmdWriter(write_position);
         if (macro_md != nullptr) [[unlikely]] {
             macro_md->NoteUnranged(write_position, MacroReadSim::Source::Defer);
         }
@@ -278,8 +279,21 @@ public:
     /// MD: an entry to a 3D engine that did not go through the front's notes (its macros do not run on the front): a
     /// writer without a range. Called after the entry was sent. Front only.
     void NoteUnnoted3DEntry() {
+        NoteExternalQmdWriter(CommandCapturePosition());
         if (macro_md != nullptr) [[unlikely]] {
             macro_md->NoteUnranged(CommandCapturePosition(), MacroReadSim::Source::Unnoted3D);
+        }
+    }
+    /// Position of the newest non-compute entry that may have written guest memory outside the compute QMD view
+    /// (DMA copies, 2D/inline uploads, unnoted 3D entries, unranged deferred calls). Front only.
+    [[nodiscard]] u64 LastExternalQmdWriterPos() const noexcept {
+        return last_external_qmd_writer_pos;
+    }
+    /// Marks that a non-compute entry just sent may write guest memory (for FrontQmdView::BeginEntryWithWriter).
+    void NoteExternalQmdWriter(u64 pos = 0) noexcept {
+        const u64 p = pos != 0 ? pos : CommandCapturePosition();
+        if (p > last_external_qmd_writer_pos) {
+            last_external_qmd_writer_pos = p;
         }
     }
     /// MD: a host-level wait on the front (the puller's WaitForIdle, a list cut): the snapshots taken before it are
@@ -507,6 +521,9 @@ private:
         if (front_engine_is_dma) [[unlikely]] {
             last_dma_write_pos = write_position;
         }
+        if (front_engine_is_external_qmd_writer) [[unlikely]] {
+            last_external_qmd_writer_pos = write_position;
+        }
         // publish_check is publish_every with front_publish=batch; with back-idle it is RingPublish::AfterIdle (or
         // less), so only a commit that holds that many words loads the back's back_idle_at (PublishAfterCommit).
         if (write_position - published_local >= publish_check) {
@@ -587,6 +604,9 @@ private:
     /// True while front_engine is a MaxwellDMA copy engine (tracks last_dma_write_pos for between-methods cut skips).
     bool front_engine_is_dma{};
     u64 last_dma_write_pos{};
+    /// True while front_engine is an external guest-memory writer (DMA/2D/KeplerMemory/unknown; not Maxwell3D/KeplerCompute).
+    bool front_engine_is_external_qmd_writer{};
+    u64 last_external_qmd_writer_pos{};
     /// N2: the position after the last entry that may write guest memory through the GPU (0: none since the start).
     u64 last_writer_position{};
     /// N2, verify: the target writer would wait for (cut_target is sync's then).

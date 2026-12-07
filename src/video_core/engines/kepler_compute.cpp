@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include "common/assert.h"
@@ -40,11 +41,14 @@
 
 namespace Tegra::Engines {
 
-// SL-4 (front_release_notes=all): the front's QMD view of the back table this engine signals (front_qmd.h), and what
-// the front tracks of the compute inline upload for it. Created at the first entry the front notes.
+// SL-4 (front_release_notes=all): per-engine handle to the shared front QMD view of the back table this engine signals
+// (front_qmd.h), plus per-engine compute inline upload tracking. Created at the first entry the front notes.
 struct KeplerCompute::FrontQmd {
-    VideoCommon::FrontQmdView view;
-    u64 seen_signals{};  ///< FrontSignalCount of the table when the view was last the back's
+    VideoCommon::FrontQmdView* view{};
+    u64* seen_signals{};
+    u64 table_id{};
+    u64 split_starts{};
+    std::optional<std::pair<u64, u64>> upload_range;
     bool upload_pending{}; ///< a data word was sent the back may hold for a partial flush (FrontNoteFlush)
 };
 
@@ -686,7 +690,8 @@ void KeplerCompute::FrontModeChanged(bool context_changed) {
     if (context_changed) {
         front->compute_uploaded = false;
         if (front->qmd) {
-            front->qmd->view.Lose(); // SL-4: another context, another back table
+            front->qmd->view = nullptr; // SL-4: another context, rebind on next FrontQmdOf
+            front->qmd->table_id = 0;
         }
     }
     front->macro = native_macro;
@@ -781,6 +786,31 @@ std::span<u32> KeplerCompute::FrontMacroPositions(FrontState& fs) {
 }
 
 namespace {
+
+// SL-4: one FrontQmdView per back NativeQmdScheduler (keyed by its ABA-safe monotonic InstanceId), shared across all
+// compute channels on the single GPUFront thread that target the same back table. Reset whenever split.Starts() moves.
+struct SharedFrontQmd {
+    VideoCommon::FrontQmdView view;
+    u64 split_starts{};
+    u64 seen_signals{};
+};
+
+std::unordered_map<u64, std::unique_ptr<SharedFrontQmd>>& SharedFrontQmds() {
+    static std::unordered_map<u64, std::unique_ptr<SharedFrontQmd>> views;
+    return views;
+}
+
+bool FrontQmdGapFixEnabled() {
+    static const bool on = [] {
+        const char* val = std::getenv("EDEN_QMD_VIEW_GAP_FIX");
+        const bool enabled = val == nullptr || val[0] != '0';
+        LOG_INFO(HW_GPU,
+                 "[FrontQmd] EDEN_QMD_VIEW_GAP_FIX={} (external writer tracking + shared FrontQmdView per back scheduler)",
+                 enabled ? "on" : "off");
+        return enabled;
+    }();
+    return on;
+}
 
 // SL-4 (front_release_notes=all, docs/critical-path-study.md 8.6): how many QMD signals the compute engines' fronts sent
 // to each back table, keyed by what names the table (the native context and the address space, or the engine with its
@@ -877,17 +907,36 @@ KeplerCompute::FrontQmd& KeplerCompute::FrontQmdOf(VideoCommon::GpuSplit& split,
         fs.qmd = std::make_unique<FrontQmd>();
     }
     FrontQmd& q = *fs.qmd;
+    const auto& back =
+        native_context ? native_context->GetQmdScheduler(memory_manager.GetID()) : native_qmd;
+    const u64 tid = back.InstanceId();
+    const u64 starts = split.Starts();
+    if (q.view == nullptr || q.table_id != tid || q.split_starts != starts) [[unlikely]] {
+        auto& table_map = SharedFrontQmds();
+        if (table_map.size() > 64) {
+            std::erase_if(table_map, [starts](const auto& kv) { return kv.second->split_starts != starts; });
+        }
+        auto& entry = table_map[tid];
+        if (!entry || entry->split_starts != starts) {
+            entry = std::make_unique<SharedFrontQmd>();
+            entry->split_starts = starts;
+        }
+        q.view = &entry->view;
+        q.seen_signals = &entry->seen_signals;
+        q.table_id = tid;
+        q.split_starts = starts;
+        q.upload_range.reset();
+        q.upload_pending = false;
+    }
     // Retake the back's table once the back ran everything sent (it runs nothing then, and its writes are visible
     // after the acquire load of ConsumedNow): also how a table lost or behind comes back.
-    if (!q.view.Current()) {
+    if (!q.view->Current()) {
         const u64 sent = split.CommandCapturePosition();
         if (split.ConsumedNow() >= sent) {
             const u64 generation = memory_manager.CommandMapGeneration();
             if (VideoCommon::MapGeneration::Stable(generation)) {
-                const auto& back =
-                    native_context ? native_context->GetQmdScheduler(memory_manager.GetID()) : native_qmd;
-                q.view.Retake(back, sent, generation);
-                q.seen_signals = FrontSignalCounts()[QmdTableKey(native_context, memory_manager.GetID(), this)];
+                q.view->Retake(back, sent, generation);
+                *q.seen_signals = FrontSignalCounts()[QmdTableKey(native_context, memory_manager.GetID(), this)];
                 if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     FrontReleaseNotes::Count(FrontReleaseNotes::SessionCounters().qmd_retakes);
                 }
@@ -900,14 +949,19 @@ KeplerCompute::FrontQmd& KeplerCompute::FrontQmdOf(VideoCommon::GpuSplit& split,
 template <class Send>
 void KeplerCompute::FrontNoteFlush(VideoCommon::GpuSplit& split, FrontState& fs, Send&& send) {
     FrontQmd& q = FrontQmdOf(split, fs);
-    q.view.BeginEntry(split.CommandCapturePosition());
+    auto& view = *q.view;
+    if (FrontQmdGapFixEnabled()) {
+        view.BeginEntryWithWriter(split.CommandCapturePosition(), split.LastExternalQmdWriterPos());
+    } else {
+        view.BeginEntry(split.CommandCapturePosition());
+    }
     send();
     // Upload::State::FlushPartial writes what a partial upload held back, inside the current upload.
     if (q.upload_pending) {
-        q.view.PlaceUpload(split.CommandCapturePosition());
+        view.PlaceUploadRange(q.upload_range, split.CommandCapturePosition());
         q.upload_pending = false;
     }
-    q.view.EndEntry(split.CommandCapturePosition());
+    view.EndEntry(split.CommandCapturePosition());
 }
 
 template <class Send>
@@ -917,8 +971,12 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
     namespace FRN = FrontReleaseNotes;
     using View = VideoCommon::FrontQmdView;
     FrontQmd& q = FrontQmdOf(split, fs);
-    View& view = q.view;
-    view.BeginEntry(split.CommandCapturePosition());
+    View& view = *q.view;
+    if (FrontQmdGapFixEnabled()) {
+        view.BeginEntryWithWriter(split.CommandCapturePosition(), split.LastExternalQmdWriterPos());
+    } else {
+        view.BeginEntry(split.CommandCapturePosition());
+    }
     // docs/back-thread-split-plan.md 3.38: the counters of the medium "Front release notes" line.
     const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium);
     const bool one = words.size() == 1;
@@ -946,14 +1004,14 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
     }
     if (!signal) {
         if (method == KEPLER_COMPUTE_REG_INDEX(exec_upload)) {
-            view.BeginUpload(UploadDeviceRange(memory_manager, fs.registers.data()));
+            q.upload_range = UploadDeviceRange(memory_manager, fs.registers.data());
             q.upload_pending = false;
         }
         send();
         const u64 position = split.CommandCapturePosition();
         if (method == KEPLER_COMPUTE_REG_INDEX(data_upload)) {
             // ProcessData writes at the method's last word, or holds the words for a partial flush.
-            view.PlaceUpload(position);
+            view.PlaceUploadRange(q.upload_range, position);
             q.upload_pending = true;
         } else if (inline_mapped) {
             if (const auto device = memory_manager.GpuToCpuAddress(inline_address)) {
@@ -969,7 +1027,7 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
     u64& signals_sent = FrontSignalCounts()[QmdTableKey(native_context, memory_manager.GetID(), this)];
     const u64 generation = memory_manager.CommandMapGeneration();
     View::Result result = View::Result::Behind;
-    if (view.Current() && signals_sent != q.seen_signals) {
+    if (view.Current() && signals_sent != *q.seen_signals) {
         view.Lose();
         result = View::Result::Shared;
     } else if (!VideoCommon::MapGeneration::Stable(generation)) {
@@ -1032,7 +1090,7 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
         }
     }
     if (result == View::Result::Valued) {
-        q.seen_signals = signals_sent;
+        *q.seen_signals = signals_sent;
         const AA::Translation translation{memory_manager.GetID(), generation};
         for (std::size_t i = 0; i < releases.size(); ++i) {
             if (!noted[i].device) {

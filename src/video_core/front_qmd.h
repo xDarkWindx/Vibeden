@@ -100,6 +100,14 @@ public:
             last_unplaced = (std::max)(last_unplaced, position);
         }
     }
+    /// Before a compute entry when the split tracks the newest non-compute entry that may write guest memory
+    /// (`external_writer_pos`): pure 3D draws/state/macros do not write QMDs, so only an external writer past
+    /// `known_end` advances `last_unplaced`.
+    void BeginEntryWithWriter(std::uint64_t position, std::uint64_t external_writer_pos) {
+        if (position != known_end && external_writer_pos > known_end) {
+            last_unplaced = (std::max)(last_unplaced, external_writer_pos);
+        }
+    }
     /// After it: the next BeginEntry at `position` follows without a gap.
     void EndEntry(std::uint64_t position) {
         known_end = position;
@@ -134,8 +142,12 @@ public:
     }
     /// The entry that ends at `position` may write the current inline upload (a data word, a partial flush).
     void PlaceUpload(std::uint64_t position) {
-        if (upload_range) {
-            PlaceWrite(upload_range->first, upload_range->second - upload_range->first, position);
+        PlaceUploadRange(upload_range, position);
+    }
+    /// Variant taking an explicit per-engine upload range when multiple compute engines share one FrontQmdView.
+    void PlaceUploadRange(const std::optional<std::pair<std::uint64_t, std::uint64_t>>& range, std::uint64_t position) {
+        if (range) {
+            PlaceWrite(range->first, range->second - range->first, position);
         } else {
             PlaceUnplaced(position);
         }

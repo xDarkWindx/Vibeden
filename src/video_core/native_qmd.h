@@ -79,6 +79,9 @@ public:
     [[nodiscard]] std::size_t StateCount() const {
         return states.size();
     }
+    [[nodiscard]] std::uint64_t InstanceId() const noexcept {
+        return instance_id;
+    }
     void BeginAttempt() {
         undo.clear();
         attempting = true;

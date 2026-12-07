@@ -1435,6 +1435,8 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     }
     if (method == MAXWELL3D_REG_INDEX(report_semaphore.query) && split.AllReleaseNotes()) [[unlikely]] {
         FrontNoteReport(split, fs.regs.data(), 1); // SL-4
+    } else if (method == MAXWELL3D_REG_INDEX(inline_data)) [[unlikely]] {
+        split.NoteExternalQmdWriter();
     }
     if (split.FrontNotes() && sent == Outcome::ExecutableSent) [[unlikely]] {
         // The value an upload writes is the register after the entry (shadow RAM replay applied), as on the back.
@@ -1585,6 +1587,8 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     split.MultiMethod(this, method, base_start, amount, methods_pending, nullptr);
     if (method == MAXWELL3D_REG_INDEX(report_semaphore.query) && amount != 0 && split.AllReleaseNotes()) [[unlikely]] {
         FrontNoteReport(split, fs.regs.data(), amount); // SL-4
+    } else if (method == MAXWELL3D_REG_INDEX(inline_data) && amount != 0) [[unlikely]] {
+        split.NoteExternalQmdWriter();
     }
     if (split.FrontNotes() && execution_mask[method]) [[unlikely]] {
         NoteFrontEntry(split, fs.regs.data(), method, base_start, amount);
