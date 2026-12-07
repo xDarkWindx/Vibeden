@@ -67,7 +67,9 @@ struct UpdateKey {
 
 template <class Binding, std::size_t NumBuckets = 512>
 class UpdateMemo {
-    static_assert((NumBuckets & (NumBuckets - 1)) == 0 && NumBuckets > 0);
+    static_assert((NumBuckets & (NumBuckets - 1)) == 0 && NumBuckets >= 4);
+    static constexpr std::size_t Ways = 4;
+    static constexpr std::size_t NumSets = NumBuckets / Ways;
 
 public:
     [[nodiscard]] const Binding* Find(std::size_t slot, const UpdateKey& key) const {
@@ -81,14 +83,17 @@ public:
                 return &pair[0].binding;
             }
         }
-        const Entry& entry = entries[Bucket(slot, key)];
-        if (entry.valid && entry.slot == slot && entry.key == key) {
-            if (slot < NumSlots) [[likely]] {
-                auto& pair = hot_slots[slot];
-                pair[1] = pair[0];
-                pair[0] = entry;
+        const std::size_t base = SetIndex(slot, key) * Ways;
+        for (std::size_t w = 0; w < Ways; ++w) {
+            const Entry& entry = entries[base + w];
+            if (entry.valid && entry.slot == slot && entry.key == key) {
+                if (slot < NumSlots) [[likely]] {
+                    auto& pair = hot_slots[slot];
+                    pair[1] = pair[0];
+                    pair[0] = entry;
+                }
+                return &entry.binding;
             }
-            return &entry.binding;
         }
         return nullptr;
     }
@@ -101,7 +106,19 @@ public:
             }
             pair[0] = stored;
         }
-        entries[Bucket(slot, key)] = stored;
+        const std::size_t set_idx = SetIndex(slot, key);
+        const std::size_t base = set_idx * Ways;
+        for (std::size_t w = 0; w < Ways; ++w) {
+            Entry& entry = entries[base + w];
+            if (!entry.valid || (entry.slot == slot && entry.key.gpu_begin == key.gpu_begin &&
+                                 entry.key.gpu_end == key.gpu_end && entry.key.size == key.size)) {
+                entry = stored;
+                return;
+            }
+        }
+        const std::size_t victim = next_way[set_idx] & (Ways - 1);
+        next_way[set_idx] = static_cast<std::uint8_t>((victim + 1) & (Ways - 1));
+        entries[base + victim] = stored;
     }
 
 private:
@@ -111,18 +128,19 @@ private:
         std::uint16_t slot{};
         bool valid{};
     };
-    // Keyed by (slot, gpu_begin, gpu_end, size) so active slots share all buckets while a newer
+    // Keyed by (slot, gpu_begin, gpu_end, size) so active slots share all 4-way sets while a newer
     // epoch or mapping generation for the same slot range overwrites its previous entry in place.
-    [[nodiscard]] static constexpr std::size_t Bucket(std::size_t slot, const UpdateKey& key) noexcept {
+    [[nodiscard]] static constexpr std::size_t SetIndex(std::size_t slot, const UpdateKey& key) noexcept {
         std::uint64_t h = key.gpu_begin ^ (key.gpu_end * 0x9E3779B97F4A7C15ULL) ^
                           (key.size * 0xBF58476D1CE4E5B9ULL) ^
                           (static_cast<std::uint64_t>(slot) * 0x94D049BB133111EBULL);
         h ^= h >> 30;
         h *= 0xBF58476D1CE4E5B9ULL;
-        return static_cast<std::size_t>((h >> 27) & (NumBuckets - 1));
+        return static_cast<std::size_t>((h >> 27) & (NumSets - 1));
     }
     mutable std::array<std::array<Entry, 2>, NumSlots> hot_slots{};
     std::array<Entry, NumBuckets> entries{};
+    std::array<std::uint8_t, NumSets> next_way{};
 };
 
 /// AUD-B1 (docs/draw-path-plan.md 32.52, 32.53 option b, 32.57): FindBuffer is not pure: with the GPU fence behavior
@@ -147,7 +165,9 @@ struct SyncKey {
 
 template <std::size_t N = NumSlots, std::size_t NumBuckets = 512>
 class SyncMemo {
-    static_assert((NumBuckets & (NumBuckets - 1)) == 0 && NumBuckets > 0);
+    static_assert((NumBuckets & (NumBuckets - 1)) == 0 && NumBuckets >= 4);
+    static constexpr std::size_t Ways = 4;
+    static constexpr std::size_t NumSets = NumBuckets / Ways;
 
 public:
     SyncMemo() {
@@ -161,10 +181,21 @@ public:
         if (slot >= N) [[unlikely]] {
             return false;
         }
-        const Entry& hot = hot_slots[slot];
-        return hot.global_dirty_gen == global_dirty_gen && hot.slot_epoch == slot_epochs[slot] &&
-               hot.key.buffer_id == buffer_id && hot.key.binding_epoch == binding_epoch &&
-               hot.key.device_addr == device_addr && hot.key.size == size;
+        const std::uint64_t epoch = slot_epochs[slot];
+        auto& pair = hot_slots[slot];
+        const auto match = [&](const Entry& e) noexcept {
+            return e.key.device_addr == device_addr && e.key.size == size &&
+                   e.global_dirty_gen == global_dirty_gen && e.slot_epoch == epoch &&
+                   e.key.buffer_id == buffer_id && e.key.binding_epoch == binding_epoch;
+        };
+        if (match(pair[0])) [[likely]] {
+            return true;
+        }
+        if (match(pair[1])) {
+            std::swap(pair[0], pair[1]);
+            return true;
+        }
+        return false;
     }
 
     /// Whether the range was left clean at this key (the sync can be skipped).
@@ -173,36 +204,68 @@ public:
             return false; // a slot out of range is never clean
         }
         const std::uint64_t epoch = slot_epochs[slot];
-        Entry& hot = hot_slots[slot];
-        if (hot.slot_epoch == epoch && hot.key == key) {
+        auto& pair = hot_slots[slot];
+        if (pair[0].slot_epoch == epoch && pair[0].key == key) {
             if (global_dirty_gen != 0) {
-                hot.global_dirty_gen = global_dirty_gen;
+                pair[0].global_dirty_gen = global_dirty_gen;
             }
             return true;
         }
-        const Entry& entry = entries[Bucket(slot, key)];
-        if (entry.slot_epoch == epoch && entry.slot == slot && entry.key == key) {
-            hot = entry;
+        if (pair[1].slot_epoch == epoch && pair[1].key == key) {
             if (global_dirty_gen != 0) {
-                hot.global_dirty_gen = global_dirty_gen;
+                pair[1].global_dirty_gen = global_dirty_gen;
             }
+            std::swap(pair[0], pair[1]);
             return true;
+        }
+        const std::size_t base = SetIndex(slot, key) * Ways;
+        for (std::size_t w = 0; w < Ways; ++w) {
+            const Entry& entry = entries[base + w];
+            if (entry.slot_epoch == epoch && entry.slot == slot && entry.key == key) {
+                pair[1] = pair[0];
+                pair[0] = entry;
+                if (global_dirty_gen != 0) {
+                    pair[0].global_dirty_gen = global_dirty_gen;
+                }
+                return true;
+            }
         }
         return false;
     }
     void Store(std::size_t slot, const SyncKey& key, std::uint64_t global_dirty_gen = 0) {
         // AUD-D7: the slot layout is tied to N by the static_asserts of buffer_cache_base.h; out of range is a bug.
         assert(slot < N && "SyncMemo slot out of range");
-        const Entry stored{key, slot_epochs[slot], global_dirty_gen, static_cast<std::uint16_t>(slot)};
-        hot_slots[slot] = stored;
-        entries[Bucket(slot, key)] = stored;
+        const std::uint64_t epoch = slot_epochs[slot];
+        const Entry stored{key, epoch, global_dirty_gen, static_cast<std::uint16_t>(slot)};
+        auto& pair = hot_slots[slot];
+        if (!(pair[0].slot_epoch == epoch && pair[0].key.device_addr == key.device_addr &&
+              pair[0].key.size == key.size)) {
+            pair[1] = pair[0];
+        }
+        pair[0] = stored;
+        const std::size_t set_idx = SetIndex(slot, key);
+        const std::size_t base = set_idx * Ways;
+        for (std::size_t w = 0; w < Ways; ++w) {
+            Entry& entry = entries[base + w];
+            if (entry.slot_epoch == 0 ||
+                (entry.slot == slot && (entry.slot_epoch != epoch ||
+                                        (entry.key.device_addr == key.device_addr && entry.key.size == key.size &&
+                                         entry.key.buffer_id == key.buffer_id)))) {
+                entry = stored;
+                return;
+            }
+        }
+        const std::size_t victim = next_way[set_idx] & (Ways - 1);
+        next_way[set_idx] = static_cast<std::uint8_t>((victim + 1) & (Ways - 1));
+        entries[base + victim] = stored;
     }
     void Forget(std::size_t slot) {
         assert(slot < N && "SyncMemo slot out of range");
         // Bumping the per-slot epoch invalidates all entries for this slot in O(1) without affecting others.
         if (++slot_epochs[slot] == 0) [[unlikely]] {
             slot_epochs[slot] = 1;
-            hot_slots[slot].slot_epoch = 0;
+            hot_slots[slot][0].slot_epoch = 0;
+            hot_slots[slot][1].slot_epoch = 0;
             for (Entry& entry : entries) {
                 if (entry.slot == slot) {
                     entry.slot_epoch = 0;
@@ -218,16 +281,17 @@ private:
         std::uint64_t global_dirty_gen{};
         std::uint16_t slot{};
     };
-    [[nodiscard]] static constexpr std::size_t Bucket(std::size_t slot, const SyncKey& key) noexcept {
+    [[nodiscard]] static constexpr std::size_t SetIndex(std::size_t slot, const SyncKey& key) noexcept {
         std::uint64_t h = key.device_addr ^ (key.size * 0x9E3779B97F4A7C15ULL) ^
                           (key.buffer_id * 0xBF58476D1CE4E5B9ULL) ^
                           (static_cast<std::uint64_t>(slot) * 0x94D049BB133111EBULL);
         h ^= h >> 30;
         h *= 0xBF58476D1CE4E5B9ULL;
-        return static_cast<std::size_t>((h >> 27) & (NumBuckets - 1));
+        return static_cast<std::size_t>((h >> 27) & (NumSets - 1));
     }
-    mutable std::array<Entry, N> hot_slots{};
+    mutable std::array<std::array<Entry, 2>, N> hot_slots{};
     std::array<Entry, NumBuckets> entries{};
+    std::array<std::uint8_t, NumSets> next_way{};
     std::array<std::uint64_t, N> slot_epochs{};
 };
 
