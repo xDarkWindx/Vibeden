@@ -79,20 +79,27 @@ public:
                 return &hot.binding;
             }
         }
-        const std::size_t base = SetIndex(slot, key) * Ways;
-        const Entry& e0 = entries[base];
-        if (e0.valid && e0.slot == slot && e0.key == key) {
-            if (slot < NumSlots) [[likely]] {
-                hot_slots[slot] = e0;
+        const std::uint64_t h = Hash(slot, key);
+        const std::size_t base = static_cast<std::size_t>((h >> 27) & (NumSets - 1)) * Ways;
+        const std::uint16_t tag = Tag(h);
+        // Compact 4 KiB L1D-resident tag array avoids fetching 88-byte Entry lines on misses or wrong way.
+        if (tags[base] == tag) {
+            const Entry& e0 = entries[base];
+            if (e0.valid && e0.slot == slot && e0.key == key) {
+                if (slot < NumSlots) [[likely]] {
+                    hot_slots[slot] = e0;
+                }
+                return &e0.binding;
             }
-            return &e0.binding;
         }
-        const Entry& e1 = entries[base + 1];
-        if (e1.valid && e1.slot == slot && e1.key == key) {
-            if (slot < NumSlots) [[likely]] {
-                hot_slots[slot] = e1;
+        if (tags[base + 1] == tag) {
+            const Entry& e1 = entries[base + 1];
+            if (e1.valid && e1.slot == slot && e1.key == key) {
+                if (slot < NumSlots) [[likely]] {
+                    hot_slots[slot] = e1;
+                }
+                return &e1.binding;
             }
-            return &e1.binding;
         }
         return nullptr;
     }
@@ -101,25 +108,31 @@ public:
         if (slot < NumSlots) [[likely]] {
             hot_slots[slot] = stored;
         }
-        const std::size_t set_idx = SetIndex(slot, key);
+        const std::uint64_t h = Hash(slot, key);
+        const std::size_t set_idx = static_cast<std::size_t>((h >> 27) & (NumSets - 1));
         const std::size_t base = set_idx * Ways;
-        Entry& e0 = entries[base];
-        if (!e0.valid || (e0.slot == slot && e0.key.gpu_begin == key.gpu_begin &&
-                          e0.key.gpu_end == key.gpu_end && e0.key.size == key.size)) {
-            e0 = stored;
+        const std::uint16_t tag = Tag(h);
+        if (tags[base] == 0 ||
+            (tags[base] == tag && entries[base].slot == slot && entries[base].key.gpu_begin == key.gpu_begin &&
+             entries[base].key.gpu_end == key.gpu_end && entries[base].key.size == key.size)) {
+            entries[base] = stored;
+            tags[base] = tag;
             next_way[set_idx] = 1;
             return;
         }
-        Entry& e1 = entries[base + 1];
-        if (!e1.valid || (e1.slot == slot && e1.key.gpu_begin == key.gpu_begin &&
-                          e1.key.gpu_end == key.gpu_end && e1.key.size == key.size)) {
-            e1 = stored;
+        if (tags[base + 1] == 0 ||
+            (tags[base + 1] == tag && entries[base + 1].slot == slot &&
+             entries[base + 1].key.gpu_begin == key.gpu_begin && entries[base + 1].key.gpu_end == key.gpu_end &&
+             entries[base + 1].key.size == key.size)) {
+            entries[base + 1] = stored;
+            tags[base + 1] = tag;
             next_way[set_idx] = 0;
             return;
         }
         const std::size_t victim = next_way[set_idx] & 1U;
         next_way[set_idx] = static_cast<std::uint8_t>(victim ^ 1U);
         entries[base + victim] = stored;
+        tags[base + victim] = tag;
     }
 
 private:
@@ -131,15 +144,20 @@ private:
     };
     // Keyed by (slot, gpu_begin, gpu_end, size) so active slots share all 2-way sets while a newer
     // epoch or mapping generation for the same slot range overwrites its previous entry in place.
-    [[nodiscard]] static constexpr std::size_t SetIndex(std::size_t slot, const UpdateKey& key) noexcept {
+    [[nodiscard]] static constexpr std::uint64_t Hash(std::size_t slot, const UpdateKey& key) noexcept {
         std::uint64_t h = key.gpu_begin ^ (key.gpu_end * 0x9E3779B97F4A7C15ULL) ^
                           (key.size * 0xBF58476D1CE4E5B9ULL) ^
                           (static_cast<std::uint64_t>(slot) * 0x94D049BB133111EBULL);
         h ^= h >> 30;
         h *= 0xBF58476D1CE4E5B9ULL;
-        return static_cast<std::size_t>((h >> 27) & (NumSets - 1));
+        return h;
+    }
+    [[nodiscard]] static constexpr std::uint16_t Tag(std::uint64_t h) noexcept {
+        const auto t = static_cast<std::uint16_t>(h >> 48);
+        return t != 0 ? t : std::uint16_t{1};
     }
     mutable std::array<Entry, NumSlots> hot_slots{};
+    std::array<std::uint16_t, NumBuckets> tags{};
     std::array<Entry, NumBuckets> entries{};
     std::array<std::uint8_t, NumSets> next_way{};
 };
@@ -201,22 +219,28 @@ public:
             }
             return true;
         }
-        const std::size_t base = SetIndex(slot, key) * Ways;
-        const Entry& e0 = entries[base];
-        if (e0.slot_epoch == epoch && e0.slot == slot && e0.key == key) {
-            hot = e0;
-            if (global_dirty_gen != 0) {
-                hot.global_dirty_gen = global_dirty_gen;
+        const std::uint64_t h = Hash(slot, key);
+        const std::size_t base = static_cast<std::size_t>((h >> 27) & (NumSets - 1)) * Ways;
+        const std::uint16_t tag = Tag(h);
+        if (tags[base] == tag) {
+            const Entry& e0 = entries[base];
+            if (e0.slot_epoch == epoch && e0.slot == slot && e0.key == key) {
+                hot = e0;
+                if (global_dirty_gen != 0) {
+                    hot.global_dirty_gen = global_dirty_gen;
+                }
+                return true;
             }
-            return true;
         }
-        const Entry& e1 = entries[base + 1];
-        if (e1.slot_epoch == epoch && e1.slot == slot && e1.key == key) {
-            hot = e1;
-            if (global_dirty_gen != 0) {
-                hot.global_dirty_gen = global_dirty_gen;
+        if (tags[base + 1] == tag) {
+            const Entry& e1 = entries[base + 1];
+            if (e1.slot_epoch == epoch && e1.slot == slot && e1.key == key) {
+                hot = e1;
+                if (global_dirty_gen != 0) {
+                    hot.global_dirty_gen = global_dirty_gen;
+                }
+                return true;
             }
-            return true;
         }
         return false;
     }
@@ -226,29 +250,34 @@ public:
         const std::uint64_t epoch = slot_epochs[slot];
         const Entry stored{key, epoch, global_dirty_gen, static_cast<std::uint16_t>(slot)};
         hot_slots[slot] = stored;
-        const std::size_t set_idx = SetIndex(slot, key);
+        const std::uint64_t h = Hash(slot, key);
+        const std::size_t set_idx = static_cast<std::size_t>((h >> 27) & (NumSets - 1));
         const std::size_t base = set_idx * Ways;
-        Entry& e0 = entries[base];
-        if (e0.slot_epoch == 0 ||
-            (e0.slot == slot && (e0.slot_epoch != epoch ||
-                                 (e0.key.device_addr == key.device_addr && e0.key.size == key.size &&
-                                  e0.key.buffer_id == key.buffer_id)))) {
-            e0 = stored;
+        const std::uint16_t tag = Tag(h);
+        if (tags[base] == 0 ||
+            (tags[base] == tag && entries[base].slot == slot &&
+             (entries[base].slot_epoch != epoch ||
+              (entries[base].key.device_addr == key.device_addr && entries[base].key.size == key.size &&
+               entries[base].key.buffer_id == key.buffer_id)))) {
+            entries[base] = stored;
+            tags[base] = tag;
             next_way[set_idx] = 1;
             return;
         }
-        Entry& e1 = entries[base + 1];
-        if (e1.slot_epoch == 0 ||
-            (e1.slot == slot && (e1.slot_epoch != epoch ||
-                                 (e1.key.device_addr == key.device_addr && e1.key.size == key.size &&
-                                  e1.key.buffer_id == key.buffer_id)))) {
-            e1 = stored;
+        if (tags[base + 1] == 0 ||
+            (tags[base + 1] == tag && entries[base + 1].slot == slot &&
+             (entries[base + 1].slot_epoch != epoch ||
+              (entries[base + 1].key.device_addr == key.device_addr && entries[base + 1].key.size == key.size &&
+               entries[base + 1].key.buffer_id == key.buffer_id)))) {
+            entries[base + 1] = stored;
+            tags[base + 1] = tag;
             next_way[set_idx] = 0;
             return;
         }
         const std::size_t victim = next_way[set_idx] & 1U;
         next_way[set_idx] = static_cast<std::uint8_t>(victim ^ 1U);
         entries[base + victim] = stored;
+        tags[base + victim] = tag;
     }
     void Forget(std::size_t slot) {
         assert(slot < N && "SyncMemo slot out of range");
@@ -256,9 +285,10 @@ public:
         if (++slot_epochs[slot] == 0) [[unlikely]] {
             slot_epochs[slot] = 1;
             hot_slots[slot].slot_epoch = 0;
-            for (Entry& entry : entries) {
-                if (entry.slot == slot) {
-                    entry.slot_epoch = 0;
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                if (entries[i].slot == slot) {
+                    entries[i].slot_epoch = 0;
+                    tags[i] = 0;
                 }
             }
         }
@@ -271,15 +301,20 @@ private:
         std::uint64_t global_dirty_gen{};
         std::uint16_t slot{};
     };
-    [[nodiscard]] static constexpr std::size_t SetIndex(std::size_t slot, const SyncKey& key) noexcept {
+    [[nodiscard]] static constexpr std::uint64_t Hash(std::size_t slot, const SyncKey& key) noexcept {
         std::uint64_t h = key.device_addr ^ (key.size * 0x9E3779B97F4A7C15ULL) ^
                           (key.buffer_id * 0xBF58476D1CE4E5B9ULL) ^
                           (static_cast<std::uint64_t>(slot) * 0x94D049BB133111EBULL);
         h ^= h >> 30;
         h *= 0xBF58476D1CE4E5B9ULL;
-        return static_cast<std::size_t>((h >> 27) & (NumSets - 1));
+        return h;
+    }
+    [[nodiscard]] static constexpr std::uint16_t Tag(std::uint64_t h) noexcept {
+        const auto t = static_cast<std::uint16_t>(h >> 48);
+        return t != 0 ? t : std::uint16_t{1};
     }
     mutable std::array<Entry, N> hot_slots{};
+    std::array<std::uint16_t, NumBuckets> tags{};
     std::array<Entry, NumBuckets> entries{};
     std::array<std::uint8_t, NumSets> next_way{};
     std::array<std::uint64_t, N> slot_epochs{};
