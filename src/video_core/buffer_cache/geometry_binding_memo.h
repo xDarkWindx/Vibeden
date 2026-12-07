@@ -50,7 +50,13 @@ struct UpdateKey {
     std::uint64_t gpu_end{};
     std::uint64_t size{}; ///< what the range is cut to before the translation (the draw size of an index buffer)
     bool enable{};
-    bool operator==(const UpdateKey&) const = default;
+    // Compare the fastest-varying fields first (gpu_begin, size, gpu_end) so misses short-circuit in 1 compare
+    // instead of checking binding_epoch/map_generation/address_space which stay constant across a frame.
+    bool operator==(const UpdateKey& other) const noexcept {
+        return gpu_begin == other.gpu_begin && size == other.size && gpu_end == other.gpu_end &&
+               enable == other.enable && binding_epoch == other.binding_epoch &&
+               map_generation == other.map_generation && address_space == other.address_space;
+    }
 };
 
 /// Whether a computation translated between `before` and `after` can be kept or answered from the memo: no mapping
@@ -133,7 +139,10 @@ struct SyncKey {
     std::uint64_t device_addr{};
     std::uint64_t size{};
     std::uint64_t dirty_sum{};
-    bool operator==(const SyncKey&) const = default;
+    bool operator==(const SyncKey& other) const noexcept {
+        return device_addr == other.device_addr && size == other.size && dirty_sum == other.dirty_sum &&
+               buffer_id == other.buffer_id && binding_epoch == other.binding_epoch;
+    }
 };
 
 template <std::size_t N = NumSlots, std::size_t NumBuckets = 512>
