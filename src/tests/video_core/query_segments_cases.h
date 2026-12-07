@@ -113,13 +113,15 @@ inline std::vector<Scenario> Scenarios() {
     list.push_back({"carry 9 then R0 Reset draw(4) R1",
                     {Draw(9), Seal(), Report(1), Reset(), Draw(4), Report(2)}, {{1, 9}, {2, 4}}, 4, 2, 1, 0});
     {
-        // 255 slices (1 + 2 + ... + 255 = 32640), a report, a Reset that takes the 256th step, and a report after it.
+        // MaxSlices - 1 slices (sum 1..MaxSlices-1), a report, a Reset taking the last step, and a report after it.
+        constexpr std::uint64_t n = MaxSlices - 1;
+        constexpr std::uint64_t sum = n * (n + 1) / 2;
         std::vector<Op> ops;
-        for (std::uint64_t i = 1; i <= 255; ++i) ops.push_back(Draw(i));
+        for (std::uint64_t i = 1; i <= n; ++i) ops.push_back(Draw(i));
         ops.push_back(Report(1));
         ops.push_back(Reset());
         ops.push_back(Report(2));
-        list.push_back({"255 slices R Reset R'", ops, {{1, 32640}, {2, 0}}, 0, 1, 1, 0});
+        list.push_back({"MaxSlices-1 slices R Reset R'", ops, {{1, sum}, {2, 0}}, 0, 1, 1, 0});
     }
     list.push_back({"two Resets in a row spend one step", {Draw(5), Report(1), Reset(), Reset(), Report(2)}, {{1, 5}, {2, 0}}, 0, 1, 1, 0});
     // 7.5-D20: a Reset without a report discards the tail and changes the epoch: the next report does not inherit the 9.
@@ -142,14 +144,16 @@ inline std::vector<Scenario> Scenarios() {
         list.push_back(scenario);
     }
     {
-        // 256 slices and a report: the Reset finds the packet at its budget, seals it, and the epoch changes.
+        // MaxSlices slices and a report: the Reset finds the packet at its budget, seals it, and the epoch changes.
+        constexpr std::uint64_t n = MaxSlices;
+        constexpr std::uint64_t sum = n * (n + 1) / 2;
         std::vector<Op> ops;
-        for (std::uint64_t i = 1; i <= 256; ++i) ops.push_back(Draw(i));
+        for (std::uint64_t i = 1; i <= n; ++i) ops.push_back(Draw(i));
         ops.push_back(Report(1));
         ops.push_back(Reset());
         ops.push_back(Draw(3));
         ops.push_back(Report(2));
-        list.push_back({"Reset at 256 steps seals", ops, {{1, 32896}, {2, 3}}, 3, 2, 0, 1});
+        list.push_back({"Reset at MaxSlices steps seals", ops, {{1, sum}, {2, 3}}, 3, 2, 0, 1});
     }
     return list;
 }
