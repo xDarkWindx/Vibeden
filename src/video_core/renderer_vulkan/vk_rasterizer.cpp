@@ -8382,8 +8382,18 @@ std::optional<bool> RasterizerVulkan::TryPostedBufferOp(VideoCommon::RenderView:
     RV::BufferOpInputs in;
     in.mode = posted_buffer_ops;
     in.kind = kind;
-    // IU1 (10.171 item 4): only the ledger's guard says no image lives on the pages.
-    in.ledger = render_marks == VideoCommon::RenderMarks::Mode::Ledger;
+    static const bool posted_inline_sticky = [] {
+        const char* val = std::getenv("EDEN_POSTED_INLINE_STICKY");
+        const bool on = val == nullptr || val[0] != '0';
+        LOG_INFO(Render_Vulkan, "[PostedInlineSticky] EDEN_POSTED_INLINE_STICKY={} (post inline buffer ops under render_marks=sticky using LiveImages + active/posted query guards)", on ? "on" : "off");
+        return on;
+    }();
+    const VideoCommon::LiveImagePages* const live_images = VideoCommon::session_page_ledger.LiveImages();
+    const bool inline_via_sticky_guard =
+        inline_upload && posted_inline_sticky && render_marks != VideoCommon::RenderMarks::Mode::Ledger &&
+        live_images != nullptr;
+    // IU1 (10.171 item 4): ledger's guard or sticky+LiveImages+query guard proves no image or active query lives on the pages.
+    in.ledger = render_marks == VideoCommon::RenderMarks::Mode::Ledger || inline_via_sticky_guard;
     in.can_post = context_ok && CanPostPacket();
     // Read once (as F1), and the decision travels into the operation: while it runs (posted or staged) the cache's write
     // synchronizations follow BeginBufferOpNoGpuWait instead of reading the fence settings again (10.135 B2-B2).
@@ -8438,6 +8448,17 @@ std::optional<bool> RasterizerVulkan::TryPostedBufferOp(VideoCommon::RenderView:
             // held: R must play first if either range holds a page it may still use for a posted packet (or the mapping
             // moved meanwhile). Idle: R had nothing to play and the guard read no page.
             const RV::BufferOpDeviceRange& tested = range == RV::BufferOpRange::Source ? *source_range : *dest_range;
+            if (inline_via_sticky_guard) {
+                if (live_images->Any(tested.address, tested.size) ||
+                    posted_draws->marks.AnyImage(tested.address, tested.size) ||
+                    query_cache.HasActiveQueryInRange(tested.address, tested.size) ||
+                    (exact_query_flush != ExactQueryFlushMode::Off
+                         ? posted_draws->posted_queries.HasPending(tested.address, tested.size,
+                                                                   render_thread->Played())
+                         : posted_draws->marks.AnyQuery(tested.address, tested.size))) {
+                    return RV::BufferOpGuard::NeedsRender;
+                }
+            }
             const GPUVAddr address = range == RV::BufferOpRange::Source ? src_address : dest_address;
             const StreamGuardAnswer answer = ProbeStreamWrite(*gpu_memory, address, tested.size, tested.address).answer;
             return answer == StreamGuardAnswer::Idle ? RV::BufferOpGuard::Unread
