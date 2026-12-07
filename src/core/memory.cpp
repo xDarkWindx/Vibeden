@@ -1462,33 +1462,62 @@ struct Memory::Impl {
                     address != 0) [[likely]] {
                     auto& dirty_mgr = gpu_dirty_managers[host_thread_id];
                     const u32 memo_grain_shift = dirty_mgr.Grain() == Core::DirtyGrain::B4 ? 2u : 6u;
-                    const bool single_grain =
-                        ((address + size - 1) >> memo_grain_shift) == (address >> memo_grain_shift);
+                    const u32 memo_block_shift = memo_grain_shift + 5u;
+                    const DAddr end_addr = address + size - 1;
+                    const u64 block_key = address >> memo_block_shift;
+                    const bool single_block = (end_addr >> memo_block_shift) == block_key;
+                    u32 write_mask = 0;
+                    if (single_block) [[likely]] {
+                        const u32 lo = static_cast<u32>((address >> memo_grain_shift) & 31u);
+                        const u32 hi = static_cast<u32>((end_addr >> memo_grain_shift) & 31u);
+                        write_mask = (~u32{0} >> (31u - (hi - lo))) << lo;
+                    }
                     auto& gate = Core::SessionLandingWriteGate();
-                    if (store_memo_enabled && single_grain) [[likely]] {
-                        const u64 grain_key = address >> memo_grain_shift;
-                        const CoreStoreMemo& memo = store_memos[host_thread_id][grain_key & (kStoreMemoSlots - 1)];
-                        if (memo.grain_key == grain_key && memo.gather_epoch == dirty_mgr.GatherEpoch() &&
-                            memo.mirror_epoch == mirror->UnmarkEpoch() &&
-                            memo.landing_epoch == gate.LandingEpoch() && !gate.AnyLandingActive()) [[likely]] {
+                    auto& memo_table = store_memos[host_thread_id];
+                    const u64 mirror_epoch = mirror->UnmarkEpoch();
+                    const u64 landing_epoch = gate.LandingEpoch();
+                    if (store_memo_enabled && single_block) [[likely]] {
+                        const CoreStoreMemo& memo = memo_table[block_key & (kStoreMemoSlots - 1)];
+                        if (memo.block_key == block_key && (memo.dirty_mask & write_mask) == write_mask &&
+                            memo.gather_epoch == dirty_mgr.GatherEpoch() &&
+                            memo.mirror_epoch == mirror_epoch &&
+                            memo.landing_epoch == landing_epoch && !gate.AnyLandingActive()) [[likely]] {
                             return WriteDone::None;
                         }
                     }
-                    const u64 mirror_epoch = mirror->UnmarkEpoch();
-                    const u64 landing_epoch = gate.LandingEpoch();
-                    if (mirror->AllHeld(address, size)) [[likely]] {
+                    const u64 page = address >> YUZU_PAGEBITS;
+                    const bool single_page = (end_addr >> YUZU_PAGEBITS) == page;
+                    bool is_held = false;
+                    if (single_page && memo_table.held_page == page &&
+                        memo_table.held_mirror_epoch == mirror_epoch) [[likely]] {
+                        is_held = true;
+                    } else if (mirror->AllHeld(address, size)) [[likely]] {
+                        is_held = true;
+                        if (single_page) [[likely]] {
+                            memo_table.held_page = page;
+                            memo_table.held_mirror_epoch = mirror_epoch;
+                        }
+                    }
+                    if (is_held) [[likely]] {
                         gate.BeginGuestWrite(host_thread_id);
                         if (!mirror->HasAnyListed() || !mirror->AnyListed(address, size)) [[likely]] {
-                            const u64 gather_epoch = dirty_mgr.GatherEpoch();
+                            const u64 gather_epoch_before = dirty_mgr.GatherEpoch();
                             dirty_mgr.Collect(address, size);
-                            if (store_memo_enabled && single_grain) [[likely]] {
-                                const u64 grain_key = address >> memo_grain_shift;
-                                store_memos[host_thread_id][grain_key & (kStoreMemoSlots - 1)] = CoreStoreMemo{
-                                    .grain_key = grain_key,
-                                    .gather_epoch = gather_epoch,
-                                    .landing_epoch = landing_epoch,
-                                    .mirror_epoch = mirror_epoch,
-                                };
+                            if (store_memo_enabled && single_block && (gather_epoch_before & 1u) == 0 &&
+                                dirty_mgr.GatherEpoch() == gather_epoch_before) [[likely]] {
+                                CoreStoreMemo& dst = memo_table[block_key & (kStoreMemoSlots - 1)];
+                                if (dst.block_key == block_key && dst.gather_epoch == gather_epoch_before &&
+                                    dst.mirror_epoch == mirror_epoch && dst.landing_epoch == landing_epoch) {
+                                    dst.dirty_mask |= write_mask;
+                                } else {
+                                    dst = CoreStoreMemo{
+                                        .block_key = block_key,
+                                        .gather_epoch = gather_epoch_before,
+                                        .landing_epoch = landing_epoch,
+                                        .mirror_epoch = mirror_epoch,
+                                        .dirty_mask = write_mask,
+                                    };
+                                }
                             }
                             out_gate_slot = host_thread_id;
                             return WriteDone::GateOnly;
@@ -1583,11 +1612,16 @@ struct Memory::Impl {
                 }
             }
             if (mirror != nullptr && address != 0 && size != 0) {
+                const u32 memo_block_shift = memo_grain_shift + 5u;
+                const DAddr end_addr = address + size - 1;
                 if (can_store_memo && alias_count == 1 &&
-                    ((address + size - 1) >> memo_grain_shift) == (address >> memo_grain_shift)) {
-                    const u64 grain_key = address >> memo_grain_shift;
-                    const CoreStoreMemo& memo = store_memos[core][grain_key & (kStoreMemoSlots - 1)];
-                    if (memo.grain_key == grain_key &&
+                    (end_addr >> memo_block_shift) == (address >> memo_block_shift)) {
+                    const u64 block_key = address >> memo_block_shift;
+                    const u32 lo = static_cast<u32>((address >> memo_grain_shift) & 31u);
+                    const u32 hi = static_cast<u32>((end_addr >> memo_grain_shift) & 31u);
+                    const u32 write_mask = (~u32{0} >> (31u - (hi - lo))) << lo;
+                    const CoreStoreMemo& memo = store_memos[core][block_key & (kStoreMemoSlots - 1)];
+                    if (memo.block_key == block_key && (memo.dirty_mask & write_mask) == write_mask &&
                         memo.gather_epoch == gpu_dirty_managers[core].GatherEpoch() &&
                         memo.mirror_epoch == mirror->UnmarkEpoch() &&
                         memo.landing_epoch == Core::SessionLandingWriteGate().LandingEpoch() &&
@@ -1723,16 +1757,30 @@ struct Memory::Impl {
                     collect_one(address);
                 }
             }
+            const u32 memo_block_shift = memo_grain_shift + 5u;
+            const DAddr first_end_addr = first_collect_addr + size - 1;
             if (can_store_memo && alias_count == 1 && collect_count == 1 && mirror_answered &&
-                ((first_collect_addr + size - 1) >> memo_grain_shift) == (first_collect_addr >> memo_grain_shift) &&
+                (memo_gather_epoch & 1u) == 0 &&
+                gpu_dirty_managers[core].GatherEpoch() == memo_gather_epoch &&
+                (first_end_addr >> memo_block_shift) == (first_collect_addr >> memo_block_shift) &&
                 (!mirror->HasAnyListed() || !mirror->AnyListed(first_collect_addr, size))) {
-                const u64 grain_key = first_collect_addr >> memo_grain_shift;
-                store_memos[core][grain_key & (kStoreMemoSlots - 1)] = CoreStoreMemo{
-                    .grain_key = grain_key,
-                    .gather_epoch = memo_gather_epoch,
-                    .landing_epoch = memo_landing_epoch,
-                    .mirror_epoch = memo_mirror_epoch,
-                };
+                const u64 block_key = first_collect_addr >> memo_block_shift;
+                const u32 lo = static_cast<u32>((first_collect_addr >> memo_grain_shift) & 31u);
+                const u32 hi = static_cast<u32>((first_end_addr >> memo_grain_shift) & 31u);
+                const u32 write_mask = (~u32{0} >> (31u - (hi - lo))) << lo;
+                CoreStoreMemo& dst = store_memos[core][block_key & (kStoreMemoSlots - 1)];
+                if (dst.block_key == block_key && dst.gather_epoch == memo_gather_epoch &&
+                    dst.mirror_epoch == memo_mirror_epoch && dst.landing_epoch == memo_landing_epoch) {
+                    dst.dirty_mask |= write_mask;
+                } else {
+                    dst = CoreStoreMemo{
+                        .block_key = block_key,
+                        .gather_epoch = memo_gather_epoch,
+                        .landing_epoch = memo_landing_epoch,
+                        .mirror_epoch = memo_mirror_epoch,
+                        .dirty_mask = write_mask,
+                    };
+                }
             }
         }
     }
@@ -1839,14 +1887,18 @@ struct Memory::Impl {
         }
     };
     struct CoreStoreMemo {
-        u64 grain_key{~u64{0}};
+        u64 block_key{~u64{0}};
         u64 gather_epoch{};
         u64 landing_epoch{};
         u64 mirror_epoch{};
+        u32 dirty_mask{};
+        u32 pad{};
     };
     static constexpr size_t kStoreMemoSlots = 16;
     struct alignas(64) CoreStoreMemoTable {
         std::array<CoreStoreMemo, kStoreMemoSlots> slots{};
+        u64 held_page{~u64{0}};
+        u64 held_mirror_epoch{};
         CoreStoreMemo& operator[](size_t i) noexcept { return slots[i]; }
         const CoreStoreMemo& operator[](size_t i) const noexcept { return slots[i]; }
     };

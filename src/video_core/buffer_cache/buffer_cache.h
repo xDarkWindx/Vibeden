@@ -1454,6 +1454,7 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool ear
                                : (early ? runtime.CurrentTick() : runtime.SubmitForHostRead());
         const u64 tick = side_only ? (VideoCommon::ReadDownloads::kSideTickBit | side_value) : entry.tick;
         const u64 staging_bytes = entry.staging_bytes;
+        InvalidateWrittenMarkMemo();
         if (!read_downloads.Push(entry)) [[unlikely]] {
             static Common::LogBudget budget{8};
             if (const auto note = budget.Next(); note.log) {
@@ -2384,10 +2385,20 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
     const UniformBindMemoValue* found = use_memo ? memo.Find(key) : nullptr;
     UniformBindMemoValue global_found_val{};
     if (!found && use_memo) {
-        if (const auto* g = uniform_bind_global_memo.Find(key.address_space, generation, binding_epoch, gpu_addr, size)) {
-            global_found_val = UniformBindMemoValue{g->device_addr, g->buffer_id};
-            memo.Store(key, global_found_val);
-            found = &global_found_val;
+        if (gpu_memory->PageBits() >= 12) [[likely]] {
+            if (const auto page_hit = uniform_page_bind_memo.Find(key.address_space, generation, binding_epoch,
+                                                                  gpu_addr, size)) {
+                global_found_val = *page_hit;
+                memo.Store(key, global_found_val);
+                found = &global_found_val;
+            }
+        }
+        if (!found) {
+            if (const auto* g = uniform_bind_global_memo.Find(key.address_space, generation, binding_epoch, gpu_addr, size)) {
+                global_found_val = UniformBindMemoValue{g->device_addr, g->buffer_id};
+                memo.Store(key, global_found_val);
+                found = &global_found_val;
+            }
         }
     }
     const bool hit = found != nullptr;
@@ -2462,6 +2473,9 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
     if (use_memo) {
         memo.Store(key, UniformBindMemoValue{*device_addr, BufferId{}});
         if (VideoCommon::MapGeneration::Stable(generation) && gpu_memory->CommandMapGeneration() == generation) {
+            if (gpu_memory->PageBits() >= 12) [[likely]] {
+                uniform_page_bind_memo.Store(key.address_space, generation, binding_epoch, gpu_addr, *device_addr);
+            }
             uniform_bind_global_memo.Store(key.address_space, generation, binding_epoch, gpu_addr, size, *device_addr,
                                            BufferId{});
         }
@@ -2913,6 +2927,7 @@ void BufferCache<P>::CommitAsyncFlushesHigh() {
         second_copy.src_offset = static_cast<size_t>(buffer.CpuAddr()) + copy.src_offset;
         const DAddr orig_device_addr = static_cast<DAddr>(second_copy.src_offset);
         async_downloads.Add(orig_device_addr, copy.size);
+        InvalidateWrittenMarkMemo();
         fence_rewrites.Committed(orig_device_addr, copy.size); // SB2-B2: this copy takes every write marked before it
         // ... but not one waiting in a lot after this commit's position (download_lots=positional): its mark stays.
         if (const u64 later = ForEachLaterWrite(lot_position, orig_device_addr, copy.size,
@@ -4687,29 +4702,71 @@ void BufferCache<P>::UpdateIndexBuffer() {
     const GPUVAddr gpu_addr_begin = index_buffer_ref.StartAddress();
     const GPUVAddr gpu_addr_end = index_buffer_ref.EndAddress();
     const u32 draw_size = (index_buffer_ref.count + index_buffer_ref.first) * u32(index_buffer_ref.FormatSizeInBytes());
+    const u32 address_size = static_cast<u32>(gpu_addr_end - gpu_addr_begin);
+    const u32 clamped_size = (std::min)(address_size, draw_size);
+    const u64 map_gen = gpu_memory->CommandMapGeneration();
+    const size_t as_id = gpu_memory->GetID();
+    const bool use_index_memo =
+        binding_memos_enabled && !Settings::IsGPUFenceBehaviorAccurate() && gpu_memory->PageBits() >= 12;
+    if (use_index_memo && clamped_size != 0) [[likely]] {
+        if (const auto hit = index_range_memo.Find(as_id, map_gen, binding_epoch, gpu_addr_begin, clamped_size)) {
+            bool keep = true;
+            if (VideoCommon::BackStats::VerifyBindingMemos()) [[unlikely]] {
+                const std::optional<DAddr> fresh = gpu_memory->GpuToCpuAddress(gpu_addr_begin);
+                keep = fresh && *fresh == hit->device_addr &&
+                       FindBuffer(*fresh, clamped_size, false) == hit->buffer_id;
+                static std::atomic<bool> logged_index_mismatch{};
+                if (!keep && !logged_index_mismatch.exchange(true, std::memory_order_relaxed)) {
+                    LOG_ERROR(HW_GPU,
+                              "binding memo mismatch (index_range): gpu_addr={:#x} size={:#x}: kept device_addr={:#x} "
+                              "buffer {}, translated {}",
+                              gpu_addr_begin, clamped_size, hit->device_addr, hit->buffer_id.index,
+                              fresh ? fmt::format("{:#x}", *fresh) : std::string{"nothing"});
+                }
+            }
+            if (keep) [[likely]] {
+                if (VideoCommon::BackStats::Enabled()) {
+                    VideoCommon::BackStats::AddSingleWriter(
+                        VideoCommon::BackStats::shared.geometry_bind_memo.update_hits, 1);
+                }
+                channel_state->index_buffer = *hit;
+                return;
+            }
+        }
+    }
+    const u64 epoch_before = binding_epoch;
     // BC-G1: every input of the binding below is in the key (the mapping, read before the translation, and the buffers).
     const VideoCommon::GeometryBindingMemo::UpdateKey key{
         .binding_epoch = binding_epoch,
-        .map_generation = gpu_memory->CommandMapGeneration(),
-        .address_space = gpu_memory->GetID(),
+        .map_generation = map_gen,
+        .address_space = as_id,
         .gpu_begin = gpu_addr_begin,
         .gpu_end = gpu_addr_end,
         .size = draw_size,
         .enable = true,
     };
-    channel_state->index_buffer = GeometryBinding(VideoCommon::GeometryBindingMemo::IndexSlot, key, [&]() -> Binding {
+    const Binding resolved = GeometryBinding(VideoCommon::GeometryBindingMemo::IndexSlot, key, [&]() -> Binding {
         const std::optional<DAddr> device_addr = TranslateBindGpuAddr(gpu_addr_begin);
-        const u32 address_size = static_cast<u32>(gpu_addr_end - gpu_addr_begin);
-        const u32 size = (std::min)(address_size, draw_size);
-        if (size == 0 || !device_addr) {
+        if (clamped_size == 0 || !device_addr) {
             return NULL_BINDING;
         }
         return Binding{
             .device_addr = *device_addr,
-            .size = size,
-            .buffer_id = FindBuffer(*device_addr, size, false),
+            .size = clamped_size,
+            .buffer_id = FindBuffer(*device_addr, clamped_size, false),
         };
     });
+    channel_state->index_buffer = resolved;
+    if (use_index_memo && resolved.buffer_id != NULL_BUFFER_ID && resolved.device_addr != 0 &&
+        binding_epoch == epoch_before && VideoCommon::MapGeneration::Stable(map_gen) &&
+        gpu_memory->CommandMapGeneration() == map_gen) [[likely]] {
+        const Buffer& buf = slot_buffers[resolved.buffer_id];
+        const DAddr dev_page = resolved.device_addr & ~0xFFFULL;
+        const DAddr buf_end = buf.CpuAddr() + buf.SizeBytes();
+        if (buf.CpuAddr() <= dev_page && dev_page <= buf_end) [[likely]] {
+            index_range_memo.Store(as_id, map_gen, binding_epoch, gpu_addr_begin, dev_page, resolved.buffer_id, buf_end);
+        }
+    }
 }
 
 template <class P>
@@ -4942,10 +4999,20 @@ void BufferCache<P>::UpdateUniformBuffers(size_t stage) {
         binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
         if (binding_epoch == epoch_before && binding.buffer_id != NULL_BUFFER_ID &&
             binding_memos_enabled && !Settings::IsGPUFenceBehaviorAccurate()) {
+            const Buffer& resolved_buf = slot_buffers[binding.buffer_id];
+            const DAddr resolved_dev_page = binding.device_addr & ~0xFFFULL;
+            const DAddr resolved_buf_end = resolved_buf.CpuAddr() + resolved_buf.SizeBytes();
+            const bool can_patch_page =
+                gpu_memory->PageBits() >= 12 && resolved_buf.CpuAddr() <= resolved_dev_page &&
+                resolved_dev_page <= resolved_buf_end;
             uniform_bind_memo[stage][index].PatchMatchingValue([&](const auto& k, auto& v) {
                 if (k.epoch == epoch_before && v.device_addr == binding.device_addr &&
                     k.size == binding.size) {
                     v.buffer_id = binding.buffer_id;
+                    if (can_patch_page) [[likely]] {
+                        uniform_page_bind_memo.PatchBufferId(k.address_space, k.generation, k.epoch, k.gpu_addr,
+                                                             resolved_dev_page, binding.buffer_id, resolved_buf_end);
+                    }
                     uniform_bind_global_memo.PatchBufferId(k.address_space, k.generation, k.epoch, k.gpu_addr, k.size,
                                                            binding.device_addr, binding.buffer_id);
                     return true;
@@ -5057,14 +5124,13 @@ void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u3
     // Exact L1D-resident memo for repeated draw writes to the same (device_addr, size) range: skips
     // redundant 2048-page walks in UniformPool, write_keeper, memory_tracker, quiet_pages, gpu_modified_ranges,
     // ArmReadTraps, gpu_written_registry, and list_page_copies when nothing invalidated the range since.
+    // All mutations to early_landed, read_downloads, async_downloads, list_page_copies, watched_handle_pages,
+    // cpu_read_ranges, and Type::GPU clears bump written_mark_epoch so hits remain exact under trap-early.
     const bool split_full = VideoCommon::BackStats::Probes(
         VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Full);
     const bool traps_active = read_traps_policy && ReadTrapsActive();
     const bool memo_eligible = size != 0 && !list_copy_producer && !split_full &&
-                               (traps_active || !AsyncBufferDownloads()) &&
-                               async_downloads.Empty() &&
-                               !(read_back_async && !read_downloads.Empty()) &&
-                               !(read_back_early && !early_landed.Empty());
+                               (traps_active || !AsyncBufferDownloads());
     const u64 cur_epoch = memo_eligible ? written_mark_epoch.load(std::memory_order_acquire) : 0;
     const u64 cur_put_epoch = (memo_eligible && write_keeper) ? write_keeper->PutEpoch() : 0;
     const size_t memo_slot = static_cast<size_t>(((device_addr >> 12) ^ (device_addr >> 18) ^ (size >> 12)) &

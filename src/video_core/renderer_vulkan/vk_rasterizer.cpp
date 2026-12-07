@@ -3783,17 +3783,23 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
     }
     gpu_memory->FlushCaching();
-    lookup.emplace(DrawLookup{.invalidation_generation = pipeline_cache.InvalidationGeneration(),
-                               .map_generation = gpu_memory->CommandMapGeneration(),
-                               .view_epoch = maxwell3d->ViewEpoch(),
-                               .squashed_blend = Settings::values.use_squashed_iterated_blend});
+    const u64 lookup_invalidation_gen = pipeline_cache.InvalidationGeneration();
+    const u64 lookup_map_gen = gpu_memory->CommandMapGeneration();
+    const u64 lookup_view_epoch = maxwell3d->ViewEpoch();
+    const bool lookup_squashed_blend = Settings::values.use_squashed_iterated_blend;
     GraphicsPipeline* pipeline = pipeline_cache.CurrentGraphicsPipeline();
     GraphicsPipeline* occl_prepass = nullptr;
     if (pipeline != nullptr && pipeline->IsBuilt()) {
         pipeline = pipeline_cache.OcclLeanPipeline(pipeline, maxwell3d->regs, &occl_prepass);
     }
-    lookup->pipeline = pipeline;
-    lookup->occl_prepass = occl_prepass;
+    const auto store_lookup = [&]() {
+        lookup.emplace(DrawLookup{.pipeline = pipeline,
+                                   .occl_prepass = occl_prepass,
+                                   .invalidation_generation = lookup_invalidation_gen,
+                                   .map_generation = lookup_map_gen,
+                                   .view_epoch = lookup_view_epoch,
+                                   .squashed_blend = lookup_squashed_blend});
+    };
     facts.pipeline_ready = pipeline != nullptr && pipeline->IsBuilt();
     if (facts.pipeline_ready) {
         facts.mesh = pipeline->IsMeshPipeline();
@@ -3811,6 +3817,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         }
     }
     if (const RV::LendReason reason = RV::ClassifyTwoStage(facts, raw_index_conversion, true); reason != RV::LendReason::Posted) {
+        store_lookup();
         release_staged();
         if (raw_index_conversion && facts.pipeline_ready && !facts.mesh && BackStats::Enabled()) {
             RV::CheckCounters::Add(RV::checks.vertex_lent_after_index_lookup, 1);
@@ -3823,6 +3830,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         mesh_launch = MeshLaunchOf(maxwell3d->draw_manager.draw_state, is_indexed);
         if (const auto reason = RV::CheckPostedMesh(device.MeshLimits(), pipeline->HasTaskProgram(), mesh_launch);
             reason != RV::LendReason::Posted) {
+            store_lookup();
             release_staged();
             NoteLend(reason);
             return false;
@@ -3851,6 +3859,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     if (zpass_charged && !samples_budget.TryReserveDraw(!HasUnplayedWork(),
                                                         query_cache_runtime.UnbudgetedLedgerMutations(),
                                                         SamplesPressureSource())) {
+        store_lookup();
         release_staged();
         RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false; // lent: the caller catches R up, which refreshes the budget

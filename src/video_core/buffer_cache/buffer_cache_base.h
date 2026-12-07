@@ -1025,6 +1025,7 @@ public:
             words[page_idx >> 6].fetch_or(bit, std::memory_order_seq_cst);
             watched_handle_page_count.fetch_add(1, std::memory_order_release);
             watched_handle_pages.push_back(page);
+            InvalidateWrittenMarkMemo();
             device_memory.UpdatePagesCachedCount(page, Core::DEVICE_PAGESIZE, 1);
         }
     }
@@ -2065,6 +2066,188 @@ private:
         }
     };
     UniformBindGlobalMemo uniform_bind_global_memo{};
+    /// 4 KiB L1D-resident 2-way page-granularity uniform bind memo (64 sets x 2 ways x 32 B = 1 cache line/set).
+    /// Covers 128 distinct 4 KiB GPU pages (= 512 KiB = up to 2,048 256B UBOs) so sub-page UBO offsets hit
+    /// in L1D without re-translating or re-calling FindBuffer when the resolved buffer covers [device_addr, +size).
+    struct UniformPageBindMemo {
+        static constexpr size_t NumSets = 64;
+        struct Entry {
+            u64 gpu_page{};
+            DAddr device_page{};
+            DAddr buffer_end{};
+            BufferId buffer_id{};
+            u32 stamp{};
+        };
+        static_assert(sizeof(Entry) == 32);
+        struct alignas(64) Set {
+            Entry ways[2]{};
+        };
+        static_assert(sizeof(Set) == 64);
+
+        std::array<Set, NumSets> sets{};
+        size_t active_as{static_cast<size_t>(-1)};
+        u64 active_gen{~u64{0}};
+        u64 active_epoch{~u64{0}};
+        u32 current_stamp{1};
+
+        static size_t SetIndex(u64 gpu_page) noexcept {
+            return static_cast<size_t>((gpu_page ^ (gpu_page >> 6) ^ (gpu_page >> 12)) & (NumSets - 1));
+        }
+
+        void SyncContext(size_t as_id, u64 gen, u64 epoch) noexcept {
+            if (active_as == as_id && active_gen == gen && active_epoch == epoch) [[likely]] {
+                return;
+            }
+            active_as = as_id;
+            active_gen = gen;
+            active_epoch = epoch;
+            if (++current_stamp == 0) [[unlikely]] {
+                for (auto& set : sets) {
+                    set.ways[0].stamp = 0;
+                    set.ways[1].stamp = 0;
+                }
+                current_stamp = 1;
+            }
+        }
+
+        [[nodiscard]] std::optional<UniformBindMemoValue> Find(size_t as_id, u64 gen, u64 epoch,
+                                                               GPUVAddr gpu_addr, u32 size) noexcept {
+            SyncContext(as_id, gen, epoch);
+            const u64 gpu_page = gpu_addr >> 12;
+            auto& w = sets[SetIndex(gpu_page)].ways;
+            const u32 st = current_stamp;
+            auto make_val = [&](const Entry& e) -> UniformBindMemoValue {
+                const DAddr dev_addr = e.device_page + (gpu_addr & 0xFFFULL);
+                BufferId bid{};
+                if (e.buffer_id && dev_addr <= e.buffer_end && u64{size} <= e.buffer_end - dev_addr) [[likely]] {
+                    bid = e.buffer_id;
+                }
+                return UniformBindMemoValue{dev_addr, bid};
+            };
+            if (w[0].stamp == st && w[0].gpu_page == gpu_page) [[likely]] {
+                return make_val(w[0]);
+            }
+            if (w[1].stamp == st && w[1].gpu_page == gpu_page) {
+                std::swap(w[0], w[1]);
+                return make_val(w[0]);
+            }
+            return std::nullopt;
+        }
+
+        void Store(size_t as_id, u64 gen, u64 epoch, GPUVAddr gpu_addr, DAddr device_addr) noexcept {
+            SyncContext(as_id, gen, epoch);
+            const u64 gpu_page = gpu_addr >> 12;
+            const DAddr device_page = device_addr & ~0xFFFULL;
+            auto& w = sets[SetIndex(gpu_page)].ways;
+            const u32 st = current_stamp;
+            if (w[0].stamp == st && w[0].gpu_page == gpu_page) {
+                w[0].device_page = device_page;
+                return;
+            }
+            if (w[1].stamp == st && w[1].gpu_page == gpu_page) {
+                w[1].device_page = device_page;
+                std::swap(w[0], w[1]);
+                return;
+            }
+            w[1] = w[0];
+            w[0] = Entry{
+                .gpu_page = gpu_page,
+                .device_page = device_page,
+                .buffer_end = 0,
+                .buffer_id = BufferId{},
+                .stamp = st,
+            };
+        }
+
+        void PatchBufferId(size_t as_id, u64 gen, u64 epoch, GPUVAddr gpu_addr, DAddr device_page,
+                           BufferId buffer_id, DAddr buffer_end) noexcept {
+            if (active_as != as_id || active_gen != gen || active_epoch != epoch) {
+                return;
+            }
+            const u64 gpu_page = gpu_addr >> 12;
+            auto& w = sets[SetIndex(gpu_page)].ways;
+            const u32 st = current_stamp;
+            for (auto& e : w) {
+                if (e.stamp == st && e.gpu_page == gpu_page && e.device_page == device_page) {
+                    e.buffer_id = buffer_id;
+                    e.buffer_end = buffer_end;
+                    return;
+                }
+            }
+        }
+    };
+    UniformPageBindMemo uniform_page_bind_memo{};
+    /// 1 KiB L1D-resident page-granularity index buffer memo (32 direct-mapped entries).
+    /// Hits across varying per-draw index (count, first) and sub-page start offsets as long as
+    /// [device_addr, device_addr + size) stays within the resolved buffer under the same epoch/gen.
+    struct IndexRangeMemo {
+        static constexpr size_t NumSlots = 32;
+        struct Entry {
+            u64 gpu_page{};
+            DAddr device_page{};
+            DAddr buffer_end{};
+            BufferId buffer_id{};
+            u32 stamp{};
+        };
+        static_assert(sizeof(Entry) == 32);
+
+        std::array<Entry, NumSlots> slots{};
+        size_t active_as{static_cast<size_t>(-1)};
+        u64 active_gen{~u64{0}};
+        u64 active_epoch{~u64{0}};
+        u32 current_stamp{1};
+
+        static size_t SlotIndex(u64 gpu_page) noexcept {
+            return static_cast<size_t>((gpu_page ^ (gpu_page >> 5) ^ (gpu_page >> 10)) & (NumSlots - 1));
+        }
+
+        void SyncContext(size_t as_id, u64 gen, u64 epoch) noexcept {
+            if (active_as == as_id && active_gen == gen && active_epoch == epoch) [[likely]] {
+                return;
+            }
+            active_as = as_id;
+            active_gen = gen;
+            active_epoch = epoch;
+            if (++current_stamp == 0) [[unlikely]] {
+                for (auto& e : slots) {
+                    e.stamp = 0;
+                }
+                current_stamp = 1;
+            }
+        }
+
+        [[nodiscard]] std::optional<Binding> Find(size_t as_id, u64 gen, u64 epoch,
+                                                  GPUVAddr gpu_addr, u32 size) noexcept {
+            SyncContext(as_id, gen, epoch);
+            const u64 gpu_page = gpu_addr >> 12;
+            const Entry& e = slots[SlotIndex(gpu_page)];
+            if (e.stamp == current_stamp && e.gpu_page == gpu_page) [[likely]] {
+                const DAddr dev_addr = e.device_page + (gpu_addr & 0xFFFULL);
+                if (e.buffer_id && dev_addr <= e.buffer_end && u64{size} <= e.buffer_end - dev_addr) [[likely]] {
+                    return Binding{
+                        .device_addr = dev_addr,
+                        .size = size,
+                        .buffer_id = e.buffer_id,
+                    };
+                }
+            }
+            return std::nullopt;
+        }
+
+        void Store(size_t as_id, u64 gen, u64 epoch, GPUVAddr gpu_addr, DAddr device_page,
+                   BufferId buffer_id, DAddr buffer_end) noexcept {
+            SyncContext(as_id, gen, epoch);
+            const u64 gpu_page = gpu_addr >> 12;
+            slots[SlotIndex(gpu_page)] = Entry{
+                .gpu_page = gpu_page,
+                .device_page = device_page,
+                .buffer_end = buffer_end,
+                .buffer_id = buffer_id,
+                .stamp = current_stamp,
+            };
+        }
+    };
+    IndexRangeMemo index_range_memo{};
     /// Exact L1D-resident memo for repeated MarkWrittenBuffer calls on the same (device_addr, size) range
     /// while no GPU-modified bit, read trap, write_keeper Put, cpu_read_ranges addition, or list-page copy
     /// changed in between. 64 * 32 B = 2 KiB.

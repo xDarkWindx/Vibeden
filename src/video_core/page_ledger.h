@@ -749,13 +749,15 @@ public:
     static constexpr std::size_t kSlots = Slots;
     static constexpr std::size_t kMaskWords = kSlots / 64;
     using SlotMask = std::array<std::uint64_t, kMaskWords>;
-    static constexpr std::size_t kTableEntries = Slots > 2048 ? 16384 : 8192;
+    static constexpr std::size_t kTableEntries = Slots > 2048 ? 16384 : 4096;
     static constexpr std::size_t kMaxPages = kTableEntries / 2;
+    static constexpr std::size_t kFilterSize = 2048;
+    static constexpr std::size_t kFilterMask = kFilterSize - 1;
     static constexpr std::size_t kInlineSlots = 8;
     enum class Answer : std::uint8_t { None, Some, Doubt };
 
     explicit CompactUniformPoolPagesBase(std::size_t address_bits = RenderPages::kAddressBits)
-        : pages{std::size_t{1} << (address_bits - RenderPages::kPageBits)}, bits(pages / 64 + 1), table(kTableEntries) {}
+        : pages{std::size_t{1} << (address_bits - RenderPages::kPageBits)}, table(kTableEntries) {}
     CompactUniformPoolPagesBase(const CompactUniformPoolPagesBase&) = delete;
     CompactUniformPoolPagesBase& operator=(const CompactUniformPoolPagesBase&) = delete;
 
@@ -776,9 +778,16 @@ public:
             return;
         }
         const std::uint64_t last = end >> RenderPages::kPageBits;
+        const std::uint64_t span64 = last - first + 1;
+        if (span64 > ~std::uint32_t{0}) [[unlikely]] {
+            Remove(slot);
+            lost = true;
+            return;
+        }
+        const std::uint32_t span = static_cast<std::uint32_t>(span64);
         SlotRange& range = ranges[slot];
-        if (range.live) {
-            if (!lost && range.first == first && range.last == last) {
+        if (range.span != 0) {
+            if (!lost && range.first == first && range.span == span) {
                 return;
             }
             Remove(slot);
@@ -818,18 +827,19 @@ public:
                     ++e.count;
                 }
             }
-            bits[page >> 6] |= std::uint64_t{1} << (page & 63);
-            range = SlotRange{first, page, true};
+            range = SlotRange{first, static_cast<std::uint32_t>(page - first + 1), 0};
         }
     }
 
     void Remove(std::size_t slot) {
-        if (slot >= kSlots || !ranges[slot].live) {
+        if (slot >= kSlots || ranges[slot].span == 0) {
             return;
         }
         SlotRange& range = ranges[slot];
-        range.live = false;
-        for (std::uint64_t page = range.first; page <= range.last; ++page) {
+        const std::uint64_t first = range.first;
+        const std::uint64_t last = first + range.span - 1;
+        range.span = 0;
+        for (std::uint64_t page = first; page <= last; ++page) {
             const std::size_t table_index = Find(page);
             if (table_index == kNotFound) {
                 lost = true;
@@ -856,21 +866,15 @@ public:
             }
             if (removed && e.count == 0) {
                 Erase(table_index);
-                bits[page >> 6] &= ~(std::uint64_t{1} << (page & 63));
             }
         }
     }
 
     void Clear() {
         for (SlotRange& range : ranges) {
-            if (!range.live) {
-                continue;
-            }
-            range.live = false;
-            for (std::uint64_t page = range.first; page <= range.last; ++page) {
-                bits[page >> 6] &= ~(std::uint64_t{1} << (page & 63));
-            }
+            range.span = 0;
         }
+        page_filter.fill(0);
         if (++generation == 0) {
             for (Entry& entry : table) {
                 entry.generation = 0;
@@ -889,16 +893,38 @@ public:
         if (page >= pages) [[unlikely]] {
             return false;
         }
-        return ((bits[page >> 6] >> (page & 63)) & 1ULL) != 0;
+        return page_filter[FilterIndex(page)] != 0;
     }
 
     [[nodiscard]] bool MayHold(std::uint64_t address, std::uint64_t size) const {
-        if (lost) {
+        if (lost) [[unlikely]] {
             return true;
         }
-        bool any = false;
-        ForEachWord(address, size, [&any](std::size_t, std::uint64_t word) { any = any || word != 0; });
-        return any;
+        if (size == 0 || occupied == 0) {
+            return false;
+        }
+        const std::uint64_t first = address >> RenderPages::kPageBits;
+        if (first >= pages) [[unlikely]] {
+            return false;
+        }
+        const std::uint64_t end = address + size - 1;
+        const std::uint64_t last =
+            end < address ? std::uint64_t{pages - 1} : (std::min)(end >> RenderPages::kPageBits, std::uint64_t{pages - 1});
+        if (last - first < occupied && last - first < kFilterSize) {
+            for (std::uint64_t page = first; page <= last; ++page) {
+                if (page_filter[FilterIndex(page)] != 0 && Find(page) != kNotFound) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (std::size_t i = 0; i < occupied; ++i) {
+            const std::uint64_t p = live_pages[i];
+            if (p >= first && p <= last) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// Visits every candidate slot on pages of [address, address + size) without allocating a wide SlotMask on stack.
@@ -909,7 +935,7 @@ public:
         if (lost) [[unlikely]] {
             return Answer::Doubt;
         }
-        if (size == 0) {
+        if (size == 0 || occupied == 0) {
             return Answer::None;
         }
         const std::uint64_t first = address >> RenderPages::kPageBits;
@@ -919,14 +945,14 @@ public:
         const std::uint64_t end = address + size - 1;
         const std::uint64_t last =
             end < address ? std::uint64_t{pages - 1} : (std::min)(end >> RenderPages::kPageBits, std::uint64_t{pages - 1});
-        // Single-page fast path (~98% of invalidations): zero heap/stack vector, snapshot 16 B inline array.
+        // Single-page fast path (~98% of invalidations): 4 KiB L1D folded filter + 16 B inline snapshot.
         if (first == last) [[likely]] {
-            if (((bits[first >> 6] >> (first & 63)) & 1ULL) == 0) {
+            if (page_filter[FilterIndex(first)] == 0) [[likely]] {
                 return Answer::None;
             }
             const std::size_t ti = Find(first);
-            if (ti == kNotFound) [[unlikely]] {
-                return Answer::Doubt;
+            if (ti == kNotFound) [[likely]] {
+                return Answer::None;
             }
             const Entry& e = table[ti];
             if (e.overflow_idx == 0) [[likely]] {
@@ -950,7 +976,6 @@ public:
         std::size_t inline_n = 0;
         std::vector<std::uint16_t> extra_buf;
         bool found = false;
-        bool broken = false;
         const auto push_slot = [&](std::uint16_t s) {
             if (inline_n < inline_buf.size()) {
                 inline_buf[inline_n++] = s;
@@ -958,33 +983,41 @@ public:
                 extra_buf.push_back(s);
             }
         };
-        ForEachWord(address, size, [&](std::size_t word_index, std::uint64_t word) {
-            for (; word != 0; word &= word - 1) {
-                const std::uint64_t page =
-                    std::uint64_t{word_index} * 64 + static_cast<std::uint64_t>(std::countr_zero(word));
-                const std::size_t ti = Find(page);
-                if (ti == kNotFound) {
-                    broken = true;
-                    continue;
+        const auto collect_entry = [&](const Entry& e) {
+            found = true;
+            if (e.overflow_idx == 0) {
+                for (std::uint16_t i = 0; i < e.count; ++i) {
+                    push_slot(e.inline_ids[i]);
                 }
-                found = true;
-                const Entry& e = table[ti];
-                if (e.overflow_idx == 0) {
-                    for (std::uint16_t i = 0; i < e.count; ++i) {
-                        push_slot(e.inline_ids[i]);
-                    }
-                } else {
-                    const SlotMask& mask = overflow_masks[e.overflow_idx - 1];
-                    for (std::size_t w = 0; w < kMaskWords; ++w) {
-                        for (std::uint64_t m = mask[w]; m != 0; m &= m - 1) {
-                            push_slot(static_cast<std::uint16_t>(w * 64 + static_cast<std::size_t>(std::countr_zero(m))));
-                        }
+            } else {
+                const SlotMask& mask = overflow_masks[e.overflow_idx - 1];
+                for (std::size_t w = 0; w < kMaskWords; ++w) {
+                    for (std::uint64_t m = mask[w]; m != 0; m &= m - 1) {
+                        push_slot(static_cast<std::uint16_t>(w * 64 + static_cast<std::size_t>(std::countr_zero(m))));
                     }
                 }
             }
-        });
-        if (broken) {
-            return Answer::Doubt;
+        };
+        if (last - first < occupied && last - first < kFilterSize) {
+            for (std::uint64_t page = first; page <= last; ++page) {
+                if (page_filter[FilterIndex(page)] == 0) {
+                    continue;
+                }
+                const std::size_t ti = Find(page);
+                if (ti != kNotFound) {
+                    collect_entry(table[ti]);
+                }
+            }
+        } else {
+            for (std::size_t i = 0; i < occupied; ++i) {
+                const std::uint64_t p = live_pages[i];
+                if (p >= first && p <= last) [[unlikely]] {
+                    const std::size_t ti = Find(p);
+                    if (ti != kNotFound) [[likely]] {
+                        collect_entry(table[ti]);
+                    }
+                }
+            }
         }
         if (!found) {
             return Answer::None;
@@ -1003,38 +1036,54 @@ public:
             out = SlotMask{};
             return Answer::Doubt;
         }
+        if (size == 0 || occupied == 0) {
+            return Answer::None;
+        }
+        const std::uint64_t first = address >> RenderPages::kPageBits;
+        if (first >= pages) [[unlikely]] {
+            return Answer::None;
+        }
+        const std::uint64_t end = address + size - 1;
+        const std::uint64_t last =
+            end < address ? std::uint64_t{pages - 1} : (std::min)(end >> RenderPages::kPageBits, std::uint64_t{pages - 1});
         bool found = false;
-        bool broken = false;
-        ForEachWord(address, size, [&](std::size_t word_index, std::uint64_t word) {
-            for (; word != 0; word &= word - 1) {
-                const std::uint64_t page =
-                    std::uint64_t{word_index} * 64 + static_cast<std::uint64_t>(std::countr_zero(word));
-                const std::size_t ti = Find(page);
-                if (ti == kNotFound) {
-                    broken = true;
+        const auto collect_entry = [&](const Entry& e) {
+            if (!found) {
+                out = SlotMask{};
+                found = true;
+            }
+            if (e.overflow_idx == 0) {
+                for (std::uint16_t i = 0; i < e.count; ++i) {
+                    const std::size_t s = e.inline_ids[i];
+                    out[s >> 6] |= std::uint64_t{1} << (s & 63);
+                }
+            } else {
+                const SlotMask& mask = overflow_masks[e.overflow_idx - 1];
+                for (std::size_t i = 0; i < kMaskWords; ++i) {
+                    out[i] |= mask[i];
+                }
+            }
+        };
+        if (last - first < occupied && last - first < kFilterSize) {
+            for (std::uint64_t page = first; page <= last; ++page) {
+                if (page_filter[FilterIndex(page)] == 0) {
                     continue;
                 }
-                if (!found) {
-                    out = SlotMask{};
-                    found = true;
+                const std::size_t ti = Find(page);
+                if (ti != kNotFound) {
+                    collect_entry(table[ti]);
                 }
-                const Entry& e = table[ti];
-                if (e.overflow_idx == 0) {
-                    for (std::uint16_t i = 0; i < e.count; ++i) {
-                        const std::size_t s = e.inline_ids[i];
-                        out[s >> 6] |= std::uint64_t{1} << (s & 63);
-                    }
-                } else {
-                    const SlotMask& mask = overflow_masks[e.overflow_idx - 1];
-                    for (std::size_t i = 0; i < kMaskWords; ++i) {
-                        out[i] |= mask[i];
+            }
+        } else {
+            for (std::size_t i = 0; i < occupied; ++i) {
+                const std::uint64_t p = live_pages[i];
+                if (p >= first && p <= last) [[unlikely]] {
+                    const std::size_t ti = Find(p);
+                    if (ti != kNotFound) [[likely]] {
+                        collect_entry(table[ti]);
                     }
                 }
             }
-        });
-        if (broken) {
-            out = SlotMask{};
-            return Answer::Doubt;
         }
         return found ? Answer::Some : Answer::None;
     }
@@ -1050,12 +1099,14 @@ private:
     static constexpr std::size_t kNotFound = ~std::size_t{0};
     static constexpr std::size_t kMask = kTableEntries - 1;
     static_assert((kTableEntries & kMask) == 0, "the table's size is a power of two");
+    static_assert((kFilterSize & kFilterMask) == 0, "the filter size is a power of two");
 
     struct SlotRange {
         std::uint64_t first{};
-        std::uint64_t last{};
-        bool live{};
+        std::uint32_t span{};
+        std::uint32_t pad{};
     };
+    static_assert(sizeof(SlotRange) == 16);
     struct Entry {
         std::uint64_t page{};
         std::uint32_t generation{};
@@ -1065,6 +1116,9 @@ private:
     };
     static_assert(sizeof(Entry) == 32, "CompactUniformPoolPagesBase::Entry fits in half a cache line");
 
+    [[nodiscard]] static std::size_t FilterIndex(std::uint64_t page) noexcept {
+        return static_cast<std::size_t>(page) & kFilterMask;
+    }
     [[nodiscard]] static std::size_t Home(std::uint64_t page) noexcept {
         constexpr unsigned shift = 64u - static_cast<unsigned>(std::countr_zero(kTableEntries));
         return static_cast<std::size_t>((page * 0x9E3779B97F4A7C15ULL) >> shift) & kMask;
@@ -1092,45 +1146,41 @@ private:
         if (occupied >= kMaxPages) {
             return kNotFound;
         }
+        dense_pos[table_index] = static_cast<std::uint16_t>(occupied);
+        live_pages[occupied] = page;
         ++occupied;
+        ++page_filter[FilterIndex(page)];
         table[table_index] = Entry{page, generation, 0, 0, {}};
         return table_index;
     }
     void Erase(std::size_t hole) {
+        const std::uint64_t erased_page = table[hole].page;
+        const std::uint16_t dp = dense_pos[hole];
+        const std::size_t last_dp = --occupied;
+        if (dp != last_dp) {
+            const std::uint64_t moved_page = live_pages[last_dp];
+            live_pages[dp] = moved_page;
+            const std::size_t moved_ti = Find(moved_page);
+            if (moved_ti != kNotFound) [[likely]] {
+                dense_pos[moved_ti] = dp;
+            }
+        }
         for (std::size_t next = (hole + 1) & kMask; Occupied(next); next = (next + 1) & kMask) {
             const std::size_t home = Home(table[next].page);
             if (((next - home) & kMask) >= ((next - hole) & kMask)) {
                 table[hole] = table[next];
+                dense_pos[hole] = dense_pos[next];
                 hole = next;
             }
         }
         table[hole].generation = 0;
-        --occupied;
-    }
-    template <class Visit>
-    void ForEachWord(std::uint64_t address, std::uint64_t size, Visit&& visit) const {
-        if (size == 0) {
-            return;
-        }
-        const std::uint64_t first = address >> RenderPages::kPageBits;
-        if (first >= pages) {
-            return;
-        }
-        const std::uint64_t end = address + size - 1;
-        const std::uint64_t last =
-            end < address ? std::uint64_t{pages - 1} : (std::min)(end >> RenderPages::kPageBits, std::uint64_t{pages - 1});
-        for (std::uint64_t page = first; page <= last;) {
-            const std::uint64_t word_end = (std::min)(last, page | 63);
-            const std::uint64_t count = word_end - page + 1;
-            const std::uint64_t mask = (count == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << count) - 1) << (page % 64);
-            const std::size_t word_index = static_cast<std::size_t>(page / 64);
-            visit(word_index, bits[word_index] & mask);
-            page = word_end + 1;
-        }
+        --page_filter[FilterIndex(erased_page)];
     }
 
     std::size_t pages;
-    std::vector<std::uint64_t> bits;
+    std::array<std::uint16_t, kFilterSize> page_filter{};
+    std::array<std::uint64_t, kMaxPages> live_pages{};
+    std::array<std::uint16_t, kTableEntries> dense_pos{};
     std::vector<Entry> table;
     std::vector<SlotMask> overflow_masks;
     std::array<SlotRange, kSlots> ranges{};

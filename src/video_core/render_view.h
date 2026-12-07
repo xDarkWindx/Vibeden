@@ -217,8 +217,9 @@ public:
                 const std::size_t i = static_cast<std::size_t>(std::countr_zero(s));
                 std::uint64_t word = bits[i];
                 bits[i] = 0;
+                const std::uint32_t base = static_cast<std::uint32_t>(i * 64);
                 for (; word != 0; word &= word - 1) {
-                    visit(static_cast<std::uint32_t>(i * 64 + static_cast<std::size_t>(std::countr_zero(word))));
+                    visit(base + static_cast<std::uint32_t>(std::countr_zero(word)));
                 }
             }
             summary_mask = 0;
@@ -332,9 +333,11 @@ void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Tabl
     } else if (out.overflow) {
         written.Clear();
     } else {
+        WordPair* dst = out.pairs.data();
         written.TakeEach([&](std::uint32_t index) {
-            out.pairs[out.count++] = WordPair{index, words[index]};
+            *dst++ = WordPair{index, words[index]};
         });
+        out.count = static_cast<std::uint32_t>(dst - out.pairs.data());
     }
     out.seed = seed || out.overflow;
 }
@@ -374,6 +377,12 @@ void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Tabl
         });
     } else if (out.overflow) {
         written.Clear();
+    } else if (written.Count() <= InlinePairs) [[likely]] {
+        WordPair* dst = out.inline_pairs.data();
+        written.TakeEach([&](std::uint32_t index) {
+            *dst++ = WordPair{index, words[index]};
+        });
+        out.count = static_cast<std::uint32_t>(dst - out.inline_pairs.data());
     } else {
         written.TakeEach([&](std::uint32_t index) {
             out.Push(WordPair{index, words[index]});

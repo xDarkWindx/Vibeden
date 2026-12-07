@@ -265,6 +265,8 @@ public:
             }
             Hooks::At("g.after_inc");
         }
+        // Odd epoch while Gather is draining current/back_buffer; second bump inside guard makes it even once
+        // drained so writers caching GatherEpoch() around Collect() never record a drained batch's epoch.
         gather_epoch.fetch_add(1, std::memory_order_seq_cst);
         {
             std::scoped_lock lk(guard);
@@ -273,6 +275,7 @@ public:
             if (HasWrites(t)) {
                 front_buffer.emplace_back(t);
             }
+            gather_epoch.fetch_add(1, std::memory_order_seq_cst);
             if constexpr (Diag) {
                 // After the swap, still under the guard: the guard orders the takings, so the lot
                 // number is the order of the takings, not of the increments.
