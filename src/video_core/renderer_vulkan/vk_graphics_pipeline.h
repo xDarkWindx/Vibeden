@@ -51,12 +51,24 @@ struct HandleTableStaging {
     // 256 KiB covers large GPU-modified descriptor/handle tables (e.g. 80 KiB tables that hit 100% refusal at 64 KiB)
     // without forcing synchronous LendDraw; staging memory is allocated on demand from staging_pool.
     static constexpr size_t MaxBytes = 256 * 1024;
+    struct HandleFieldLayout {
+        u32 table_offset{}; ///< Byte offset of this Copy within the handle table [0..span)
+        u32 stride{};       ///< Record stride in bytes (0 = compare full raw buffer)
+        u32 count{};        ///< Number of table records
+        u32 field_offset{}; ///< Byte offset of the u32 handle word within each record
+        u32 excl_count{};   ///< Number of active exclusion words (<= 4)
+        std::array<u32, 4> excl_offsets{};
+        std::array<u32, 4> excl_masks{};
+
+        bool operator==(const HandleFieldLayout&) const noexcept = default;
+    };
     struct Copy {
         VkBuffer source;
         VkDeviceSize source_offset;
         size_t staging_offset;
         size_t capture_offset;
         size_t size;
+        HandleFieldLayout layout{};
     };
     boost::container::static_vector<Copy, MaxCopies> copies;
     boost::container::static_vector<WfiSyncTarget, MaxCopies> pinned;

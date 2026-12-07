@@ -1412,8 +1412,23 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                         buffer_cache.runtime.PinWfiTargets(std::span{&target, 1});
                                         staged->pinned.push_back(target);
                                     }
+                                    const size_t table_off = static_cast<size_t>(gpu - base + begin - *device_addr);
+                                    HandleTableStaging::HandleFieldLayout field_layout{};
+                                    if (source.stride > 0 && desc.count > 0 && !source.width_query) {
+                                        field_layout.table_offset = static_cast<u32>(table_off);
+                                        field_layout.stride = source.stride;
+                                        field_layout.count = desc.count;
+                                        field_layout.field_offset = source.offset;
+                                        for (const auto& ex : source.exclusions) {
+                                            if (ex.mask != 0 && field_layout.excl_count < 4) {
+                                                field_layout.excl_offsets[field_layout.excl_count] = ex.offset;
+                                                field_layout.excl_masks[field_layout.excl_count] = ex.mask;
+                                                ++field_layout.excl_count;
+                                            }
+                                        }
+                                    }
                                     staged->copies.push_back({handle, buffer->Offset(begin), staged->bytes,
-                                        static_cast<size_t>(gpu - base + begin - *device_addr), size});
+                                        table_off, size, field_layout});
                                     staged->bytes += size;
                                 });
                                 if (source_missing) {

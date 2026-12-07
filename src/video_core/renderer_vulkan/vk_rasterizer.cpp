@@ -1108,6 +1108,9 @@ struct RasterizerVulkan::SpeculativeHandleTableCache {
         VkBuffer source{VK_NULL_HANDLE};
         VkDeviceSize source_offset{};
         size_t size{};
+        u32 table_offset{};
+        u32 stride{};
+        u32 field_offset{};
 
         bool operator==(const RegionKey&) const noexcept = default;
     };
@@ -1118,6 +1121,8 @@ struct RasterizerVulkan::SpeculativeHandleTableCache {
             h ^= static_cast<u64>(k.source_offset) * 0x9E3779B97F4A7C15ULL;
             h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ULL;
             h ^= static_cast<u64>(k.size) * 0x94D049BB133111EBULL;
+            h ^= (static_cast<u64>(k.stride) << 32) | k.field_offset;
+            h ^= static_cast<u64>(k.table_offset) * 0x517CC1B727220A95ULL;
             return static_cast<size_t>(h ^ (h >> 31));
         }
     };
@@ -1135,6 +1140,7 @@ struct RasterizerVulkan::SpeculativeHandleTableCache {
         RegionKey key;
         size_t staging_offset{};
         size_t predicted_offset{};
+        HandleTableStaging::HandleFieldLayout layout{};
     };
 
     struct PendingReadback {
@@ -1153,6 +1159,7 @@ struct RasterizerVulkan::SpeculativeHandleTableCache {
     u64 mismatches{};
     u64 poisoned_count{};
     u64 recovered_count{};
+    u64 nonhandle_ignored{};
     u64 last_logged_total{};
 };
 
@@ -4377,9 +4384,10 @@ void RasterizerVulkan::ClearSpeculativeHandleTables() {
     if (cache.speculated != 0 || cache.sync_reads != 0 || cache.mismatches != 0) {
         LOG_INFO(Render_Vulkan,
                  "[SpeculativeHandles] shutdown: speculated={} sync={} verified={} mismatches={} "
-                 "poisoned={} recovered={} pending={} entries={}",
+                 "poisoned={} recovered={} nonhandle_ignored={} pending={} entries={}",
                  cache.speculated, cache.sync_reads, cache.verified_matches, cache.mismatches,
-                 cache.poisoned_count, cache.recovered_count, cache.pending.size(), cache.entries.size());
+                 cache.poisoned_count, cache.recovered_count, cache.nonhandle_ignored,
+                 cache.pending.size(), cache.entries.size());
     }
     for (auto& p : cache.pending) {
         buffer_cache.runtime.FreeDeferredStagingBuffer(p.slice);
@@ -4406,6 +4414,54 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
         speculative_handle_tables = std::make_unique<SpeculativeHandleTableCache>();
     }
 
+    // Exact strided comparison of only the bytes actually decoded by ConfigureSplitImpl
+    // (u32 handle word + masked u32 exclusion words per record), ignoring dynamic non-handle
+    // struct fields (e.g. light positions or animation floats) that change every frame.
+    const auto handle_bytes_equal = [](const u8* a, const u8* b, size_t size,
+                                       const HandleTableStaging::HandleFieldLayout& layout,
+                                       bool& raw_differed) noexcept -> bool {
+        raw_differed = false;
+        if (std::memcmp(a, b, size) == 0) {
+            return true;
+        }
+        raw_differed = true;
+        if (layout.stride == 0 || layout.count == 0) {
+            return false;
+        }
+        const u64 copy_begin = layout.table_offset;
+        const u64 copy_end = copy_begin + size;
+        const auto word_equal = [&](u64 pos, u32 mask) noexcept -> bool {
+            if (pos + sizeof(u32) <= copy_begin || pos >= copy_end) {
+                return true;
+            }
+            if (pos >= copy_begin && pos + sizeof(u32) <= copy_end) {
+                u32 wa{};
+                u32 wb{};
+                std::memcpy(&wa, a + (pos - copy_begin), sizeof(u32));
+                std::memcpy(&wb, b + (pos - copy_begin), sizeof(u32));
+                return (wa & mask) == (wb & mask);
+            }
+            const u64 lo = (std::max)(pos, copy_begin);
+            const u64 hi = (std::min)(pos + sizeof(u32), copy_end);
+            return std::memcmp(a + (lo - copy_begin), b + (lo - copy_begin), static_cast<size_t>(hi - lo)) == 0;
+        };
+        for (u32 i = 0; i < layout.count; ++i) {
+            const u64 rec_base = u64{i} * layout.stride;
+            if (rec_base >= copy_end) {
+                break;
+            }
+            if (!word_equal(rec_base + layout.field_offset, 0xFFFFFFFFU)) {
+                return false;
+            }
+            for (u32 e = 0; e < layout.excl_count; ++e) {
+                if (!word_equal(rec_base + layout.excl_offsets[e], layout.excl_masks[e])) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+
     // Drain any completed async readbacks before consulting the cache so mismatches immediately
     // poison dynamic regions and staging buffers return to the pool promptly.
     if (speculative_handle_tables) {
@@ -4415,10 +4471,15 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
             buffer_cache.runtime.InvalidateStaging(done.slice);
             for (const auto& reg : done.regions) {
                 const auto actual = done.slice.mapped_span.subspan(reg.staging_offset, reg.key.size);
-                const bool same =
-                    std::memcmp(actual.data(), done.predicted.data() + reg.predicted_offset, reg.key.size) == 0;
+                bool raw_differed = false;
+                const bool same = handle_bytes_equal(
+                    actual.data(), done.predicted.data() + reg.predicted_offset, reg.key.size,
+                    reg.layout, raw_differed);
                 if (same) {
                     ++cache.verified_matches;
+                    if (raw_differed) {
+                        ++cache.nonhandle_ignored;
+                    }
                 } else {
                     ++cache.mismatches;
                     auto& entry = cache.entries[reg.key];
@@ -4433,9 +4494,10 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
                     if (cache.mismatches <= 8 || std::has_single_bit(cache.mismatches)) {
                         LOG_WARNING(Render_Vulkan,
                                     "[SpeculativeHandles] mismatch #{} on source={} offset={:#x} size={} "
-                                    "(region poisoned; speculated={} verified={})",
+                                    "(stride={} count={} field={:#x} excl={}; poisoned; speculated={} verified={})",
                                     cache.mismatches, fmt::ptr(reg.key.source), reg.key.source_offset,
-                                    reg.key.size, cache.speculated, cache.verified_matches);
+                                    reg.key.size, reg.layout.stride, reg.layout.count, reg.layout.field_offset,
+                                    reg.layout.excl_count, cache.speculated, cache.verified_matches);
                     }
                 }
             }
@@ -4450,7 +4512,9 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
         auto& cache = *speculative_handle_tables;
         can_speculate = true;
         for (const auto& copy : copies) {
-            const SpeculativeHandleTableCache::RegionKey key{copy.source, copy.source_offset, copy.size};
+            const SpeculativeHandleTableCache::RegionKey key{
+                copy.source, copy.source_offset, copy.size,
+                copy.layout.table_offset, copy.layout.stride, copy.layout.field_offset};
             const auto it = cache.entries.find(key);
             if (it == cache.entries.end() || it->second.poisoned ||
                 it->second.stable_streak < RequiredStableStreak || it->second.bytes.size() != copy.size) {
@@ -4486,13 +4550,15 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
         pend.tick = recording.tick;
         pend.predicted.reserve(slot.handle_tables.bytes);
         for (const auto& copy : copies) {
-            const SpeculativeHandleTableCache::RegionKey key{copy.source, copy.source_offset, copy.size};
+            const SpeculativeHandleTableCache::RegionKey key{
+                copy.source, copy.source_offset, copy.size,
+                copy.layout.table_offset, copy.layout.stride, copy.layout.field_offset};
             auto& entry = cache.entries.at(key);
             entry.last_used = seq;
             slot.capture.OverlayBlockBytes(copy.capture_offset, entry.bytes);
             const size_t pred_off = pend.predicted.size();
             pend.predicted.insert(pend.predicted.end(), entry.bytes.begin(), entry.bytes.end());
-            pend.regions.push_back({key, copy.staging_offset, pred_off});
+            pend.regions.push_back({key, copy.staging_offset, pred_off, copy.layout});
         }
         // Ownership of the staging slice moves to `pend` until `recording.tick` completes;
         // ReleaseStagedHandleTables still releases `pinned` at `slot.handle_table_tick`.
@@ -4508,7 +4574,9 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
             slot.capture.OverlayBlockBytes(copy.capture_offset, actual);
             if (speculative_handle_tables) {
                 auto& cache = *speculative_handle_tables;
-                const SpeculativeHandleTableCache::RegionKey key{copy.source, copy.source_offset, copy.size};
+                const SpeculativeHandleTableCache::RegionKey key{
+                    copy.source, copy.source_offset, copy.size,
+                    copy.layout.table_offset, copy.layout.stride, copy.layout.field_offset};
                 auto it = cache.entries.find(key);
                 if (it == cache.entries.end()) {
                     if (cache.entries.size() >= MaxCachedRegions) {
@@ -4528,8 +4596,13 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
                 } else {
                     auto& entry = it->second;
                     entry.last_used = seq;
+                    bool raw_differed = false;
                     const bool same = entry.bytes.size() == actual.size() &&
-                                      std::memcmp(entry.bytes.data(), actual.data(), actual.size()) == 0;
+                                      handle_bytes_equal(entry.bytes.data(), actual.data(), actual.size(),
+                                                         copy.layout, raw_differed);
+                    if (same && raw_differed) {
+                        ++cache.nonhandle_ignored;
+                    }
                     if (!entry.poisoned) {
                         if (same) {
                             if (entry.stable_streak < 1000) {
@@ -4579,9 +4652,10 @@ void RasterizerVulkan::ReadStagedHandleTables(PostedSlot& slot) {
             cache.last_logged_total = total;
             LOG_INFO(Render_Vulkan,
                      "[SpeculativeHandles] speculated={} sync={} verified={} mismatches={} "
-                     "poisoned={} recovered={} pending={} entries={}",
+                     "poisoned={} recovered={} nonhandle_ignored={} pending={} entries={}",
                      cache.speculated, cache.sync_reads, cache.verified_matches, cache.mismatches,
-                     cache.poisoned_count, cache.recovered_count, cache.pending.size(), cache.entries.size());
+                     cache.poisoned_count, cache.recovered_count, cache.nonhandle_ignored,
+                     cache.pending.size(), cache.entries.size());
         }
     }
 }
