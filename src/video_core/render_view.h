@@ -866,10 +866,18 @@ private:
     return static_cast<std::uint32_t>(stage << 16 | (index & 0xffff));
 }
 
+/// Monotonic ID generator for immutable zero-copy SharedBlockBytes snapshots (never 0).
+inline std::atomic<std::uint64_t> next_shared_block_id{1};
+
+[[nodiscard]] inline std::uint64_t NextSharedBlockId() noexcept {
+    return next_shared_block_id.fetch_add(1, std::memory_order_relaxed);
+}
+
 /// E4e: immutable shared byte buffer for zero-copy clean handle-table snapshots (allocated without zero-init).
 struct SharedBlockBytes {
     std::unique_ptr<std::uint8_t[]> data;
     std::size_t size{};
+    std::uint64_t id{};
 };
 
 /// E4e: the bytes R's texture side would read in one block for a descriptor: a constant buffer array (the words, the
@@ -998,6 +1006,10 @@ public:
             return {};
         }
         return {arena.get() + block.offset, block.size};
+    }
+    /// R: monotonic ID of `block`'s immutable zero-copy snapshot, or 0 when copied into the arena.
+    [[nodiscard]] std::uint64_t BlockSharedId(const BlockCapture& block) const noexcept {
+        return block.shared_bytes ? block.shared_bytes->id : 0;
     }
     /// R: patch captured CPU bytes with a completed GPU readback before Configure reads the arena.
     void OverlayBlockBytes(std::size_t offset, std::span<const std::uint8_t> bytes) {

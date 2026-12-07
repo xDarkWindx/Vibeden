@@ -367,6 +367,30 @@ void BufferCache<P>::TickFrame() {
         RunGarbageCollector();
     }
     ++frame_tick;
+    cpu_read_frame_tick.store(frame_tick, std::memory_order_relaxed);
+    // EXP69/EXP81 (adapted from Fritchii): expire stale cpu_read_ranges pages untouched for > read_age_frames
+    // every 4 frames so old one-shot/load-screen pages stop generating redundant early readback copies.
+    static const u64 read_age_frames = [] {
+        const char* val = std::getenv("EDEN_READ_AGE_FRAMES");
+        const long long f = (val != nullptr && *val != '\0') ? std::strtoll(val, nullptr, 10) : 16LL;
+        const u64 frames = f > 0 ? static_cast<u64>(f) : 0ULL;
+        LOG_INFO(HW_GPU, "[ReadAge] EDEN_READ_AGE_FRAMES={} (expire stale cpu_read_ranges pages)", frames);
+        return frames;
+    }();
+    if (read_age_frames != 0 && (frame_tick & 3) == 0) {
+        std::scoped_lock cpu_read_lock{cpu_read_mutex};
+        if (!cpu_read_page_frame.empty()) {
+            for (auto it = cpu_read_page_frame.begin(); it != cpu_read_page_frame.end();) {
+                if (frame_tick > it->second && frame_tick - it->second > read_age_frames) {
+                    const DAddr page_addr = it->first << Core::DEVICE_PAGEBITS;
+                    cpu_read_ranges.Subtract(page_addr, Core::DEVICE_PAGESIZE);
+                    it = cpu_read_page_frame.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+    }
     delayed_destruction_ring.Tick();
 
     if (read_back_early) {
@@ -1257,11 +1281,18 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool ear
         entry.staging_bytes = copies.total_size_bytes;
         entry.early = early;
 
+        static const bool read_side_early = [] {
+            const char* val = std::getenv("EDEN_READ_SIDE_EARLY");
+            const bool on = val == nullptr || val[0] != '0';
+            LOG_INFO(HW_GPU, "[SideQueue] EDEN_READ_SIDE_EARLY={} (allow early readbacks on SideQueue)",
+                     on ? "on" : "off");
+            return on;
+        }();
         bool do_side = false;
         bool do_main = true;
         u64 side_writer_tick = 0;
         if constexpr (requires { runtime.SideCopyReady(); }) {
-            if (side_copy_mode >= 1 && !early) {
+            if (side_copy_mode >= 1 && (!early || read_side_early)) {
                 const u64 current_tick = runtime.CurrentTick();
                 u64 wtick = 0;
                 if (!FindNewestWriterTick(copies, wtick)) {
@@ -1370,7 +1401,7 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool ear
                     }
                 }
             }
-            if (side_copy_mode >= 1 && !early) {
+            if (side_copy_mode >= 1 && (!early || read_side_early)) {
                 const u64 total_ops = side_copy_counters.side_submitted + side_copy_counters.main_open_tick +
                                       side_copy_counters.main_not_queued + side_copy_counters.main_no_mark +
                                       side_copy_counters.main_other;
@@ -2021,6 +2052,12 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
         const u64 area_size = static_cast<u64>(area.end_address - area.start_address);
         const bool landed_before = !modified_before_landing && early_landed.Intersects(area_begin, area_size);
         if (modified_before_landing || landed_before) {
+            const DAddr req_begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
+            const DAddr req_end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
+            if (req_end > req_begin) {
+                std::scoped_lock cpu_read_lock{cpu_read_mutex};
+                TouchCpuReadPagesLocked(req_begin, req_end - req_begin);
+            }
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(modified_before_landing
@@ -2047,6 +2084,7 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
         {
             std::scoped_lock cpu_read_lock{cpu_read_mutex};
             cpu_read_ranges.Add(begin, end - begin);
+            TouchCpuReadPagesLocked(begin, end - begin);
         }
         download_cpu_read_ranges = true;
     }
@@ -2923,6 +2961,11 @@ void BufferCache<P>::NoteCpuRead(DAddr addr, size_t size) {
                                    [&](DAddr start, DAddr end) { covered += end - start; });
     if (covered < size) {
         cpu_read_ranges.Add(addr, size);
+    }
+    const DAddr begin = Common::AlignDown(addr, Core::DEVICE_PAGESIZE);
+    const DAddr end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
+    if (end > begin) {
+        TouchCpuReadPagesLocked(begin, end - begin);
     }
 }
 

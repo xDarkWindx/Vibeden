@@ -55,6 +55,7 @@ public:
         bool valid{};
         bool cacheable{};    ///< The bytes are everything the table reads: a later draw with the same bytes may reuse it
         u64 bytes_hash{};    ///< CityHash64 of `bytes` (0 for a table that was not hashed: only the most recent way holds it)
+        u64 shared_id{};     ///< Monotonic SharedBlockBytes::id when matched against an immutable snapshot (0 = none)
         Bytes bytes;
         CompactTextureTable compact; ///< The handles as distinct pairs, and the descriptors written for them
 
@@ -62,6 +63,7 @@ public:
         /// were written for a table that is gone; a refill starts them again).
         void ReleaseStorage() {
             valid = false;
+            shared_id = 0;
             Bytes().swap(bytes);
             compact = CompactTextureTable{};
         }
@@ -109,9 +111,28 @@ public:
     }
 
     /// Looks for a table with `key` and exactly the bytes of `view`. Entries that are not `cacheable` never match.
-    [[nodiscard]] Probe Find(Group& group, const HandleTableKey& key, std::span<const u8> view) {
+    /// When `shared_id != 0` (immutable zero-copy SharedBlockBytes snapshot), matches by O(1) integer ID across all
+    /// ways before touching `memcmp` or `CityHash64`.
+    [[nodiscard]] Probe Find(Group& group, const HandleTableKey& key, std::span<const u8> view, u64 shared_id = 0) {
         Entry& mru = group.Mru();
+        if (shared_id != 0) {
+            if (mru.valid && mru.cacheable && mru.shared_id == shared_id && mru.key == key) {
+                ++counters.mru_hits;
+                return {&mru, 0};
+            }
+            for (size_t rank = 1; rank < kWays; ++rank) {
+                Entry& way = group.ways[group.order[rank]];
+                if (way.valid && way.cacheable && way.shared_id == shared_id && way.key == key) {
+                    Promote(group, rank);
+                    ++counters.other_hits;
+                    return {&way, 0};
+                }
+            }
+        }
         if (Matches(mru, key, view)) {
+            if (shared_id != 0) {
+                mru.shared_id = shared_id;
+            }
             ++counters.mru_hits;
             return {&mru, 0};
         }
@@ -119,6 +140,9 @@ public:
         if (view.size() > kMaxMultiWayBytes) {
             // A large table is not hashed, but its way is known: it may not be the most recent one.
             if (group.large_way != kNoWay && group.large_way != group.order[0] && Matches(group.ways[group.large_way], key, view)) {
+                if (shared_id != 0) {
+                    group.ways[group.large_way].shared_id = shared_id;
+                }
                 for (size_t rank = 1; rank < kWays; ++rank) {
                     if (group.order[rank] == group.large_way) {
                         Promote(group, rank);
@@ -135,6 +159,9 @@ public:
             for (size_t rank = 1; rank < kWays; ++rank) {
                 Entry& way = group.ways[group.order[rank]];
                 if (way.valid && way.bytes_hash == probe.hash && Matches(way, key, view)) {
+                    if (shared_id != 0) {
+                        way.shared_id = shared_id;
+                    }
                     Promote(group, rank);
                     ++counters.other_hits;
                     probe.hit = &way;
@@ -154,7 +181,7 @@ public:
     /// (BC4-B1): a small table that takes the large way gives its storage back first. The way becomes the most recent.
     template <class Build>
     [[nodiscard]] Entry& Fill(Group& group, const HandleTableKey& key, bool cacheable, std::span<const u8> view, u64 hash,
-                              Build&& build) {
+                              Build&& build, u64 shared_id = 0) {
         const bool large = view.size() > kMaxMultiWayBytes;
         size_t rank = kWays - 1; // the least recently used way: the ways never filled sit at the end of the order (it starts
                                  // as 0, 1, 2, ... and a fill moves its way to the front), so they are taken before any
@@ -166,6 +193,7 @@ public:
         Promote(group, rank);
         Entry& entry = group.Mru();
         entry.valid = false; // until the table is built
+        entry.shared_id = 0;
         if (group.large_way == group.order[0] && !large) {
             entry.ReleaseStorage(); // the large way takes a small table: its large storage goes
             group.large_way = kNoWay;
@@ -184,6 +212,7 @@ public:
         }
         entry.bytes.assign(view.begin(), view.end());
         entry.bytes_hash = large ? 0 : hash;
+        entry.shared_id = shared_id;
         build(entry.compact);
         entry.valid = true;
         return entry;

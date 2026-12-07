@@ -139,19 +139,24 @@ void NoteStagedHandleTableOutcome(StagedHandleTableOutcome outcome, u64 bytes = 
 
 /// Statistics (EDEN_BACK_THREAD_STATS): whether a buffer-backed handle table's bytes changed since
 /// its last download at the same address. One table for every ConfigureImpl specialization.
-void NoteHandleTableBytes(GPUVAddr base, std::span<const u8> bytes) {
+void NoteHandleTableBytes(GPUVAddr base, std::span<const u8> bytes, u64 shared_id = 0) {
     struct LastTable {
         GPUVAddr base;
         u64 hash;
+        u64 shared_id;
     };
     static thread_local std::array<LastTable, 16> last_tables{};
-    const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     LastTable& slot = last_tables[(base >> 8) & (last_tables.size() - 1)];
     auto& draw_stats = VideoCommon::BackStats::draw_thread;
+    if (shared_id != 0 && slot.base == base && slot.shared_id == shared_id) {
+        ++draw_stats.table_same;
+        return;
+    }
+    const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     if (slot.base == base) {
         ++(slot.hash == hash ? draw_stats.table_same : draw_stats.table_changed);
     }
-    slot = {base, hash};
+    slot = {base, hash, shared_id};
 }
 
 /// docs/speed-round.md V10.3 item 1, statistics only: Common::CityHash64 of what a draw's handles resolved from
@@ -1190,7 +1195,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                                 std::memcpy(raw.get(), page->host_ptr + (base & Core::DEVICE_PAGEMASK),
                                                             span);
                                                 auto shared = std::make_shared<RV::SharedBlockBytes>(
-                                                    RV::SharedBlockBytes{std::move(raw), span});
+                                                    RV::SharedBlockBytes{std::move(raw), span, RV::NextSharedBlockId()});
                                                 if (buffer_cache.HandleSnapEpoch() == epoch_before &&
                                                     memory.CommandMapGeneration() == cache_map_gen &&
                                                     !VideoCommon::SessionGpuWrittenPages().Any(dev_addr, span)) {
@@ -1284,7 +1289,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                             }
                                             if (still_clean) {
                                                 auto shared = std::make_shared<RV::SharedBlockBytes>(
-                                                    RV::SharedBlockBytes{std::move(raw), span});
+                                                    RV::SharedBlockBytes{std::move(raw), span, RV::NextSharedBlockId()});
                                                 if (buffer_cache.HandleSnapEpoch() == epoch_before &&
                                                     memory.CommandMapGeneration() == cache_map_gen) {
                                                     if (handle_snap_cache.owner != &buffer_cache ||
@@ -1796,10 +1801,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, source, layout.element_end) <= view.size();
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
             // BC4-B2: the entry is valid only once the table is built; a failure inside Fill leaves it a miss.
-            auto& entry = buffer_texture_handles.Fill(group, table_key, cacheable, view, probe.hash,
-                                                      [&](VideoCommon::CompactTextureTable& compact) {
-                                                          compact.Build(decode_handles, decode_excluded);
-                                                      });
+            auto& entry = buffer_texture_handles.Fill(
+                group, table_key, cacheable, view, probe.hash,
+                [&](VideoCommon::CompactTextureTable& compact) {
+                    compact.Build(decode_handles, decode_excluded);
+                });
             return entry.compact;
         }};
         // S13c: a one-element descriptor reads the one record the draw uses (native-shader-gaps.md S13.28). The index is the
@@ -2599,6 +2605,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     std::span<const u8> buffer_texture_view{};
     // docs/draw-path-plan.md 31 (PD-2 E4e): the bytes are E's capture (a posted draw): a word past them is read ahead of E.
     bool buffer_texture_captured{};
+    u64 buffer_texture_shared_id{};
     const auto read_buffer_texture_word{[&](u64 offset) {
         if (offset + sizeof(u32) <= buffer_texture_view.size()) {
             u32 word;
@@ -2720,11 +2727,13 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         const auto prepare_buffer_table{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) {
             buffer_texture_base = base;
             buffer_texture_captured = false;
+            buffer_texture_shared_id = 0;
             const u64 span = HandleTableSpan(desc);
             const RV::BlockCapture* const captured = captured_block(desc);
             if (reading_capture) {
                 require_captured(captured);
                 buffer_texture_view = active.capture->BlockBytes(*captured);
+                buffer_texture_shared_id = active.capture->BlockSharedId(*captured);
                 buffer_texture_captured = true;
             } else {
                 buffer_texture_bytes.resize(span);
@@ -2736,7 +2745,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             }
             // draw_thread is the back's; docs/back-thread-split-plan.md 3.38: a hash per download, medium line.
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
-                NoteHandleTableBytes(base, buffer_texture_view);
+                NoteHandleTableBytes(base, buffer_texture_view, buffer_texture_shared_id);
             }
         }};
         const auto read_handle{[&](const auto& desc, u32 index) {
@@ -2787,7 +2796,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             const std::span<const u8> view{buffer_texture_view};
             const VideoCommon::HandleTableKey table_key{source, desc.count, via_header_index, tic_limit, tsc_limit};
             auto& group = buffer_texture_handles.GroupOf(&desc);
-            const auto probe = buffer_texture_handles.Find(group, table_key, view);
+            const auto probe = buffer_texture_handles.Find(group, table_key, view, buffer_texture_shared_id);
             if (probe.hit != nullptr) {
                 if (stats) {
                     ++compact_stats.reused;
@@ -2835,10 +2844,12 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, source, layout.element_end) <= view.size();
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
             // BC4-B2: the entry is valid only once the table is built; a failure inside Fill leaves it a miss.
-            auto& entry = buffer_texture_handles.Fill(group, table_key, cacheable, view, probe.hash,
-                                                      [&](VideoCommon::CompactTextureTable& compact) {
-                                                          compact.Build(decode_handles, decode_excluded);
-                                                      });
+            auto& entry = buffer_texture_handles.Fill(
+                group, table_key, cacheable, view, probe.hash,
+                [&](VideoCommon::CompactTextureTable& compact) {
+                    compact.Build(decode_handles, decode_excluded);
+                },
+                buffer_texture_shared_id);
             return entry.compact;
         }};
         // S13c: a one-element descriptor reads the one record the draw uses (native-shader-gaps.md S13.28). The index is the

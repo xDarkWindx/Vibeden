@@ -1530,6 +1530,18 @@ private:
     /// buffer_cache.mutex before cpu_read_mutex when both are held; NoteCpuRead takes only cpu_read_mutex).
     mutable std::mutex cpu_read_mutex;
     Common::RangeSet<DAddr> cpu_read_ranges;
+    /// EXP69/EXP81: last frame_tick each cpu_read_ranges page was read (guarded by cpu_read_mutex).
+    Common::unordered_map<u64, u64> cpu_read_page_frame;
+    std::atomic<u64> cpu_read_frame_tick{0};
+
+    void TouchCpuReadPagesLocked(DAddr begin, u64 size) {
+        const u64 now = cpu_read_frame_tick.load(std::memory_order_relaxed);
+        const u64 first_page = begin >> Core::DEVICE_PAGEBITS;
+        const u64 last_page = (begin + size - 1) >> Core::DEVICE_PAGEBITS;
+        for (u64 page = first_page; page <= last_page; ++page) {
+            cpu_read_page_frame[page] = now;
+        }
+    }
 
     /// Queues the parts of a GPU write to [addr, addr + size) that are copied back at the next
     /// fence.
