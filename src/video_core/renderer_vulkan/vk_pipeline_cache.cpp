@@ -35,6 +35,7 @@
 #include "shader_recompiler/program_header.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/host_shaders/vulkan_occl_flag_frag_spv.h"
 #include "video_core/memory_manager.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
@@ -642,6 +643,13 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         device.SupportsProvokingVertexLastMode();
     dynamic_features.has_provoking_vertex_tf_preserve =
         device.SupportsTransformFeedbackProvokingVertexPreservation();
+
+    if (device.IsBufferDeviceAddressSupported()) {
+        occl_flag_module = BuildShader(device, VULKAN_OCCL_FLAG_FRAG_SPV);
+        if (device.HasDebuggingToolAttached()) {
+            occl_flag_module.SetObjectNameEXT("OcclFlag Host Fragment Shader");
+        }
+    }
 }
 
 PipelineCache::~PipelineCache() {
@@ -780,6 +788,18 @@ int OcclLeanMode() noexcept {
     return mode;
 }
 
+int OcclFlagPipelineMode() noexcept {
+    static const int mode = [] {
+        const char* val = std::getenv("EDEN_OCCL_FLAG");
+        if (val == nullptr || val[0] == '\0') {
+            return 1; // Default ON (outside GPU High): early-fragment-tests BDA flag pipelines.
+        }
+        const int parsed = std::atoi(val);
+        return parsed >= 0 && parsed <= 2 ? parsed : 1;
+    }();
+    return mode;
+}
+
 bool IsColorWriteOffForOcclLean(const Maxwell& regs) noexcept {
     if (regs.anti_alias_alpha_control.alpha_to_coverage != 0 ||
         regs.anti_alias_alpha_control.alpha_to_one != 0) {
@@ -897,13 +917,146 @@ GraphicsPipeline* PipelineCache::FindOrMakeOcclSibling(GraphicsPipeline& full) {
     return ptr;
 }
 
+GraphicsPipeline* PipelineCache::FindOrMakeOcclFlagSibling(GraphicsPipeline& full) {
+    if (!occl_flag_module) {
+        return nullptr;
+    }
+    GraphicsPipelineCacheKey sib_key = full.Key();
+    sib_key.unique_hashes[5] = 0;
+    if (const auto it = occl_flag_cache.find(sib_key); it != occl_flag_cache.end()) {
+        return it->second.get();
+    }
+    // Fast path: when full already has no fragment shader or already has a translated occl_sibling,
+    // reuse its compiled vertex/tess/geom ShaderModules directly with zero shader re-translation.
+    const GraphicsPipeline* const reuse_base =
+        (full.Key().unique_hashes[5] == 0) ? &full : full.occl_sibling;
+    if (reuse_base != nullptr && reuse_base->SpvModules() && !(*reuse_base->SpvModules())[4]) {
+        std::array<const Shader::Info*, Maxwell::MaxShaderStage> infos{};
+        const auto& base_modules = *reuse_base->SpvModules();
+        const auto& base_infos = reuse_base->StageInfos();
+        for (size_t stage = 0; stage + 1 < Maxwell::MaxShaderStage; ++stage) {
+            if (base_modules[stage]) {
+                infos[stage] = &base_infos[stage];
+            }
+        }
+        std::unique_ptr<GraphicsPipeline> made;
+        try {
+            made = std::make_unique<GraphicsPipeline>(
+                scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify,
+                device, descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring,
+                shared_cbuf_arrays, &workers, nullptr, render_pass_cache, sib_key,
+                reuse_base->SpvModules(), infos, *occl_flag_module);
+        } catch (const std::exception& exception) {
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_WARNING(Render_Vulkan, "[OcclFlag] fast sibling build failed: {} ({} total)",
+                            exception.what(), note.total);
+            }
+            made.reset();
+        }
+        if (!made) {
+            ++occl_flag_failed;
+            full.occl_flag_sibling_state = 2;
+            return nullptr;
+        }
+        ++occl_flag_made;
+        GraphicsPipeline* const ptr = made.get();
+        occl_flag_cache.emplace(sib_key, std::move(made));
+        return ptr;
+    }
+    if (graphics_key.unique_hashes != full.Key().unique_hashes) {
+        return nullptr;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - occl_budget_window >= std::chrono::milliseconds(16)) {
+        occl_budget_window = now;
+        occl_builds_in_window = 0;
+    }
+    if (occl_builds_in_window >= 2) {
+        return nullptr;
+    }
+    ++occl_builds_in_window;
+
+    std::unique_ptr<GraphicsPipeline> made;
+    try {
+        GraphicsEnvironments environments;
+        GetGraphicsEnvironments(environments, sib_key.unique_hashes);
+        main_pools.ReleaseContents();
+        made = CreateGraphicsPipeline(main_pools, sib_key, environments.Span(), nullptr, true,
+                                      *occl_flag_module);
+    } catch (const std::exception& exception) {
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_WARNING(Render_Vulkan, "[OcclFlag] sibling build failed: {} ({} total)",
+                        exception.what(), note.total);
+        }
+        made.reset();
+    }
+    if (!made) {
+        ++occl_flag_failed;
+        full.occl_flag_sibling_state = 2;
+        return nullptr;
+    }
+    ++occl_flag_made;
+    GraphicsPipeline* const ptr = made.get();
+    occl_flag_cache.emplace(sib_key, std::move(made));
+    return ptr;
+}
+
 GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const Maxwell& regs) {
-    const int mode = OcclLeanMode();
-    if (mode == 0 || full == nullptr || !full->IsFragmentOcclLeanEligible() ||
-        full->occl_sibling_state == 2) {
+    if (full == nullptr) {
+        return nullptr;
+    }
+    const bool color_off =
+        (full->IsFragmentOcclFlagEligible() || full->IsFragmentOcclLeanEligible()) &&
+        IsColorWriteOffForOcclLean(regs);
+    if (!color_off) {
         return full;
     }
-    if (!IsColorWriteOffForOcclLean(regs)) {
+    // EDEN_OCCL_FLAG: for counted color-off draws outside GPU High, return the early-Z BDA flag sibling.
+    const int flag_mode = OcclFlagPipelineMode();
+    if (flag_mode != 0 && regs.zpass_pixel_count_enable != 0 && occl_flag_module &&
+        !Settings::IsGPULevelHigh() && full->IsFragmentOcclFlagEligible() &&
+        full->occl_flag_sibling_state != 2) {
+        GraphicsPipeline* flag_sib = full->occl_flag_sibling;
+        if (full->occl_flag_sibling_state == 0) {
+            flag_sib = FindOrMakeOcclFlagSibling(*full);
+            if (flag_sib != nullptr) {
+                if (!OcclVertexSideMatches(*full, *flag_sib)) {
+                    ++occl_flag_differ;
+                    full->occl_flag_sibling_state = 2;
+                    static Common::LogBudget budget{8};
+                    if (const auto note = budget.Next(); note.log) {
+                        LOG_WARNING(Render_Vulkan,
+                                    "[OcclFlag] sibling vertex side differs for pipeline {:016x}; keeping full ({} total)",
+                                    full->PipelineHash(), note.total);
+                    }
+                    flag_sib = nullptr;
+                } else {
+                    full->occl_flag_sibling = flag_sib;
+                    full->occl_flag_sibling_state = 1;
+                }
+            }
+        }
+        if (flag_sib != nullptr && flag_sib->IsBuilt()) {
+            ++occl_flag_draws;
+            if ((occl_flag_draws & 4095U) == 0) [[unlikely]] {
+                const auto now = std::chrono::steady_clock::now();
+                if (occl_last_report.time_since_epoch().count() == 0) {
+                    occl_last_report = now;
+                } else if (now - occl_last_report >= std::chrono::seconds(10)) {
+                    LOG_INFO(Render_Vulkan,
+                             "[OcclFlag] draws={} made={} failed={} vertex_differs={} (mode={}) | [OcclLean] draws={} made={}",
+                             occl_flag_draws, occl_flag_made, occl_flag_failed, occl_flag_differ,
+                             flag_mode, occl_lean_draws, occl_lean_made);
+                    occl_last_report = now;
+                }
+            }
+            return flag_sib;
+        }
+    }
+    const int mode = OcclLeanMode();
+    if (mode == 0 || !full->IsFragmentOcclLeanEligible() || full->occl_sibling_state == 2) {
         return full;
     }
     GraphicsPipeline* sibling = full->occl_sibling;
@@ -1399,7 +1552,7 @@ bool PipelineCache::IsIndirectResetShader() const {
 std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     ShaderPools& pools, const GraphicsPipelineCacheKey& key,
     std::span<Shader::Environment* const> envs, PipelineStatistics* statistics,
-    bool build_in_parallel) try {
+    bool build_in_parallel, VkShaderModule occl_flag_module_) try {
     auto hash = key.Hash();
     LOG_DEBUG(Render_Vulkan, "{:#016x}", hash);
     size_t env_index{0};
@@ -1606,7 +1759,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify, device,
         descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring, shared_cbuf_arrays,
         thread_worker, statistics, render_pass_cache, key,
-        std::make_shared<GraphicsShaderModules>(std::move(modules)), infos);
+        std::make_shared<GraphicsShaderModules>(std::move(modules)), infos, occl_flag_module_);
 
 } catch (const Shader::Exception& exception) {
     auto hash = key.Hash();

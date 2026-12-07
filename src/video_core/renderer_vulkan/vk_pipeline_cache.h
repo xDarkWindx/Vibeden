@@ -187,6 +187,8 @@ private:
 
     /// Builds or looks up the pixel-less sibling of `full` for OCCL_LEAN (not serialized to disk).
     [[nodiscard]] GraphicsPipeline* FindOrMakeOcclSibling(GraphicsPipeline& full);
+    /// Builds or looks up the early-fragment-tests flag sibling of `full` for EDEN_OCCL_FLAG (not serialized to disk).
+    [[nodiscard]] GraphicsPipeline* FindOrMakeOcclFlagSibling(GraphicsPipeline& full);
 
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline();
 
@@ -224,7 +226,7 @@ private:
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(
         ShaderPools& pools, const GraphicsPipelineCacheKey& key,
         std::span<Shader::Environment* const> envs, PipelineStatistics* statistics,
-        bool build_in_parallel);
+        bool build_in_parallel, VkShaderModule occl_flag_module_ = VK_NULL_HANDLE);
 
     std::unique_ptr<ComputePipeline> CreateComputePipeline(const ComputePipelineCacheKey& key,
                                                            const ShaderInfo* shader);
@@ -273,8 +275,11 @@ private:
     bool key_squashed_blend{};
 
     SharedCbufTextureArrays shared_cbuf_arrays;
+    /// Declared before pipeline caches and worker threads so the host flag module outlives all async builds.
+    vk::ShaderModule occl_flag_module;
     ::Common::unordered_map<ComputePipelineCacheKey, std::unique_ptr<ComputePipeline>> compute_cache;
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> graphics_cache;
+    ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> occl_flag_cache;
 
     ShaderPools main_pools;
 
@@ -311,6 +316,10 @@ private:
     u64 occl_lean_made{};
     u64 occl_lean_failed{};
     u64 occl_lean_differ{};
+    u64 occl_flag_draws{};
+    u64 occl_flag_made{};
+    u64 occl_flag_failed{};
+    u64 occl_flag_differ{};
     std::chrono::steady_clock::time_point occl_last_report{};
     VideoCommon::FrameStats::Recorder* frame_stats{};
 };

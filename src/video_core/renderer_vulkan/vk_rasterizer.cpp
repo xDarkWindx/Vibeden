@@ -2867,7 +2867,23 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
 
     query_cache.NotifySegment(true);
     HandleTransformFeedback();
-    query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, RenderEngine()->regs.zpass_pixel_count_enable);
+    {
+        const bool zpass = RenderEngine()->regs.zpass_pixel_count_enable != 0;
+        const bool is_occl_flag = pipeline->IsOcclFlag();
+        if (zpass) {
+            query_cache_runtime.SetNextOcclFlagDraw(is_occl_flag);
+        }
+        query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, zpass);
+        if (is_occl_flag) {
+            const u64 slot_bda = zpass ? query_cache_runtime.OcclFlagAddress()
+                                       : query_cache_runtime.OcclFlagSinkAddress();
+            scheduler.Record([layout = pipeline->PipelineLayout(),
+                              stages = pipeline->PushConstantStages(),
+                              slot_bda](vk::CommandBuffer cmdbuf) {
+                cmdbuf.PushConstants(layout, stages, 48u, static_cast<u32>(sizeof(u64)), &slot_bda);
+            });
+        }
+    }
     BackStats::Mark(BackStats::Queries);
     if (mesh && !allow_carried_mesh) {
         // diag_skip=draw-calls leaves out the mesh launch as well: it is the draw call of this pipeline.
@@ -4644,7 +4660,23 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     }
     UpdateDynamicStates(slot.pipeline);
     query_cache.NotifySegment(true);
-    query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, engine.regs.zpass_pixel_count_enable);
+    {
+        const bool zpass = engine.regs.zpass_pixel_count_enable != 0;
+        const bool is_occl_flag = slot.pipeline->IsOcclFlag();
+        if (zpass) {
+            query_cache_runtime.SetNextOcclFlagDraw(is_occl_flag);
+        }
+        query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, zpass);
+        if (is_occl_flag) {
+            const u64 slot_bda = zpass ? query_cache_runtime.OcclFlagAddress()
+                                       : query_cache_runtime.OcclFlagSinkAddress();
+            scheduler.Record([layout = slot.pipeline->PipelineLayout(),
+                              stages = slot.pipeline->PushConstantStages(),
+                              slot_bda](vk::CommandBuffer cmdbuf) {
+                cmdbuf.PushConstants(layout, stages, 48u, static_cast<u32>(sizeof(u64)), &slot_bda);
+            });
+        }
+    }
     if (!VideoCommon::DiagSkip::SkipsDrawCall(diag_skip)) {
         if (slot.carried_indirect_buffer != VK_NULL_HANDLE) {
             scheduler.Record([buf = slot.carried_indirect_buffer, off = slot.carried_indirect_offset,
@@ -5091,6 +5123,9 @@ void RasterizerVulkan::DrawTexture() {
     UpdateDynamicStates(pipeline_cache.CurrentGraphicsPipeline());
 
     query_cache.NotifySegment(true);
+    if (maxwell3d->regs.zpass_pixel_count_enable != 0) {
+        query_cache_runtime.SetNextOcclFlagDraw(false);
+    }
     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, maxwell3d->regs.zpass_pixel_count_enable);
     const auto& draw_texture_state = maxwell3d->draw_manager.draw_texture_state;
     const auto& sampler = texture_cache.GetSampler(draw_texture_state.src_sampler, false);
@@ -5270,6 +5305,9 @@ void RasterizerVulkan::ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_coun
     query_cache.NotifySegment(true);
     // Deferred load-op clears have no render pass yet. Starting a query here
     // would begin it outside the pass and end it inside the next draw's pass.
+    if (!can_defer_clear && regs.zpass_pixel_count_enable != 0) {
+        query_cache_runtime.SetNextOcclFlagDraw(false);
+    }
     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64,
                               !can_defer_clear && regs.zpass_pixel_count_enable);
     UpdateViewportsState(regs);

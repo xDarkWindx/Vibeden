@@ -86,6 +86,13 @@ public:
     /// (a staging request) and so are not paid on the render thread.
     [[nodiscard]] bool SamplesDiagnoseValues() const noexcept;
 
+    /// EDEN_OCCL_FLAG: configures whether the upcoming counted draw uses an early-Z flag pipeline (R/draw thread only).
+    void SetNextOcclFlagDraw(bool is_flag);
+    /// EDEN_OCCL_FLAG: 64-bit GPU BDA of the currently open occlusion flag slot (or sink slot if hardware query active).
+    [[nodiscard]] u64 OcclFlagAddress() const noexcept;
+    /// EDEN_OCCL_FLAG: 64-bit GPU BDA of the safe dummy sink slot (used if an OcclFlag pipeline draws uncounted).
+    [[nodiscard]] u64 OcclFlagSinkAddress() const noexcept;
+
     template <typename Func>
     void View3DRegs(Func&& func);
 

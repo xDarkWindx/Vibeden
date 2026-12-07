@@ -7,8 +7,11 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <bitset>
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <string_view>
 #include <limits>
 #include <map>
@@ -57,8 +60,12 @@ public:
     // and lending draws synchronously to E for samples room; SamplesQueryBank is heap-allocated (32 KiB host_results).
     static constexpr size_t BANK_SIZE = 4096;
     static constexpr size_t QUERY_SIZE = 8;
-    explicit SamplesQueryBank(const Device& device_, Scheduler& scheduler_, size_t index_)
-        : BankBase(BANK_SIZE), device{device_}, scheduler{scheduler_}, index{index_} {
+    explicit SamplesQueryBank(const Device& device_, Scheduler& scheduler_, size_t index_,
+                              u64* flag_cpu_base_ = nullptr, u64 flag_gpu_base_ = 0,
+                              VkDeviceSize flag_buf_offset_ = 0)
+        : BankBase(BANK_SIZE), device{device_}, scheduler{scheduler_}, index{index_},
+          flag_cpu_base{flag_cpu_base_}, flag_gpu_base{flag_gpu_base_},
+          flag_buf_offset{flag_buf_offset_} {
         const auto& dev = device.GetLogical();
         query_pool = dev.CreateQueryPool({
             .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
@@ -77,17 +84,61 @@ public:
         ASSERT(references == 0);
         VideoCommon::BankBase::Reset();
         ++generation;
-        if (device.IsHostQueryResetSupported()) {
-            const auto& dev = device.GetLogical();
-            dev.ResetQueryPool(*query_pool, 0, BANK_SIZE);
-        } else {
-            scheduler.RequestOutsideRenderPassOperationContext();
-            scheduler.Record([pool = *query_pool](vk::CommandBuffer cmdbuf) {
-                cmdbuf.ResetQueryPool(pool, 0, BANK_SIZE);
-            });
+        if (used_hw_queries) {
+            if (device.IsHostQueryResetSupported()) {
+                const auto& dev = device.GetLogical();
+                dev.ResetQueryPool(*query_pool, 0, BANK_SIZE);
+            } else {
+                scheduler.RequestOutsideRenderPassOperationContext();
+                scheduler.Record([pool = *query_pool](vk::CommandBuffer cmdbuf) {
+                    cmdbuf.ResetQueryPool(pool, 0, BANK_SIZE);
+                });
+            }
+            used_hw_queries = false;
+        }
+        flag_slot_bits.reset();
+        verify_flag_seen.reset();
+        verify_nonflag_seen.reset();
+        has_flag_slots = false;
+        if (flag_cpu_base != nullptr) {
+            std::memset(flag_cpu_base, 0, BANK_SIZE * sizeof(u64));
         }
         host_results.fill(0ULL);
         next_bank = 0;
+    }
+
+    void MarkFlagSlot(size_t slot) noexcept {
+        flag_slot_bits.set(slot);
+        has_flag_slots = true;
+    }
+    void MarkHwQuerySlot() noexcept {
+        used_hw_queries = true;
+    }
+    void NoteVerifyDraw(size_t slot, bool is_flag) noexcept {
+        if (is_flag) {
+            verify_flag_seen.set(slot);
+        } else {
+            verify_nonflag_seen.set(slot);
+        }
+    }
+    [[nodiscard]] bool IsVerifyFlagOnlySlot(size_t slot) const noexcept {
+        return verify_flag_seen.test(slot) && !verify_nonflag_seen.test(slot);
+    }
+    [[nodiscard]] bool HasAnyFlagSlots() const noexcept { return has_flag_slots; }
+    [[nodiscard]] bool IsFlagSlot(size_t slot) const noexcept { return flag_slot_bits.test(slot); }
+    [[nodiscard]] u64 FlagGpuAddr(size_t slot) const noexcept {
+        return flag_gpu_base + slot * sizeof(u64);
+    }
+    [[nodiscard]] VkDeviceSize FlagBufOffset(size_t slot) const noexcept {
+        return flag_buf_offset + slot * sizeof(u64);
+    }
+    [[nodiscard]] u64 ReadFlagResult(size_t slot) const noexcept {
+        return flag_cpu_base != nullptr ? flag_cpu_base[slot] : 0ULL;
+    }
+    void CopyFlagResultsToHost(size_t start, size_t count) noexcept {
+        if (flag_cpu_base != nullptr && count != 0) {
+            std::memcpy(&host_results[start], flag_cpu_base + start, count * sizeof(u64));
+        }
     }
 
     /// PD2-E5-B2: the slots Reserve still gives before the bank is closed.
@@ -149,6 +200,14 @@ private:
     const size_t index;
     vk::QueryPool query_pool;
     std::array<u64, BANK_SIZE> host_results;
+    std::bitset<BANK_SIZE> flag_slot_bits{};
+    std::bitset<BANK_SIZE> verify_flag_seen{};
+    std::bitset<BANK_SIZE> verify_nonflag_seen{};
+    u64* flag_cpu_base{};
+    u64 flag_gpu_base{};
+    VkDeviceSize flag_buf_offset{};
+    bool used_hw_queries{true};
+    bool has_flag_slots{};
     u64 last_used_tick{};
     u64 generation{};
 };
@@ -228,8 +287,49 @@ public:
             LOG_INFO(Render_Vulkan, "[QuerySegments] values enabled, backend={}, driver={}, precise={}; extra snapshot download per checkpoint",
                      cpu_only ? "cpu" : "gpu", static_cast<u32>(driver), Settings::IsGPULevelHigh());
         }
+        int requested_flag_mode = 1;
+        if (const char* env = std::getenv("EDEN_OCCL_FLAG"); env != nullptr && env[0] != '\0') {
+            const int parsed = std::atoi(env);
+            requested_flag_mode = (parsed >= 0 && parsed <= 2) ? parsed : 1;
+        }
+        if (device.IsBufferDeviceAddressSupported()) {
+            constexpr size_t total_slots = MaxBanks * SamplesQueryBank::BANK_SIZE + 1;
+            const VkBufferCreateInfo flag_ci{
+                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .size = total_slots * sizeof(u64),
+                .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                .queueFamilyIndexCount = 0,
+                .pQueueFamilyIndices = nullptr,
+            };
+            flag_buffer = memory_allocator.CreateBuffer(flag_ci, MemoryUsage::Download);
+            if (flag_buffer.IsHostVisible() && flag_buffer.IsHostCoherent()) {
+                flag_base_bda = device.GetLogical().GetBufferDeviceAddress(*flag_buffer);
+                flag_sink_bda =
+                    flag_base_bda + MaxBanks * SamplesQueryBank::BANK_SIZE * sizeof(u64);
+                flag_mapped = reinterpret_cast<u64*>(flag_buffer.Mapped().data());
+                std::memset(flag_mapped, 0, total_slots * sizeof(u64));
+                active_flag_bda = flag_sink_bda;
+                if (!Settings::IsGPULevelHigh()) {
+                    flag_mode = requested_flag_mode;
+                }
+            }
+        }
+        LOG_INFO(Render_Vulkan,
+                 "[OcclFlag] mode={} (requested={}, bda={}, coherent={}, gpu_high={})",
+                 flag_mode, requested_flag_mode, device.IsBufferDeviceAddressSupported(),
+                 flag_buffer.IsHostCoherent(), Settings::IsGPULevelHigh());
         for (size_t i = 0; i < MaxBanks; ++i) {
-            bank_pool[i] = std::make_unique<SamplesQueryBank>(device, scheduler, i);
+            u64* const cpu_base =
+                flag_mapped != nullptr ? flag_mapped + i * SamplesQueryBank::BANK_SIZE : nullptr;
+            const u64 gpu_base =
+                flag_base_bda != 0 ? flag_base_bda + i * SamplesQueryBank::BANK_SIZE * sizeof(u64) : 0;
+            const VkDeviceSize buf_off = i * SamplesQueryBank::BANK_SIZE * sizeof(u64);
+            bank_pool[i] = std::make_unique<SamplesQueryBank>(device, scheduler, i, cpu_base,
+                                                              gpu_base, buf_off);
             bank_pool[i]->Close();
         }
         if (!cpu_only) {
@@ -340,6 +440,42 @@ public:
         }
     }
 
+    void SetNextFlagDraw(bool is_flag) {
+        if (flag_mode == 0 || flag_mapped == nullptr) {
+            next_draw_is_flag = false;
+            return;
+        }
+        if (flag_mode == 2) {
+            next_draw_is_flag = false;
+            verify_next_is_flag = is_flag;
+            if (ledger.Active() && current_bank != nullptr) {
+                current_bank->NoteVerifyDraw(active_slot, is_flag);
+            }
+            return;
+        }
+        next_draw_is_flag = is_flag;
+        if (!ledger.Active()) {
+            return;
+        }
+        if (active_is_flag && !is_flag) {
+            // Switching from an open flag slot to a non-flag counted draw in the same query window:
+            // close the flag slot (no EndQuery) and open a hardware query slot (summed by Totals).
+            PauseCounter();
+            StartCounter();
+        } else if (!active_is_flag && is_flag) {
+            // Hardware query already open in this window: keep it counting and sink the flag store.
+            active_flag_bda = flag_sink_bda;
+        }
+    }
+
+    [[nodiscard]] u64 OcclFlagAddress() const noexcept {
+        return active_flag_bda;
+    }
+
+    [[nodiscard]] u64 OcclFlagSinkAddress() const noexcept {
+        return flag_sink_bda;
+    }
+
     void StartCounter() override {
         if (ledger.Active()) return;
         if (!current_bank || current_bank->IsClosed()) {
@@ -358,18 +494,53 @@ public:
         NoteUnbudgetedMutation();
         current_bank->AddReference();
         active_slot = slot;
-        scheduler.Record([pool = current_bank->GetInnerPool(), slot](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BeginQuery(pool, static_cast<u32>(slot),
-                             Settings::IsGPULevelHigh() ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
-        });
+        if (flag_mode == 1 && next_draw_is_flag && flag_mapped != nullptr) {
+            current_bank->MarkFlagSlot(slot);
+            active_is_flag = true;
+            active_flag_bda = current_bank->FlagGpuAddr(slot);
+            ++flag_slots_opened;
+        } else {
+            current_bank->MarkHwQuerySlot();
+            active_is_flag = false;
+            active_flag_bda = (flag_mode == 2 && flag_mapped != nullptr)
+                                  ? current_bank->FlagGpuAddr(slot)
+                                  : flag_sink_bda;
+            if (flag_mode == 2) {
+                current_bank->NoteVerifyDraw(slot, verify_next_is_flag);
+            }
+            ++query_slots_opened;
+            scheduler.Record([pool = current_bank->GetInnerPool(), slot](vk::CommandBuffer cmdbuf) {
+                cmdbuf.BeginQuery(pool, static_cast<u32>(slot),
+                                 Settings::IsGPULevelHigh() ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+            });
+        }
+        const u64 total_slots = flag_slots_opened + query_slots_opened;
+        if (flag_mode != 0 && (total_slots & 8191ULL) == 0) [[unlikely]] {
+            const auto now = std::chrono::steady_clock::now();
+            if (flag_last_report.time_since_epoch().count() == 0) {
+                flag_last_report = now;
+            } else if (now - flag_last_report >= std::chrono::seconds(10)) {
+                LOG_INFO(Render_Vulkan,
+                         "[OcclFlag] slots: flag={} query={} (all_flag_packets={} mixed_or_hw_packets={} verify_agree={} q0_f1={} q1_f0={})",
+                         flag_slots_opened, query_slots_opened, flag_only_packets, hw_packets,
+                         verify_agree.load(std::memory_order_relaxed),
+                         verify_q0_f1.load(std::memory_order_relaxed),
+                         verify_q1_f0.load(std::memory_order_relaxed));
+                flag_last_report = now;
+            }
+        }
     }
 
     void PauseCounter() override {
         if (!ledger.Active()) return;
-        scheduler.Record([pool = current_bank->GetInnerPool(), slot = active_slot]
-                         (vk::CommandBuffer cmdbuf) {
-            cmdbuf.EndQuery(pool, static_cast<u32>(slot));
-        });
+        if (!active_is_flag) {
+            scheduler.Record([pool = current_bank->GetInnerPool(), slot = active_slot]
+                             (vk::CommandBuffer cmdbuf) {
+                cmdbuf.EndQuery(pool, static_cast<u32>(slot));
+            });
+        }
+        active_is_flag = false;
+        active_flag_bda = flag_sink_bda;
         ledger.Pause();
     }
     void CloseCounter() override { PauseCounter(); }
@@ -583,52 +754,145 @@ private:
         if (!cpu_only) {
             const auto src = *buffers[packet->buffer].samples;
             scheduler.RequestOutsideRenderPassOperationContext();
-            // One barrier for the packet, then its copies (Samples::PlanCopies): the spans of a packet write disjoint
-            // entries of the packed input (Samples::Span::offset), so no copy of the packet waits for another.
-            struct Copy {
-                VkQueryPool pool;
-                VideoCommon::Samples::SampleCopy copy;
-            };
-            const auto plan = VideoCommon::Samples::PlanCopies(packet->spans, copy_wait);
-            const auto with_pool = [&](const VideoCommon::Samples::SampleCopy& copy) {
-                if (copy.wait) Count(VideoCommon::BackStats::shared.sample_copies_waited);
-                else Count(VideoCommon::BackStats::shared.sample_copies_unwaited);
-                return Copy{CheckedBank(packet->spans[copy.span]).GetInnerPool(), copy};
-            };
-            std::optional<Copy> waited;
-            if (plan.waited) waited = with_pool(*plan.waited);
-            std::vector<Copy> rest;
-            rest.reserve(plan.rest.size());
-            for (const auto& copy : plan.rest) rest.push_back(with_pool(copy));
-            scheduler.Record([waited, rest = std::move(rest), src](vk::CommandBuffer cmdbuf) {
-                const auto record = [&](const Copy& c) {
-                    cmdbuf.CopyQueryPoolResults(c.pool, static_cast<u32>(c.copy.first), static_cast<u32>(c.copy.count),
-                                                src, c.copy.offset * sizeof(u64), sizeof(u64),
-                                                c.copy.wait ? VK_QUERY_RESULT_WAIT_BIT | VK_QUERY_RESULT_64_BIT
-                                                            : VK_QUERY_RESULT_64_BIT);
+            bool any_flag = false;
+            if (flag_mode == 1 && flag_mapped != nullptr) {
+                for (const auto& span : packet->spans) {
+                    if (CheckedBank(span).HasAnyFlagSlots()) {
+                        any_flag = true;
+                        break;
+                    }
+                }
+            }
+            if (!any_flag) {
+                ++hw_packets;
+                // One barrier for the packet, then its copies (Samples::PlanCopies): the spans of a packet write disjoint
+                // entries of the packed input (Samples::Span::offset), so no copy of the packet waits for another.
+                struct Copy {
+                    VkQueryPool pool;
+                    VideoCommon::Samples::SampleCopy copy;
                 };
-                // Ring reuse: prior readers, as well as writers, precede the packet's query copies.
-                const VkMemoryBarrier before{
-                    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                    .pNext = nullptr,
-                    .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                    .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                const auto plan = VideoCommon::Samples::PlanCopies(packet->spans, copy_wait);
+                const auto with_pool = [&](const VideoCommon::Samples::SampleCopy& copy) {
+                    if (copy.wait) Count(VideoCommon::BackStats::shared.sample_copies_waited);
+                    else Count(VideoCommon::BackStats::shared.sample_copies_unwaited);
+                    return Copy{CheckedBank(packet->spans[copy.span]).GetInnerPool(), copy};
                 };
-                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, before);
-                if (waited) {
-                    record(*waited);
-                    // query_copy_wait=last: the copies without the wait start after the waited one ends, that is after
-                    // the packet's newest query is available (relaxed: the older ones are assumed available by then).
-                    const VkMemoryBarrier after_wait{
+                std::optional<Copy> waited;
+                if (plan.waited) waited = with_pool(*plan.waited);
+                std::vector<Copy> rest;
+                rest.reserve(plan.rest.size());
+                for (const auto& copy : plan.rest) rest.push_back(with_pool(copy));
+                scheduler.Record([waited, rest = std::move(rest), src](vk::CommandBuffer cmdbuf) {
+                    const auto record = [&](const Copy& c) {
+                        cmdbuf.CopyQueryPoolResults(c.pool, static_cast<u32>(c.copy.first), static_cast<u32>(c.copy.count),
+                                                    src, c.copy.offset * sizeof(u64), sizeof(u64),
+                                                    c.copy.wait ? VK_QUERY_RESULT_WAIT_BIT | VK_QUERY_RESULT_64_BIT
+                                                                : VK_QUERY_RESULT_64_BIT);
+                    };
+                    // Ring reuse: prior readers, as well as writers, precede the packet's query copies.
+                    const VkMemoryBarrier before{
                         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                         .pNext = nullptr,
-                        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                        .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                         .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                     };
-                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, after_wait);
+                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, before);
+                    if (waited) {
+                        record(*waited);
+                        // query_copy_wait=last: the copies without the wait start after the waited one ends, that is after
+                        // the packet's newest query is available (relaxed: the older ones are assumed available by then).
+                        const VkMemoryBarrier after_wait{
+                            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                            .pNext = nullptr,
+                            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                        };
+                        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, after_wait);
+                    }
+                    for (const auto& c : rest) record(c);
+                });
+            } else {
+                struct QueryRun {
+                    VkQueryPool pool;
+                    u32 first;
+                    u32 count;
+                    VkDeviceSize dst_offset;
+                };
+                std::vector<VkBufferCopy> flag_copies;
+                std::vector<QueryRun> query_copies;
+                for (const auto& span : packet->spans) {
+                    auto& bank = CheckedBank(span);
+                    size_t i = 0;
+                    while (i < span.count) {
+                        const bool is_flag = bank.IsFlagSlot(span.first + i);
+                        size_t j = i + 1;
+                        while (j < span.count && bank.IsFlagSlot(span.first + j) == is_flag) {
+                            ++j;
+                        }
+                        const size_t run_len = j - i;
+                        if (is_flag) {
+                            flag_copies.push_back(VkBufferCopy{
+                                .srcOffset = bank.FlagBufOffset(span.first + i),
+                                .dstOffset = (span.offset + i) * sizeof(u64),
+                                .size = run_len * sizeof(u64),
+                            });
+                        } else {
+                            query_copies.push_back(QueryRun{
+                                .pool = bank.GetInnerPool(),
+                                .first = static_cast<u32>(span.first + i),
+                                .count = static_cast<u32>(run_len),
+                                .dst_offset = (span.offset + i) * sizeof(u64),
+                            });
+                        }
+                        i = j;
+                    }
                 }
-                for (const auto& c : rest) record(c);
-            });
+                const VkBuffer flag_vk_buf = *flag_buffer;
+                if (query_copies.empty()) {
+                    ++flag_only_packets;
+                    scheduler.Record([flag_vk_buf, src, flag_copies = std::move(flag_copies)]
+                                     (vk::CommandBuffer cmdbuf) {
+                        // All slots are early-Z fragment BDA stores: narrow FRAGMENT|COMPUTE -> TRANSFER barrier,
+                        // avoiding ALL_COMMANDS and VK_QUERY_RESULT_WAIT_BIT completely.
+                        const VkMemoryBarrier before{
+                            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                            .pNext = nullptr,
+                            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+                            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                        };
+                        cmdbuf.PipelineBarrier(
+                            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, before);
+                        if (!flag_copies.empty()) {
+                            cmdbuf.CopyBuffer(flag_vk_buf, src, flag_copies);
+                        }
+                    });
+                } else {
+                    ++hw_packets;
+                    for ([[maybe_unused]] const auto& q : query_copies) {
+                        Count(VideoCommon::BackStats::shared.sample_copies_waited);
+                    }
+                    scheduler.Record([flag_vk_buf, src, flag_copies = std::move(flag_copies),
+                                      query_copies = std::move(query_copies)](vk::CommandBuffer cmdbuf) {
+                        const VkMemoryBarrier before{
+                            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                            .pNext = nullptr,
+                            .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                        };
+                        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, before);
+                        if (!flag_copies.empty()) {
+                            cmdbuf.CopyBuffer(flag_vk_buf, src, flag_copies);
+                        }
+                        for (const auto& q : query_copies) {
+                            cmdbuf.CopyQueryPoolResults(
+                                q.pool, q.first, q.count, src, q.dst_offset, sizeof(u64),
+                                VK_QUERY_RESULT_WAIT_BIT | VK_QUERY_RESULT_64_BIT);
+                        }
+                    });
+                }
+            }
             reducer->Run(*carry, *buffers[packet->buffer].snapshot, src,
                          VideoCommon::Samples::MakeReducerParams(*packet, gpu_epoch != packet->epoch));
             gpu_epoch = packet->epoch;
@@ -662,7 +926,42 @@ private:
         if (packet.cpu_done.load(std::memory_order_acquire)) return;
         // Called after fence completion, or Finish on CPU-only drivers. No results of an active
         // query are read. The same logical spans drive the GPU copies and this CPU sum.
-        for (const auto& span : packet.spans) CheckedBank(span).Sync(span.first, span.count);
+        for (const auto& span : packet.spans) {
+            auto& bank = CheckedBank(span);
+            if (!bank.HasAnyFlagSlots()) {
+                bank.Sync(span.first, span.count);
+                if (flag_mode == 2 && flag_mapped != nullptr) {
+                    for (size_t i = 0; i < span.count; ++i) {
+                        const size_t slot = span.first + i;
+                        if (!bank.IsVerifyFlagOnlySlot(slot)) continue;
+                        const bool q_nz = bank.GetResults()[slot] != 0;
+                        const bool f_nz = bank.ReadFlagResult(slot) != 0;
+                        if (q_nz == f_nz) {
+                            verify_agree.fetch_add(1, std::memory_order_relaxed);
+                        } else if (!q_nz && f_nz) {
+                            verify_q0_f1.fetch_add(1, std::memory_order_relaxed);
+                        } else {
+                            verify_q1_f0.fetch_add(1, std::memory_order_relaxed);
+                        }
+                    }
+                }
+            } else {
+                size_t i = 0;
+                while (i < span.count) {
+                    const bool is_flag = bank.IsFlagSlot(span.first + i);
+                    size_t j = i + 1;
+                    while (j < span.count && bank.IsFlagSlot(span.first + j) == is_flag) {
+                        ++j;
+                    }
+                    if (is_flag) {
+                        bank.CopyFlagResultsToHost(span.first + i, j - i);
+                    } else {
+                        bank.Sync(span.first + i, j - i);
+                    }
+                    i = j;
+                }
+            }
+        }
         // Fills the value of every report of the packet (their positions) and returns the total at its end.
         packet.absolute = totals.Complete(packet, [this](const Span& span, size_t index) {
             return CheckedBank(span).GetResults()[span.first + index];
@@ -749,6 +1048,23 @@ private:
     std::deque<std::vector<std::shared_ptr<Packet>>> flush_sets;
     std::mutex flush_mutex;
     std::mutex completion_mutex;
+    vk::Buffer flag_buffer;
+    u64 flag_base_bda{};
+    u64 flag_sink_bda{};
+    u64* flag_mapped{};
+    int flag_mode{};
+    bool next_draw_is_flag{};
+    bool verify_next_is_flag{};
+    bool active_is_flag{};
+    u64 active_flag_bda{};
+    u64 flag_slots_opened{};
+    u64 query_slots_opened{};
+    u64 flag_only_packets{};
+    u64 hw_packets{};
+    std::atomic<u64> verify_agree{};
+    std::atomic<u64> verify_q0_f1{};
+    std::atomic<u64> verify_q1_f0{};
+    std::chrono::steady_clock::time_point flag_last_report{};
 };
 
 // Transform feedback queries
@@ -1530,6 +1846,18 @@ std::uint64_t QueryCacheRuntime::UnbudgetedLedgerMutations() const {
 
 bool QueryCacheRuntime::SamplesDiagnoseValues() const noexcept {
     return impl->sample_streamer.DiagnoseValues();
+}
+
+void QueryCacheRuntime::SetNextOcclFlagDraw(bool is_flag) {
+    impl->sample_streamer.SetNextFlagDraw(is_flag);
+}
+
+u64 QueryCacheRuntime::OcclFlagAddress() const noexcept {
+    return impl->sample_streamer.OcclFlagAddress();
+}
+
+u64 QueryCacheRuntime::OcclFlagSinkAddress() const noexcept {
+    return impl->sample_streamer.OcclFlagSinkAddress();
 }
 
 bool QueryCacheRuntime::SamplesCpuOnly() const noexcept {

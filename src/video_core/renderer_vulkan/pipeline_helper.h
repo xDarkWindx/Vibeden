@@ -256,13 +256,18 @@ public:
                                             VkShaderStageFlags extra_stages = 0) const {
         using Shader::Backend::SPIRV::RenderAreaLayout;
         using Shader::Backend::SPIRV::RescalingLayout;
+        static_assert(sizeof(RescalingLayout) + sizeof(RenderAreaLayout) <= 48);
         const u32 size_offset = is_compute ? sizeof(RescalingLayout::down_factor) : 0u;
+        // Bytes 48..55 on graphics pipelines carry the 64-bit BDA slot address for EDEN_OCCL_FLAG.
+        const u32 push_size =
+            is_compute ? (static_cast<u32>(sizeof(RescalingLayout)) - size_offset +
+                          static_cast<u32>(sizeof(RenderAreaLayout)))
+                       : 56u;
         const VkPushConstantRange range{
             .stageFlags = static_cast<VkShaderStageFlags>(
                 is_compute ? VK_SHADER_STAGE_COMPUTE_BIT : (VK_SHADER_STAGE_ALL_GRAPHICS | extra_stages)),
             .offset = 0,
-            .size = static_cast<u32>(sizeof(RescalingLayout)) - size_offset +
-                    static_cast<u32>(sizeof(RenderAreaLayout)),
+            .size = push_size,
         };
         return device->GetLogical().CreatePipelineLayout({
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,

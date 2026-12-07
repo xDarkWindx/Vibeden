@@ -456,12 +456,13 @@ GraphicsPipeline::GraphicsPipeline(
     SharedCbufTextureArrays& shared_cbuf_arrays_, Common::ThreadWorker* worker_thread,
     PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
     const GraphicsPipelineCacheKey& key_, std::shared_ptr<const GraphicsShaderModules> modules,
-    const std::array<const Shader::Info*, NUM_STAGES>& infos)
+    const std::array<const Shader::Info*, NUM_STAGES>& infos, VkShaderModule occl_flag_module_)
     : key{key_}, device{device_}, texture_cache{texture_cache_}, buffer_cache{buffer_cache_},
       pipeline_cache(pipeline_cache_), scheduler{scheduler_},
       guest_descriptor_queue{guest_descriptor_queue_},
       descriptor_buffer_ring{descriptor_buffer_ring_},
-      shared_cbuf_arrays{shared_cbuf_arrays_}, spv_modules{std::move(modules)} {
+      shared_cbuf_arrays{shared_cbuf_arrays_}, spv_modules{std::move(modules)},
+      occl_flag_module{occl_flag_module_} {
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
@@ -510,10 +511,22 @@ GraphicsPipeline::GraphicsPipeline(
             !frag.stores_global_memory && !frag.uses_typeless_image_writes && !frag_atomics &&
             frag.storage_buffers_descriptors.empty() && frag.image_descriptors.empty() &&
             frag.image_buffer_descriptors.empty();
+        fragment_occl_flag_eligible = fragment_occl_lean_eligible && occl_flag_module == VK_NULL_HANDLE;
         fragment_store_mask = 0;
         for (size_t rt = 0; rt < frag.stores_frag_color.size(); ++rt) {
             fragment_store_mask |= frag.stores_frag_color[rt] ? 1u << rt : 0u;
         }
+    } else if (occl_flag_module != VK_NULL_HANDLE) {
+        // OcclFlag host fragment shader writes no color targets; zero mask guarantees color attachments stay untouched.
+        fragment_store_mask = 0;
+        fragment_has_color0_output = false;
+    } else {
+        // Depth-only pipeline with no fragment stage is directly eligible for an early-Z OcclFlag sibling.
+        fragment_occl_flag_eligible =
+            !is_mesh_pipeline && key.unique_hashes[5] == 0 &&
+            key.state.alpha_test_func.Value() ==
+                FixedPipelineState::PackComparisonOp(Maxwell::ComparisonOp::Always_GL) &&
+            key.state.attachment0_dual_source_blend == 0;
     }
 
     // docs/draw-path-plan.md 24.3 (PD-1a): the entry range of each (stage, side) in the layout order, from the counts of the
@@ -4188,6 +4201,17 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass) {
                 .pName = "main",
                 .pSpecializationInfo = nullptr,
             });
+    }
+    if (occl_flag_module != VK_NULL_HANDLE) {
+        shader_stages.emplace_back(VkPipelineShaderStageCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+            .module = occl_flag_module,
+            .pName = "main",
+            .pSpecializationInfo = nullptr,
+        });
     }
     VkPipelineCreateFlags flags{};
     if (device.IsKhrPipelineExecutablePropertiesEnabled() && Settings::values.renderer_debug.GetValue()) {

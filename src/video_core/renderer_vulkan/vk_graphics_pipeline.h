@@ -161,7 +161,8 @@ public:
         PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
         const GraphicsPipelineCacheKey& key,
         std::shared_ptr<const GraphicsShaderModules> modules,
-        const std::array<const Shader::Info*, NUM_STAGES>& infos);
+        const std::array<const Shader::Info*, NUM_STAGES>& infos,
+        VkShaderModule occl_flag_module_ = VK_NULL_HANDLE);
 
     bool HasDynamicVertexInput() const noexcept { return key.state.dynamic_vertex_input; }
     /// A task/mesh pipeline (B4, docs/native-shader-gaps.md S15.44 step 7): no vertex input, no index buffer.
@@ -169,6 +170,15 @@ public:
     /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5): the fragment shader writes no depth, sample mask or
     /// memory and binds no image or storage buffer, so a draw with no color write can skip its fragment stage (OCCL_LEAN).
     bool IsFragmentOcclLeanEligible() const noexcept { return fragment_occl_lean_eligible; }
+    /// EDEN_OCCL_FLAG: either a lean fragment stage or a depth-only pipeline with no fragment stage.
+    bool IsFragmentOcclFlagEligible() const noexcept { return fragment_occl_flag_eligible; }
+    /// True when this pipeline is a host early-fragment-tests occlusion flag variant.
+    bool IsOcclFlag() const noexcept { return occl_flag_module != VK_NULL_HANDLE; }
+    [[nodiscard]] VkPipelineLayout PipelineLayout() const noexcept { return *pipeline_layout; }
+    [[nodiscard]] VkShaderStageFlags PushConstantStages() const noexcept { return push_constant_stages; }
+    [[nodiscard]] const std::shared_ptr<const GraphicsShaderModules>& SpvModules() const noexcept {
+        return spv_modules;
+    }
     [[nodiscard]] const GraphicsPipelineCacheKey& Key() const noexcept { return key; }
     [[nodiscard]] const std::array<Shader::Info, NUM_STAGES>& StageInfos() const noexcept {
         return stage_infos;
@@ -184,6 +194,9 @@ public:
     /// (0 = unchecked, 1 = sibling ready, 2 = ineligible/failed/vertex-differs).
     GraphicsPipeline* occl_sibling{};
     u8 occl_sibling_state{};
+    /// EDEN_OCCL_FLAG (pipeline cache owned, draw thread only): cached early-Z flag sibling and state.
+    GraphicsPipeline* occl_flag_sibling{};
+    u8 occl_flag_sibling_state{};
     /// With a task program the draw launches task workgroups, else mesh workgroups.
     bool HasTaskProgram() const noexcept { return has_task_program; }
     /// docs/draw-path-plan.md 29 (PD-2 E3 forecast): texture or image buffer descriptors in any stage (the buffer cache
@@ -385,6 +398,8 @@ private:
     u32 num_textures{};
     bool fragment_has_color0_output{};
     bool fragment_occl_lean_eligible{}; ///< computed once in the constructor, see IsFragmentOcclLeanEligible
+    bool fragment_occl_flag_eligible{}; ///< computed once in the constructor, see IsFragmentOcclFlagEligible
+    VkShaderModule occl_flag_module{VK_NULL_HANDLE}; ///< non-owning host fragment module owned by PipelineCache
     bool has_shader_stores{}; ///< any graphics stage writes storage buffers, storage images, or global memory
     bool is_mesh_pipeline{};
     bool has_task_program{};
