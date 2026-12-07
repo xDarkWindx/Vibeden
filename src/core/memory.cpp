@@ -1427,15 +1427,61 @@ struct Memory::Impl {
                                             VideoCommon::BackStatsSelection::Level::Full);
         VideoCommon::HeldWriteMirror* const mirror =
             direct_mirror ? VideoCommon::session_page_ledger.HeldMirror() : nullptr;
+        static const bool store_memo_enabled = [] {
+            const char* val = std::getenv("EDEN_STORE_MEMO");
+            const bool on = val == nullptr || val[0] != '0';
+            LOG_INFO(HW_Memory, "[StoreMemo] EDEN_STORE_MEMO={} (per-core held-grain skip)", on ? "on" : "off");
+            return on;
+        }();
+        const bool can_store_memo =
+            store_memo_enabled && direct_mirror && mirror != nullptr && size != 0 &&
+            thread_landing_gate.depth == 0 && !VideoCommon::ListDiag::BindingPossible();
+        const u32 memo_grain_shift =
+            (can_store_memo && gpu_dirty_managers[core].Grain() == Core::DirtyGrain::B4) ? 2u : 6u;
+        u64 memo_mirror_epoch = 0;
+        u64 memo_landing_epoch = 0;
+        u64 memo_gather_epoch = 0;
+        u32 alias_count = 0;
+        bool mirror_answered = false;
+        bool memo_hit = false;
+        DAddr memo_hit_addr = 0;
         gpu_device_memory->ApplyOpOnPointer(p, scratch, [&](DAddr address) {
-            if (mirror != nullptr && address != 0 && size != 0 && mirror->AnswerHeld(address, size)) [[likely]] {
-                if (collect_count == 0) [[likely]] {
-                    first_collect_addr = address;
-                } else {
-                    extra_collect_addrs.push_back(address);
+            ++alias_count;
+            if (memo_hit) [[unlikely]] {
+                // Aliased physical page mapped to multiple device addresses: undo fast skip and collect both.
+                memo_hit = false;
+                if (mirror->AnswerHeld(memo_hit_addr, size)) {
+                    first_collect_addr = memo_hit_addr;
+                    collect_count = 1;
                 }
-                ++collect_count;
-                return;
+            }
+            if (mirror != nullptr && address != 0 && size != 0) {
+                if (can_store_memo && alias_count == 1 &&
+                    ((address + size - 1) >> memo_grain_shift) == (address >> memo_grain_shift)) {
+                    const u64 grain_key = address >> memo_grain_shift;
+                    const CoreStoreMemo& memo = store_memos[core];
+                    if (memo.grain_key == grain_key &&
+                        memo.gather_epoch == gpu_dirty_managers[core].GatherEpoch() &&
+                        memo.mirror_epoch == mirror->UnmarkEpoch() &&
+                        memo.landing_epoch == Core::SessionLandingWriteGate().LandingEpoch() &&
+                        !Core::SessionLandingWriteGate().AnyLandingActive() && !mirror->HasAnyListed()) {
+                        memo_hit = true;
+                        memo_hit_addr = address;
+                        return;
+                    }
+                    memo_mirror_epoch = mirror->UnmarkEpoch();
+                    memo_landing_epoch = Core::SessionLandingWriteGate().LandingEpoch();
+                }
+                if (mirror->AnswerHeld(address, size)) [[likely]] {
+                    mirror_answered = true;
+                    if (collect_count == 0) [[likely]] {
+                        first_collect_addr = address;
+                    } else {
+                        extra_collect_addrs.push_back(address);
+                    }
+                    ++collect_count;
+                    return;
+                }
             }
             auto& current_area = rasterizer_write_areas[core];
             PAddr subaddress = address >> YUZU_PAGEBITS;
@@ -1494,6 +1540,9 @@ struct Memory::Impl {
             }
             ++collect_count;
         });
+        if (memo_hit) [[likely]] {
+            return;
+        }
         // Lock-order invariant (docs/critical-path-study.md 10.224 [B], 10.235 BW3-B2): enter LandingWriteGate AFTER
         // all OnCPUWrite calls finish (never while holding or about to acquire buffer_cache.mutex) and BEFORE
         // CollectNotice + RAM store.
@@ -1533,9 +1582,22 @@ struct Memory::Impl {
                                                  address, size);
         };
         if (collect_count != 0) [[likely]] {
+            if (can_store_memo && alias_count == 1 && collect_count == 1 && mirror_answered) {
+                memo_gather_epoch = gpu_dirty_managers[core].GatherEpoch();
+            }
             collect_one(first_collect_addr);
             for (const DAddr address : extra_collect_addrs) {
                 collect_one(address);
+            }
+            if (can_store_memo && alias_count == 1 && collect_count == 1 && mirror_answered &&
+                ((first_collect_addr + size - 1) >> memo_grain_shift) == (first_collect_addr >> memo_grain_shift) &&
+                !mirror->HasAnyListed()) {
+                store_memos[core] = CoreStoreMemo{
+                    .grain_key = first_collect_addr >> memo_grain_shift,
+                    .gather_epoch = memo_gather_epoch,
+                    .landing_epoch = memo_landing_epoch,
+                    .mirror_epoch = memo_mirror_epoch,
+                };
             }
         }
     }
@@ -1641,8 +1703,15 @@ struct Memory::Impl {
             return words->GetAndFault(index);
         }
     };
+    struct alignas(64) CoreStoreMemo {
+        u64 grain_key{~u64{0}};
+        u64 gather_epoch{};
+        u64 landing_epoch{};
+        u64 mirror_epoch{};
+    };
     ReadTraps::PageMap<TrapWords> read_trap_pages;
     std::array<GPUDirtyState, Core::Hardware::NUM_CPU_CORES + 1> rasterizer_write_areas{};
+    std::array<CoreStoreMemo, Core::Hardware::NUM_CPU_CORES> store_memos{};
     std::array<Common::ScratchBuffer<u32>, Core::Hardware::NUM_CPU_CORES> scratch_buffers{};
     std::span<Core::GPUDirtyMemoryManager> gpu_dirty_managers;
     std::mutex sys_core_guard;

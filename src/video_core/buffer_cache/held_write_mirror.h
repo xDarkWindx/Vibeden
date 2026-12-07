@@ -47,8 +47,9 @@ public:
     /// Untracked bit). With held_write_answer=registered, non-list registered pages keep their held bit across GPU
     /// cleanings until unregistered or marked as list pages.
     void NoteNotGpuModified(std::size_t word, std::uint64_t mask) {
-        if (!hold_all_registered) {
+        if (!hold_all_registered && mask != 0) {
             held.UnmarkWord(word, mask);
+            unmark_epoch.fetch_add(1, std::memory_order_release);
         }
     }
 
@@ -75,6 +76,9 @@ public:
     void Unregistered(std::uint64_t address, std::uint64_t size) {
         allowed.Unmark(address, size);
         held.Unmark(address, size);
+        if (size != 0) {
+            unmark_epoch.fetch_add(1, std::memory_order_release);
+        }
     }
 
     /// The pages [address, address + size) touches became list pages: never eligible again, and their bit goes now.
@@ -83,6 +87,17 @@ public:
         listed.Mark(address, size, std::memory_order_acq_rel);
         has_any_listed.store(true, std::memory_order_release);
         held.Unmark(address, size);
+        if (size != 0) {
+            unmark_epoch.fetch_add(1, std::memory_order_release);
+        }
+    }
+
+    [[nodiscard]] std::uint64_t UnmarkEpoch() const noexcept {
+        return unmark_epoch.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] bool HasAnyListed() const noexcept {
+        return has_any_listed.load(std::memory_order_acquire);
     }
 
     /// Reader, any thread, no lock: true only if EVERY page the range touches has its bit. Empty, wrapping and
@@ -162,6 +177,7 @@ public:
         listed.Clear();
         held.Clear();
         has_any_listed.store(false, std::memory_order_relaxed);
+        unmark_epoch.fetch_add(1, std::memory_order_release);
         hold_all_registered = false;
     }
 
@@ -209,6 +225,7 @@ private:
     GpuWrittenPages listed;
     GpuWrittenPages held;
     alignas(64) std::atomic<bool> has_any_listed{false};
+    alignas(64) std::atomic<std::uint64_t> unmark_epoch{1};
     bool hold_all_registered{false};
 };
 

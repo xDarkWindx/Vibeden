@@ -68,9 +68,18 @@ public:
         EndLanding();
     }
 
+    [[nodiscard]] u64 LandingEpoch() const noexcept {
+        return landing_epoch_.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] bool AnyLandingActive() const noexcept {
+        return active_landings_.load(std::memory_order_seq_cst) != 0;
+    }
+
     void BeginLanding() noexcept {
         {
             std::scoped_lock lock{gate_mutex_};
+            landing_epoch_.fetch_add(1, std::memory_order_seq_cst);
             active_landings_.fetch_add(1, std::memory_order_seq_cst);
         }
         for (std::size_t i = 0; i <= kSharedSlot; ++i) {
@@ -125,6 +134,7 @@ private:
     };
     std::array<Slot, kDedicatedSlots + 1> slots_{};
     alignas(64) std::atomic<u32> active_landings_{0};
+    alignas(64) std::atomic<u64> landing_epoch_{0};
     std::mutex gate_mutex_;
     std::condition_variable gate_cv_;
 };

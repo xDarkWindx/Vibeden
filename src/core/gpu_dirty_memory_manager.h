@@ -261,7 +261,7 @@ public:
             }
             Hooks::At("g.after_inc");
         }
-        gather_epoch.fetch_add(1, std::memory_order_release);
+        gather_epoch.fetch_add(1, std::memory_order_seq_cst);
         {
             std::scoped_lock lk(guard);
             TransformAddress t = current.exchange(default_transform, exchange_order);
