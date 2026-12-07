@@ -74,4 +74,5 @@ médias somadas e desserialização.
 | Usar `slots`/`signals`/`emit` como identificadores em headers alcançáveis do Qt | Quebra build Windows em `src/yuzu` (macros do Qt) |
 | `EDEN_EXACT_FLUSH_256=1` | 0 mismatches, mas ganho `< 1 ms` no FE e Ocarina (`0,0` e `<= 0,23 ms`); removido |
 | `compute_sides=split` + `posted_dispatch=on` (dispatch na thread de render) | Ocarina para de apresentar quadros após ~1:26 (`27d55981`, 2026-12-07); não medido |
+| Cortar barreiras de GPU no FE (WFI preguiçoso; teto sem barreira antes de dispatch) | WFI só 14% evitável; teto `EDEN_DISPATCH_BARRIER=off` 42,2/41,7 contra 42,0 FPS na mesma sessão: GPU (70% ocupada) não limita o FE |
 | `posted_blit=proven` como padrão | `proven_disagree=0` e reduz espera de blit, mas manter `ConfirmedGpuImages` custou `+1,6 ms/quadro` líquido; opt-in |
