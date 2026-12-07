@@ -749,7 +749,7 @@ public:
     static constexpr std::size_t kSlots = Slots;
     static constexpr std::size_t kMaskWords = kSlots / 64;
     using SlotMask = std::array<std::uint64_t, kMaskWords>;
-    static constexpr std::size_t kTableEntries = 8192;
+    static constexpr std::size_t kTableEntries = Slots > 2048 ? 16384 : 8192;
     static constexpr std::size_t kMaxPages = kTableEntries / 2;
     static constexpr std::size_t kInlineSlots = 8;
     enum class Answer : std::uint8_t { None, Some, Doubt };
@@ -1139,9 +1139,9 @@ private:
     bool lost{};
 };
 
-/// The default buffer-cache keep owner (3 stages × 64 slots = 192 slots) and the compact P2-A pool owner (2048 slots).
+/// The default buffer-cache keep owner (3 stages × 64 slots = 192 slots) and the compact P2-A pool owner (8192 slots).
 using UniformKeepPages = UniformKeepPagesBase<192>;
-using UniformPoolPages = CompactUniformPoolPagesBase<2048>;
+using UniformPoolPages = CompactUniformPoolPagesBase<8192>;
 
 /// docs/critical-path-study.md 10.145 (UB1): the decision of policy uniform_keep_index for one guest write, pure, over the
 /// owner above and the caller's keeps (`overlaps(slot)`: the slot's keep is live and its bytes meet the write). The caller
