@@ -813,6 +813,18 @@ bool OcclFlagRegsAllowed(const Maxwell& regs) noexcept {
     return true;
 }
 
+bool OcclFlagPrepassRegsOk(const Maxwell& regs) noexcept {
+    const bool stencil_writes =
+        regs.stencil_enable != 0 &&
+        (regs.stencil_front_mask != 0 ||
+         (regs.stencil_two_side_enable != 0 && regs.stencil_back_mask != 0));
+    const bool not_equal = regs.depth_test_func == Maxwell::ComparisonOp::NotEqual_D3D ||
+                           regs.depth_test_func == Maxwell::ComparisonOp::NotEqual_GL;
+    return regs.rasterize_enable != 0 && regs.transform_feedback_enabled == 0 &&
+           regs.depth_bounds_enable == 0 && !stencil_writes &&
+           !(regs.depth_test_enable != 0 && regs.depth_write_enabled != 0 && not_equal);
+}
+
 bool IsColorWriteOffForOcclLean(const Maxwell& regs) noexcept {
     if (!OcclFlagRegsAllowed(regs)) {
         return false;
@@ -1085,26 +1097,75 @@ GraphicsPipeline* PipelineCache::FindOrMakeOcclFlagInjected(GraphicsPipeline& fu
     return ptr;
 }
 
-GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const Maxwell& regs) {
+GraphicsPipeline* PipelineCache::FindOrMakeOcclFlagPrepassCompat(GraphicsPipeline& full) {
+    if (!occl_flag_module || !full.SpvModules()) {
+        return nullptr;
+    }
+    const GraphicsPipelineCacheKey& key = full.Key();
+    if (const auto it = occl_flag_prepass_compat_cache.find(key);
+        it != occl_flag_prepass_compat_cache.end()) {
+        return it->second.get();
+    }
+    std::array<const Shader::Info*, Maxwell::MaxShaderStage> infos{};
+    const auto& base_modules = *full.SpvModules();
+    const auto& base_infos = full.StageInfos();
+    for (size_t stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
+        if (base_modules[stage]) {
+            infos[stage] = &base_infos[stage];
+        }
+    }
+    std::unique_ptr<GraphicsPipeline> made;
+    try {
+        made = std::make_unique<GraphicsPipeline>(
+            scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify,
+            device, descriptor_pool, guest_descriptor_queue, descriptor_buffer_ring,
+            shared_cbuf_arrays, &workers, nullptr, render_pass_cache, key, full.SpvModules(),
+            infos, *occl_flag_module, false);
+    } catch (const std::exception& exception) {
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_WARNING(Render_Vulkan, "[OcclFlag] prepass-compat build failed: {} ({} total)",
+                        exception.what(), note.total);
+        }
+        made.reset();
+    }
+    if (!made) {
+        ++occl_flag_failed;
+        full.occl_flag_prepass_compat_state = 2;
+        return nullptr;
+    }
+    ++occl_flag_prepass_compat_made;
+    GraphicsPipeline* const ptr = made.get();
+    occl_flag_prepass_compat_cache.emplace(key, std::move(made));
+    return ptr;
+}
+
+GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const Maxwell& regs,
+                                                  GraphicsPipeline** out_prepass) {
+    if (out_prepass != nullptr) {
+        *out_prepass = nullptr;
+    }
     if (full == nullptr) {
         return nullptr;
     }
     const int flag_mode = OcclFlagPipelineMode();
     const bool zpass = regs.zpass_pixel_count_enable != 0;
     const auto maybe_log_occl = [&]() {
-        const u64 total_flag = occl_flag_draws + occl_flag_colour_draws + occl_flag_discard_draws;
+        const u64 total_flag = occl_flag_draws + occl_flag_colour_draws + occl_flag_discard_draws +
+                               occl_flag_colour_prepass_draws + occl_flag_discard_prepass_draws;
         if ((total_flag & 4095U) == 0) [[unlikely]] {
             const auto now = std::chrono::steady_clock::now();
             if (occl_last_report.time_since_epoch().count() == 0) {
                 occl_last_report = now;
             } else if (now - occl_last_report >= std::chrono::seconds(10)) {
                 LOG_INFO(Render_Vulkan,
-                         "[OcclFlag] draws(host={} colour={} discard={}) made(host={} colour={} discard={}) "
-                         "failed={} differs={} (mode={}) refused(color_on={} discard_depth={} ineligible={} not_built={}) "
-                         "| [OcclLean] draws={} made={}",
+                         "[OcclFlag] draws(host={} colour={} discard={} cpre={} dpre={}) "
+                         "made(host={} colour={} discard={} cpre={}) failed={} differs={} (mode={}) "
+                         "refused(color_on={} discard_depth={} ineligible={} not_built={}) | [OcclLean] draws={} made={}",
                          occl_flag_draws, occl_flag_colour_draws, occl_flag_discard_draws,
+                         occl_flag_colour_prepass_draws, occl_flag_discard_prepass_draws,
                          occl_flag_made, occl_flag_colour_made, occl_flag_discard_made,
-                         occl_flag_failed, occl_flag_differ, flag_mode,
+                         occl_flag_prepass_compat_made, occl_flag_failed, occl_flag_differ, flag_mode,
                          occl_flag_refuse_color_on, occl_flag_refuse_discard_depth,
                          occl_flag_refuse_ineligible, occl_flag_refuse_not_built,
                          occl_lean_draws, occl_lean_made);
@@ -1148,9 +1209,12 @@ GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const 
         ++occl_flag_refuse_not_built;
     }
 
-    // 2. Counted colour-writing Lean draws (and discard-no-writes draws): injected BDA store in guest fragment SPIR-V.
-    if (can_flag && flag_mode != 3 && regs_allowed && device.IsShaderInt64Supported()) {
-        if (!color_off && full->IsFragmentOcclColourEligible() && full->occl_flag_colour_state != 2) {
+    // 2. Counted colour-writing Lean draws (and discard draws): injected BDA store or 2-pass pre-pass.
+    if (can_flag && flag_mode != 3 && regs_allowed) {
+        const bool int64_ok = device.IsShaderInt64Supported();
+        // 2a. Single-draw colour Lean (no subgroup/quad/A2C): injected prologue BDA store.
+        if (int64_ok && !color_off && full->IsFragmentOcclColourEligible() &&
+            full->occl_flag_colour_state != 2) {
             GraphicsPipeline* colour_sib = full->occl_flag_colour;
             if (full->occl_flag_colour_state == 0) {
                 colour_sib = FindOrMakeOcclFlagInjected(*full, 1);
@@ -1173,12 +1237,43 @@ GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const 
             ++occl_flag_refuse_not_built;
             return full;
         }
-        if (full->IsFragmentOcclDiscardEligible() && full->occl_flag_discard_state != 2) {
+
+        const bool can_prepass = out_prepass != nullptr && !full->IsMeshPipeline() &&
+                                 full->SupportsPrepassDynamicState() &&
+                                 full->Key().state.xfb_enabled == 0 &&
+                                 full->Key().state.alpha_to_coverage_enabled == 0 &&
+                                 !full->HasShaderStores() && OcclFlagPrepassRegsOk(regs);
+
+        // 2b. Colour Lean with subgroup/quad ops: 2-pass pre-pass using layout-compatible host flag shader.
+        if (can_prepass && !color_off && full->IsFragmentOcclFlagEligible() &&
+            full->occl_flag_prepass_compat_state != 2) {
+            GraphicsPipeline* compat = full->occl_flag_prepass_compat;
+            if (full->occl_flag_prepass_compat_state == 0) {
+                compat = FindOrMakeOcclFlagPrepassCompat(*full);
+                if (compat != nullptr) {
+                    full->occl_flag_prepass_compat = compat;
+                    full->occl_flag_prepass_compat_state = 1;
+                }
+            }
+            if (compat != nullptr && compat->IsBuilt()) {
+                ++occl_flag_colour_prepass_draws;
+                maybe_log_occl();
+                *out_prepass = compat;
+                return full;
+            }
+            ++occl_flag_refuse_not_built;
+            return full;
+        }
+
+        // 2c. Discarding fragment shaders: single-draw when no Z/S writes, else 2-pass pre-pass with Z/color off.
+        if (int64_ok && full->IsFragmentOcclDiscardEligible() &&
+            full->occl_flag_discard_state != 2) {
             const bool stencil_writes =
                 regs.stencil_enable != 0 &&
                 (regs.stencil_front_mask != 0 ||
                  (regs.stencil_two_side_enable != 0 && regs.stencil_back_mask != 0));
-            if (regs.depth_write_enabled == 0 && !stencil_writes) {
+            const bool no_zs_writes = regs.depth_write_enabled == 0 && !stencil_writes;
+            if (no_zs_writes || can_prepass) {
                 GraphicsPipeline* discard_sib = full->occl_flag_discard;
                 if (full->occl_flag_discard_state == 0) {
                     discard_sib = FindOrMakeOcclFlagInjected(*full, 2);
@@ -1194,9 +1289,15 @@ GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const 
                     }
                 }
                 if (discard_sib != nullptr && discard_sib->IsBuilt()) {
-                    ++occl_flag_discard_draws;
+                    if (no_zs_writes) {
+                        ++occl_flag_discard_draws;
+                        maybe_log_occl();
+                        return discard_sib;
+                    }
+                    ++occl_flag_discard_prepass_draws;
                     maybe_log_occl();
-                    return discard_sib;
+                    *out_prepass = discard_sib;
+                    return full;
                 }
                 ++occl_flag_refuse_not_built;
                 return full;

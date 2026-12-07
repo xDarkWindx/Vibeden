@@ -1186,6 +1186,7 @@ struct RasterizerVulkan::PostedSlot {
         std::optional<VideoCommon::ListIndirect::DrawWords> draw{};
     } list_snapshot{};
     GraphicsPipeline* pipeline{};
+    GraphicsPipeline* occl_prepass{};
     RasterizerVulkan* rasterizer{};
     std::uint64_t number{};
     bool is_indexed{};
@@ -3582,8 +3583,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
                                .view_epoch = maxwell3d->ViewEpoch(),
                                .squashed_blend = Settings::values.use_squashed_iterated_blend});
     GraphicsPipeline* pipeline = pipeline_cache.CurrentGraphicsPipeline();
+    GraphicsPipeline* occl_prepass = nullptr;
     if (pipeline != nullptr && pipeline->IsBuilt()) {
-        pipeline = pipeline_cache.OcclLeanPipeline(pipeline, maxwell3d->regs);
+        pipeline = pipeline_cache.OcclLeanPipeline(pipeline, maxwell3d->regs,
+                                                   !carried_indirect ? &occl_prepass : nullptr);
     }
     lookup->pipeline = pipeline;
     facts.pipeline_ready = pipeline != nullptr && pipeline->IsBuilt();
@@ -3592,13 +3595,8 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         facts.texel_buffers = pipeline->HasTexelBuffers() || !pipeline->UsesSplitBody();
         // E4e: before BeginPrepare and with no cache lock held (CaptureHandles takes the buffer cache's for its lookups).
         BackStats::Mark(BackStats::PostEntry);
-        // Index program words are not read on posted draws (default skip; opt-out via EDEN_CAPTURE_FAST=0).
-        static const bool skip_index_words = [] {
-            const char* v = std::getenv("EDEN_CAPTURE_FAST");
-            return v == nullptr || v[0] != '0';
-        }();
         const RV::LendReason capture = pipeline->CaptureHandles(
-            *maxwell3d, *gpu_memory, slot.capture, !skip_index_words,
+            *maxwell3d, *gpu_memory, slot.capture, !skip_capture_index_words,
             stage_tables ? &slot.handle_tables : nullptr);
         BackStats::Mark(BackStats::CaptureHandles); // docs/critical-path-study.md 10.95 item 5
         facts.handle_tables = capture == RV::LendReason::HandleTables;
@@ -3675,6 +3673,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     slot.kind = RV::PacketKind::Draw;
     slot.rasterizer = this;
     slot.pipeline = pipeline;
+    slot.occl_prepass = (!facts.mesh && !carried_indirect) ? occl_prepass : nullptr;
     slot.number = number;
     slot.zpass_charged = zpass_charged;
     // PD2-E4-B4: the slot's previous commands go; R replays only what this packet's half detached.
@@ -4766,11 +4765,70 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     query_cache.NotifySegment(true);
     {
         const bool zpass = engine.regs.zpass_pixel_count_enable != 0;
-        const bool is_occl_flag = slot.pipeline->IsOcclFlag();
+        const bool has_prepass = slot.occl_prepass != nullptr && zpass &&
+                                 slot.carried_indirect_buffer == VK_NULL_HANDLE && !slot.is_mesh;
+        const bool is_occl_flag = slot.pipeline->IsOcclFlag() || has_prepass;
         if (zpass) {
             query_cache_runtime.SetNextOcclFlagDraw(is_occl_flag);
         }
         query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, zpass);
+        if (has_prepass) {
+            const u64 slot_bda = query_cache_runtime.OcclFlagAddress();
+            const u32 written_targets = slot.pipeline->WrittenColorTargets();
+            std::array<VkColorComponentFlags, Maxwell::NumRenderTargets> orig_masks{};
+            for (size_t index = 0; index < Maxwell::NumRenderTargets; ++index) {
+                if (((written_targets >> index) & 1U) == 0) {
+                    continue;
+                }
+                const auto& mask =
+                    engine.regs.color_mask[engine.regs.color_mask_common ? 0 : index];
+                auto& current = orig_masks[index];
+                if (mask.R) current |= VK_COLOR_COMPONENT_R_BIT;
+                if (mask.G) current |= VK_COLOR_COMPONENT_G_BIT;
+                if (mask.B) current |= VK_COLOR_COMPONENT_B_BIT;
+                if (mask.A) current |= VK_COLOR_COMPONENT_A_BIT;
+            }
+            const bool orig_depth_write = engine.regs.depth_write_enabled != 0;
+            const bool skip_draw = VideoCommon::DiagSkip::SkipsDrawCall(diag_skip);
+            scheduler.Record([prepass_vk = slot.occl_prepass->Handle(),
+                              prepass_layout = slot.occl_prepass->PipelineLayout(),
+                              prepass_stages = slot.occl_prepass->PushConstantStages(),
+                              main_vk = slot.pipeline->Handle(), slot_bda, orig_depth_write,
+                              orig_masks, draw_params = slot.params,
+                              skip_draw](vk::CommandBuffer cmdbuf) {
+                if (skip_draw) {
+                    return;
+                }
+                constexpr std::array<VkColorComponentFlags, Maxwell::NumRenderTargets>
+                    zero_masks{};
+                cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, prepass_vk);
+                cmdbuf.SetDepthWriteEnableEXT(false);
+                cmdbuf.SetColorWriteMaskEXT(0, zero_masks);
+                cmdbuf.PushConstants(prepass_layout, prepass_stages, 48u,
+                                     static_cast<u32>(sizeof(u64)), &slot_bda);
+                if (draw_params.is_indexed) {
+                    cmdbuf.DrawIndexed(draw_params.num_vertices, draw_params.num_instances,
+                                       draw_params.first_index, draw_params.base_vertex,
+                                       draw_params.base_instance);
+                } else {
+                    cmdbuf.Draw(draw_params.num_vertices, draw_params.num_instances,
+                                draw_params.base_vertex, draw_params.base_instance);
+                }
+                cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, main_vk);
+                cmdbuf.SetDepthWriteEnableEXT(orig_depth_write);
+                cmdbuf.SetColorWriteMaskEXT(0, orig_masks);
+                if (draw_params.is_indexed) {
+                    cmdbuf.DrawIndexed(draw_params.num_vertices, draw_params.num_instances,
+                                       draw_params.first_index, draw_params.base_vertex,
+                                       draw_params.base_instance);
+                } else {
+                    cmdbuf.Draw(draw_params.num_vertices, draw_params.num_instances,
+                                draw_params.base_vertex, draw_params.base_instance);
+                }
+            });
+            played.Done();
+            return;
+        }
         if (is_occl_flag) {
             const u64 slot_bda = zpass ? query_cache_runtime.OcclFlagAddress()
                                        : query_cache_runtime.OcclFlagSinkAddress();

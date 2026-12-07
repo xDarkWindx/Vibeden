@@ -544,8 +544,12 @@ GraphicsPipeline::GraphicsPipeline(
             frag.uses_demote_to_helper_invocation && frag_side_effect_free && frag_early_z_safe &&
             !already_flag;
         fragment_store_mask = 0;
-        for (size_t rt = 0; rt < frag.stores_frag_color.size(); ++rt) {
-            fragment_store_mask |= frag.stores_frag_color[rt] ? 1u << rt : 0u;
+        if (occl_flag_module != VK_NULL_HANDLE) {
+            fragment_has_color0_output = false;
+        } else {
+            for (size_t rt = 0; rt < frag.stores_frag_color.size(); ++rt) {
+                fragment_store_mask |= frag.stores_frag_color[rt] ? 1u << rt : 0u;
+            }
         }
     } else if (occl_flag_module != VK_NULL_HANDLE) {
         // OcclFlag host fragment shader writes no color targets; zero mask guarantees color attachments stay untouched.

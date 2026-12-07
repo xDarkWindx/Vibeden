@@ -133,9 +133,10 @@ public:
         return dynamic_features;
     }
 
-    /// OCCL_LEAN: for a draw that writes no color and whose fragment stage has no side effects,
-    /// lazily builds and returns a verified pixel-less sibling pipeline (EDEN_OCCL_LEAN=1 default, 0 off).
-    [[nodiscard]] GraphicsPipeline* OcclLeanPipeline(GraphicsPipeline* full, const Maxwell& regs);
+    /// OCCL_LEAN / EDEN_OCCL_FLAG: returns an early-Z BDA flag sibling/injected pipeline, or sets *out_prepass
+    /// to a layout-compatible flag pre-pass pipeline when a 2-pass flag draw is needed (subgroup/quad colour or discard+depth).
+    [[nodiscard]] GraphicsPipeline* OcclLeanPipeline(GraphicsPipeline* full, const Maxwell& regs,
+                                                     GraphicsPipeline** out_prepass = nullptr);
 
     [[nodiscard]] ComputePipeline* CurrentComputePipeline();
 
@@ -191,6 +192,8 @@ private:
     [[nodiscard]] GraphicsPipeline* FindOrMakeOcclFlagSibling(GraphicsPipeline& full);
     /// Builds or looks up an injected-fragment OcclFlag variant (inject_mode: 1=colour prologue, 2=discard epilogue).
     [[nodiscard]] GraphicsPipeline* FindOrMakeOcclFlagInjected(GraphicsPipeline& full, u8 inject_mode);
+    /// Builds or looks up a host-fragment OcclFlag pre-pass keeping full's complete VkDescriptorSetLayout.
+    [[nodiscard]] GraphicsPipeline* FindOrMakeOcclFlagPrepassCompat(GraphicsPipeline& full);
 
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline();
 
@@ -285,6 +288,7 @@ private:
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> occl_flag_cache;
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> occl_flag_colour_cache;
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> occl_flag_discard_cache;
+    ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> occl_flag_prepass_compat_cache;
 
     ShaderPools main_pools;
 
@@ -324,9 +328,12 @@ private:
     u64 occl_flag_draws{};
     u64 occl_flag_colour_draws{};
     u64 occl_flag_discard_draws{};
+    u64 occl_flag_colour_prepass_draws{};
+    u64 occl_flag_discard_prepass_draws{};
     u64 occl_flag_made{};
     u64 occl_flag_colour_made{};
     u64 occl_flag_discard_made{};
+    u64 occl_flag_prepass_compat_made{};
     u64 occl_flag_failed{};
     u64 occl_flag_differ{};
     u64 occl_flag_refuse_color_on{};

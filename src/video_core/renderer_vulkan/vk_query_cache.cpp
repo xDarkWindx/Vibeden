@@ -743,9 +743,9 @@ public:
 
 private:
     /// One event of the sample statistics (the medium sample segments line, docs/back-thread-split-plan.md 3.38).
-    static void Count(std::atomic<u64>& counter) {
+    static void Count(std::atomic<u64>& counter, u64 delta = 1) {
         if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
-            VideoCommon::BackStats::Add(counter, 1);
+            VideoCommon::BackStats::Add(counter, delta);
         }
     }
     vk::Buffer CreateBuffer(size_t size) {
@@ -937,10 +937,21 @@ private:
                     });
                 } else {
                     ++hw_packets;
-                    for ([[maybe_unused]] const auto& q : query_copies) {
+                    const bool wait_last_only =
+                        (query_copies.size() > 1 || query_copies.back().count > 1) &&
+                        Core::Policy::Session().query_copy_wait != Core::Policy::QueryCopyWait::Wait;
+                    if (wait_last_only) {
                         Count(VideoCommon::BackStats::shared.sample_copies_waited);
+                        const u64 unwaited_runs =
+                            static_cast<u64>(query_copies.size() - 1) +
+                            (query_copies.back().count > 1 ? 1ULL : 0ULL);
+                        Count(VideoCommon::BackStats::shared.sample_copies_unwaited, unwaited_runs);
+                    } else {
+                        for ([[maybe_unused]] const auto& q : query_copies) {
+                            Count(VideoCommon::BackStats::shared.sample_copies_waited);
+                        }
                     }
-                    scheduler.Record([flag_vk_buf, mirror_vk_buf, src,
+                    scheduler.Record([flag_vk_buf, mirror_vk_buf, src, wait_last_only,
                                       flag_copies = std::move(flag_copies),
                                       flag_mirror_copies = std::move(flag_mirror_copies),
                                       query_copies = std::move(query_copies)](vk::CommandBuffer cmdbuf) {
@@ -956,10 +967,39 @@ private:
                             cmdbuf.CopyBuffer(flag_vk_buf, src, flag_copies);
                             cmdbuf.CopyBuffer(flag_vk_buf, mirror_vk_buf, flag_mirror_copies);
                         }
-                        for (const auto& q : query_copies) {
+                        if (wait_last_only) {
+                            // Wait only on the packet's newest HW query; earlier queries on this queue are already done.
+                            const QueryRun& last = query_copies.back();
+                            const u32 last_idx = last.count - 1;
                             cmdbuf.CopyQueryPoolResults(
-                                q.pool, q.first, q.count, src, q.dst_offset, sizeof(u64),
-                                VK_QUERY_RESULT_WAIT_BIT | VK_QUERY_RESULT_64_BIT);
+                                last.pool, last.first + last_idx, 1, src,
+                                last.dst_offset + static_cast<VkDeviceSize>(last_idx) * sizeof(u64),
+                                sizeof(u64), VK_QUERY_RESULT_WAIT_BIT | VK_QUERY_RESULT_64_BIT);
+                            const VkMemoryBarrier after_wait{
+                                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                .pNext = nullptr,
+                                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                            };
+                            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                                   VK_PIPELINE_STAGE_TRANSFER_BIT, 0, after_wait);
+                            for (size_t idx = 0; idx + 1 < query_copies.size(); ++idx) {
+                                const QueryRun& q = query_copies[idx];
+                                cmdbuf.CopyQueryPoolResults(
+                                    q.pool, q.first, q.count, src, q.dst_offset, sizeof(u64),
+                                    VK_QUERY_RESULT_64_BIT);
+                            }
+                            if (last_idx > 0) {
+                                cmdbuf.CopyQueryPoolResults(
+                                    last.pool, last.first, last_idx, src, last.dst_offset,
+                                    sizeof(u64), VK_QUERY_RESULT_64_BIT);
+                            }
+                        } else {
+                            for (const auto& q : query_copies) {
+                                cmdbuf.CopyQueryPoolResults(
+                                    q.pool, q.first, q.count, src, q.dst_offset, sizeof(u64),
+                                    VK_QUERY_RESULT_WAIT_BIT | VK_QUERY_RESULT_64_BIT);
+                            }
                         }
                     });
                 }

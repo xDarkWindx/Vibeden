@@ -600,6 +600,11 @@ private:
     boost::container::static_vector<VkSampler, MAX_TEXTURES> sampler_handles;
 
     u32 draw_counter = 0;
+    /// EDEN_CAPTURE_FAST (default true): skip reading index program words on posted draws (cached once at startup).
+    bool skip_capture_index_words = [] {
+        const char* v = std::getenv("EDEN_CAPTURE_FAST");
+        return v == nullptr || v[0] != '0';
+    }();
     /// Policy diag_skip, read once by the constructor (docs/draw-path-plan.md 16.1). Off: nothing below changes.
     VideoCommon::DiagSkip::Mode diag_skip{VideoCommon::DiagSkip::Mode::Off};
     /// Policy diag_ceiling, read once by the constructor (docs/critical-path-study.md 10.3). Off: nothing below changes.
