@@ -1273,7 +1273,10 @@ GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const 
                 (regs.stencil_front_mask != 0 ||
                  (regs.stencil_two_side_enable != 0 && regs.stencil_back_mask != 0));
             const bool no_zs_writes = regs.depth_write_enabled == 0 && !stencil_writes;
-            if (no_zs_writes || can_prepass) {
+            // In verify mode (mode == 2), never run discard_direct inside an open HW query because
+            // EarlyFragmentTests counts discarded pixels on the HW counter while the epilogue skips them.
+            const bool use_discard_direct = no_zs_writes && flag_mode != 2;
+            if (use_discard_direct || can_prepass) {
                 GraphicsPipeline* discard_sib = full->occl_flag_discard;
                 if (full->occl_flag_discard_state == 0) {
                     discard_sib = FindOrMakeOcclFlagInjected(*full, 2);
@@ -1283,13 +1286,15 @@ GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const 
                             full->occl_flag_discard_state = 2;
                             discard_sib = nullptr;
                         } else {
+                            discard_sib->occl_flag_parent = full;
+                            discard_sib->occl_flag_is_discard = true;
                             full->occl_flag_discard = discard_sib;
                             full->occl_flag_discard_state = 1;
                         }
                     }
                 }
                 if (discard_sib != nullptr && discard_sib->IsBuilt()) {
-                    if (no_zs_writes) {
+                    if (use_discard_direct) {
                         ++occl_flag_discard_draws;
                         maybe_log_occl();
                         return discard_sib;

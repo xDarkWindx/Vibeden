@@ -92,6 +92,16 @@ public:
     [[nodiscard]] u64 OcclFlagAddress() const noexcept;
     /// EDEN_OCCL_FLAG: 64-bit GPU BDA of the safe dummy sink slot (used if an OcclFlag pipeline draws uncounted).
     [[nodiscard]] u64 OcclFlagSinkAddress() const noexcept;
+    /// EDEN_OCCL_FLAG: true when a hardware VkQueryPool occlusion query is currently open in this window.
+    [[nodiscard]] bool IsOcclHwQueryActive() const noexcept;
+    /// EDEN_OCCL_FLAG: true when verify mode (EDEN_OCCL_FLAG=2) is active.
+    [[nodiscard]] bool IsOcclVerifyMode() const noexcept;
+    /// EDEN_OCCL_FLAG (mode 2 only): true when a fresh verify slot can be opened with deferred BeginQuery.
+    [[nodiscard]] bool CanDeferVerifyBeginQuery() const noexcept;
+    /// EDEN_OCCL_FLAG (mode 2 only): instructs the next StartCounter() to omit BeginQuery so pre-pass runs uncounted.
+    void DeferNextVerifyBeginQuery() noexcept;
+    /// EDEN_OCCL_FLAG (mode 2 only): returns the (pool, slot) deferred by StartCounter() for BeginQuery before main draw.
+    [[nodiscard]] std::pair<VkQueryPool, u32> TakeDeferredVerifyBeginQuery() noexcept;
 
     template <typename Func>
     void View3DRegs(Func&& func);

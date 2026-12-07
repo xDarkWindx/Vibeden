@@ -514,6 +514,37 @@ public:
         return flag_sink_bda;
     }
 
+    [[nodiscard]] bool IsHwQueryActive() const noexcept {
+        return ledger.Active() && !active_is_flag;
+    }
+
+    [[nodiscard]] bool IsVerifyMode() const noexcept {
+        return EffectiveFlagMode() == 2;
+    }
+
+    [[nodiscard]] bool CanDeferVerifyBeginQuery() const noexcept {
+        if (EffectiveFlagMode() != 2) {
+            return false;
+        }
+        if (!ledger.Active()) {
+            return true;
+        }
+        return ledger.Slices() < VideoCommon::Samples::MaxSlices &&
+               ((current_bank != nullptr && current_bank->FreeSlots() >= 1) ||
+                bank_pool[next_bank]->IsDead());
+    }
+
+    void DeferNextVerifyBeginQuery() noexcept {
+        defer_next_begin_query = true;
+        verify_next_is_flag = true;
+    }
+
+    [[nodiscard]] std::pair<VkQueryPool, u32> TakeDeferredVerifyBeginQuery() noexcept {
+        const VkQueryPool pool = std::exchange(deferred_verify_pool, VK_NULL_HANDLE);
+        const u32 slot = std::exchange(deferred_verify_slot, 0U);
+        return {pool, slot};
+    }
+
     void StartCounter() override {
         if (ledger.Active()) return;
         if (!current_bank || current_bank->IsClosed()) {
@@ -546,10 +577,16 @@ public:
                 current_bank->NoteVerifyDraw(slot, verify_next_is_flag);
             }
             ++query_slots_opened;
-            scheduler.Record([pool = current_bank->GetInnerPool(), slot](vk::CommandBuffer cmdbuf) {
-                cmdbuf.BeginQuery(pool, static_cast<u32>(slot),
-                                 Settings::IsGPULevelHigh() ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
-            });
+            if (mode == 2 && defer_next_begin_query) {
+                defer_next_begin_query = false;
+                deferred_verify_pool = current_bank->GetInnerPool();
+                deferred_verify_slot = static_cast<u32>(slot);
+            } else {
+                scheduler.Record([pool = current_bank->GetInnerPool(), slot](vk::CommandBuffer cmdbuf) {
+                    cmdbuf.BeginQuery(pool, static_cast<u32>(slot),
+                                     Settings::IsGPULevelHigh() ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+                });
+            }
         }
         const u64 total_slots = flag_slots_opened + query_slots_opened;
         if (mode != 0 && (total_slots & 8191ULL) == 0) [[unlikely]] {
@@ -1167,6 +1204,9 @@ private:
     int flag_mode{};
     bool next_draw_is_flag{};
     bool verify_next_is_flag{};
+    bool defer_next_begin_query{};
+    VkQueryPool deferred_verify_pool{VK_NULL_HANDLE};
+    u32 deferred_verify_slot{};
     bool active_is_flag{};
     u64 active_flag_bda{};
     u64 flag_slots_opened{};
@@ -1970,6 +2010,26 @@ u64 QueryCacheRuntime::OcclFlagAddress() const noexcept {
 
 u64 QueryCacheRuntime::OcclFlagSinkAddress() const noexcept {
     return impl->sample_streamer.OcclFlagSinkAddress();
+}
+
+bool QueryCacheRuntime::IsOcclHwQueryActive() const noexcept {
+    return impl->sample_streamer.IsHwQueryActive();
+}
+
+bool QueryCacheRuntime::IsOcclVerifyMode() const noexcept {
+    return impl->sample_streamer.IsVerifyMode();
+}
+
+bool QueryCacheRuntime::CanDeferVerifyBeginQuery() const noexcept {
+    return impl->sample_streamer.CanDeferVerifyBeginQuery();
+}
+
+void QueryCacheRuntime::DeferNextVerifyBeginQuery() noexcept {
+    impl->sample_streamer.DeferNextVerifyBeginQuery();
+}
+
+std::pair<VkQueryPool, u32> QueryCacheRuntime::TakeDeferredVerifyBeginQuery() noexcept {
+    return impl->sample_streamer.TakeDeferredVerifyBeginQuery();
 }
 
 bool QueryCacheRuntime::SamplesCpuOnly() const noexcept {

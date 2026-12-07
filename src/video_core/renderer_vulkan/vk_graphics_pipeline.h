@@ -191,10 +191,14 @@ public:
     bool IsFragmentOcclDiscardEligible() const noexcept { return fragment_occl_discard_eligible; }
     /// True when this pipeline writes the EDEN_OCCL_FLAG BDA slot (host shader or injected guest fragment).
     bool IsOcclFlag() const noexcept { return occl_flag_module != VK_NULL_HANDLE || occl_flag_injected; }
+    bool IsOcclFlagDiscard() const noexcept { return occl_flag_is_discard; }
+    [[nodiscard]] GraphicsPipeline* OcclParent() const noexcept { return occl_flag_parent; }
     [[nodiscard]] VkPipeline Handle() const noexcept { return *pipeline; }
     [[nodiscard]] bool HasShaderStores() const noexcept { return has_shader_stores; }
     [[nodiscard]] bool SupportsPrepassDynamicState() const noexcept {
-        return key.state.extended_dynamic_state != 0 && key.state.extended_dynamic_state_3_blend != 0;
+        return key.state.extended_dynamic_state != 0 &&
+               (key.state.extended_dynamic_state_3_blend != 0 ||
+                key.state.color_write_enable_dynamic != 0);
     }
     [[nodiscard]] VkPipelineLayout PipelineLayout() const noexcept { return *pipeline_layout; }
     [[nodiscard]] VkShaderStageFlags PushConstantStages() const noexcept { return push_constant_stages; }
@@ -227,6 +231,9 @@ public:
     /// EDEN_OCCL_FLAG layout-compatible host pre-pass variant (full descriptor layout + vulkan_occl_flag.frag).
     GraphicsPipeline* occl_flag_prepass_compat{};
     u8 occl_flag_prepass_compat_state{};
+    /// EDEN_OCCL_FLAG back-pointer from a discard-direct variant to its parent full pipeline.
+    GraphicsPipeline* occl_flag_parent{};
+    bool occl_flag_is_discard{};
     /// With a task program the draw launches task workgroups, else mesh workgroups.
     bool HasTaskProgram() const noexcept { return has_task_program; }
     /// docs/draw-path-plan.md 29 (PD-2 E3 forecast): texture or image buffer descriptors in any stage (the buffer cache
