@@ -320,6 +320,9 @@ private:
     u64 occl_flag_made{};
     u64 occl_flag_failed{};
     u64 occl_flag_differ{};
+    u64 occl_flag_refuse_color_on{};
+    u64 occl_flag_refuse_ineligible{};
+    u64 occl_flag_refuse_not_built{};
     std::chrono::steady_clock::time_point occl_last_report{};
     VideoCommon::FrameStats::Recorder* frame_stats{};
 };

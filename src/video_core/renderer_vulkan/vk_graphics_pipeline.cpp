@@ -356,9 +356,11 @@ size_t NumAttachments(const FixedPipelineState& state) {
 
 template <typename Spec>
 bool Passes(const std::array<vk::ShaderModule, NUM_STAGES>& modules,
-            const std::array<Shader::Info, NUM_STAGES>& stage_infos) {
+            const std::array<Shader::Info, NUM_STAGES>& stage_infos,
+            bool replace_fragment) {
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
-        if (!Spec::enabled_stages[stage] && modules[stage]) {
+        const bool module_active = modules[stage] && !(replace_fragment && stage == NUM_STAGES - 1);
+        if (!Spec::enabled_stages[stage] && module_active) {
             return false;
         }
         const auto& info{stage_infos[stage]};
@@ -390,10 +392,11 @@ using ConfigureFuncPtr = bool (*)(GraphicsPipeline*, bool);
 
 template <typename Spec, typename... Specs>
 ConfigureFuncPtr FindSpec(const std::array<vk::ShaderModule, NUM_STAGES>& modules,
-                          const std::array<Shader::Info, NUM_STAGES>& stage_infos) {
+                          const std::array<Shader::Info, NUM_STAGES>& stage_infos,
+                          bool replace_fragment) {
     if constexpr (sizeof...(Specs) > 0) {
-        if (!Passes<Spec>(modules, stage_infos)) {
-            return FindSpec<Specs...>(modules, stage_infos);
+        if (!Passes<Spec>(modules, stage_infos, replace_fragment)) {
+            return FindSpec<Specs...>(modules, stage_infos, replace_fragment);
         }
     }
     return GraphicsPipeline::MakeConfigureSpecFunc<Spec>();
@@ -440,9 +443,10 @@ struct DefaultSpec {
 };
 
 ConfigureFuncPtr ConfigureFunc(const std::array<vk::ShaderModule, NUM_STAGES>& modules,
-                               const std::array<Shader::Info, NUM_STAGES>& infos) {
+                               const std::array<Shader::Info, NUM_STAGES>& infos,
+                               bool replace_fragment) {
     return FindSpec<SimpleVertexSpec, SimpleVertexFragmentSpec, SimpleStorageSpec, SimpleImageSpec,
-                    DefaultSpec>(modules, infos);
+                    DefaultSpec>(modules, infos, replace_fragment);
 }
 
 } // Anonymous namespace
@@ -504,13 +508,20 @@ GraphicsPipeline::GraphicsPipeline(
             key.state.alpha_test_func.Value() ==
                 FixedPipelineState::PackComparisonOp(Maxwell::ComparisonOp::Always_GL) &&
             key.state.attachment0_dual_source_blend == 0;
+        const bool writes_storage = std::ranges::any_of(
+            frag.storage_buffers_descriptors, [](const auto& desc) { return desc.is_written; });
+        const bool writes_images =
+            std::ranges::any_of(frag.image_descriptors,
+                                [](const auto& desc) { return desc.is_written; }) ||
+            std::ranges::any_of(frag.image_buffer_descriptors,
+                                [](const auto& desc) { return desc.is_written; });
         // PD2-E5-D1 / OCCL_LEAN: what must be false for a fragment stage that has no effect but its color outputs.
+        // Read-only storage buffers, read-only images, and global loads have no side effects when color writes are off.
         fragment_occl_lean_eligible =
             key_allows_occl_lean && !frag.uses_demote_to_helper_invocation &&
-            !frag.stores_frag_depth && !frag.stores_sample_mask && !frag.uses_global_memory &&
+            !frag.stores_frag_depth && !frag.stores_sample_mask &&
             !frag.stores_global_memory && !frag.uses_typeless_image_writes && !frag_atomics &&
-            frag.storage_buffers_descriptors.empty() && frag.image_descriptors.empty() &&
-            frag.image_buffer_descriptors.empty();
+            !writes_storage && !writes_images;
         fragment_occl_flag_eligible = fragment_occl_lean_eligible && occl_flag_module == VK_NULL_HANDLE;
         fragment_store_mask = 0;
         for (size_t rt = 0; rt < frag.stores_frag_color.size(); ++rt) {
@@ -649,7 +660,7 @@ GraphicsPipeline::GraphicsPipeline(
     } else {
         func();
     }
-    configure_func = ConfigureFunc(*spv_modules, stage_infos);
+    configure_func = ConfigureFunc(*spv_modules, stage_infos, occl_flag_module != VK_NULL_HANDLE);
 }
 
 void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
@@ -4187,7 +4198,9 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass) {
         .requiredSubgroupSize = GuestWarpSize,
     };
     static_vector<VkPipelineShaderStageCreateInfo, 5> shader_stages;
-    for (size_t stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
+    const size_t max_spv_stage =
+        (occl_flag_module != VK_NULL_HANDLE) ? (Maxwell::MaxShaderStage - 1) : Maxwell::MaxShaderStage;
+    for (size_t stage = 0; stage < max_spv_stage; ++stage) {
         if (!(*spv_modules)[stage]) {
             continue;
         }

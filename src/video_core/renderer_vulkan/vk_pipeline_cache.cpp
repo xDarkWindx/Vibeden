@@ -926,11 +926,11 @@ GraphicsPipeline* PipelineCache::FindOrMakeOcclFlagSibling(GraphicsPipeline& ful
     if (const auto it = occl_flag_cache.find(sib_key); it != occl_flag_cache.end()) {
         return it->second.get();
     }
-    // Fast path: when full already has no fragment shader or already has a translated occl_sibling,
-    // reuse its compiled vertex/tess/geom ShaderModules directly with zero shader re-translation.
+    // Fast path: reuse full's already-compiled vertex/tess/geom ShaderModules directly with zero
+    // shader re-translation (GraphicsPipeline ignores (*spv_modules)[4] when occl_flag_module is set).
     const GraphicsPipeline* const reuse_base =
-        (full.Key().unique_hashes[5] == 0) ? &full : full.occl_sibling;
-    if (reuse_base != nullptr && reuse_base->SpvModules() && !(*reuse_base->SpvModules())[4]) {
+        full.SpvModules() ? &full : full.occl_sibling;
+    if (reuse_base != nullptr && reuse_base->SpvModules()) {
         std::array<const Shader::Info*, Maxwell::MaxShaderStage> infos{};
         const auto& base_modules = *reuse_base->SpvModules();
         const auto& base_infos = reuse_base->StageInfos();
@@ -1007,10 +1007,16 @@ GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const 
     if (full == nullptr) {
         return nullptr;
     }
-    const bool color_off =
-        (full->IsFragmentOcclFlagEligible() || full->IsFragmentOcclLeanEligible()) &&
-        IsColorWriteOffForOcclLean(regs);
+    const bool eligible = full->IsFragmentOcclFlagEligible() || full->IsFragmentOcclLeanEligible();
+    const bool color_off = eligible && IsColorWriteOffForOcclLean(regs);
     if (!color_off) {
+        if (regs.zpass_pixel_count_enable != 0) {
+            if (!eligible) {
+                ++occl_flag_refuse_ineligible;
+            } else {
+                ++occl_flag_refuse_color_on;
+            }
+        }
         return full;
     }
     // EDEN_OCCL_FLAG: for counted color-off draws outside GPU High, return the early-Z BDA flag sibling.
@@ -1046,14 +1052,17 @@ GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const 
                     occl_last_report = now;
                 } else if (now - occl_last_report >= std::chrono::seconds(10)) {
                     LOG_INFO(Render_Vulkan,
-                             "[OcclFlag] draws={} made={} failed={} vertex_differs={} (mode={}) | [OcclLean] draws={} made={}",
+                             "[OcclFlag] draws={} made={} failed={} vertex_differs={} (mode={}) "
+                             "refused(color_on={} ineligible={} not_built={}) | [OcclLean] draws={} made={}",
                              occl_flag_draws, occl_flag_made, occl_flag_failed, occl_flag_differ,
-                             flag_mode, occl_lean_draws, occl_lean_made);
+                             flag_mode, occl_flag_refuse_color_on, occl_flag_refuse_ineligible,
+                             occl_flag_refuse_not_built, occl_lean_draws, occl_lean_made);
                     occl_last_report = now;
                 }
             }
             return flag_sib;
         }
+        ++occl_flag_refuse_not_built;
     }
     const int mode = OcclLeanMode();
     if (mode == 0 || !full->IsFragmentOcclLeanEligible() || full->occl_sibling_state == 2) {
