@@ -125,17 +125,12 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
     if (bw_notice_mode == Core::Policy::CpuWriteBufferNotice::Verify ||
         bw_notice_mode == Core::Policy::CpuWriteBufferNotice::Self) {
         if constexpr (!IS_OPENGL) {
-            // BW-B1 with 10.176 item 5: quiet needs an answer about keeps, the uniform pool's page ledger,
-            // uniform_keep_index=page, or no keep at all.
+            // BW-B1 with 10.176 item 5: quiet needs an answer about keeps, the page index or no keep at all.
             const bool no_keeps =
                 Core::Policy::Session().uniform_keep_reuse == Core::Policy::UniformKeepReuse::Off;
             const bool page_index = Core::Policy::Session().uniform_keep_index == Core::Policy::UniformKeepIndex::Page &&
                                     uniform_keep_pages != nullptr;
-            bool pool_page_index = false;
-            if constexpr (requires { runtime.UniformPoolMayHoldPage(DAddr{0}); }) {
-                pool_page_index = uniform_pool_enabled;
-            }
-            write_keep_answered = no_keeps || pool_page_index || page_index;
+            write_keep_answered = no_keeps || (page_index && !uniform_pool_enabled);
             write_states = &VideoCommon::BeginSessionBufferWriteStates(
                 bw_notice_mode == Core::Policy::CpuWriteBufferNotice::Self);
             write_keeper = std::make_unique<VideoCommon::BufferWriteStateKeeper>(*write_states, this, &ClassifyWritePage,
@@ -144,9 +139,8 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
             mutex.Attach(write_keeper.get());
             const char* const keep_note =
                 write_keep_answered
-                    ? (no_keeps          ? "quiet is put (uniform_keep_reuse=off: no keep is ever set)"
-                       : pool_page_index ? "quiet is put (uniform_keep_reuse=pool answers the keeps of a page)"
-                                         : "quiet is put (uniform_keep_index=page answers the keeps of a page)")
+                    ? (no_keeps ? "quiet is put (uniform_keep_reuse=off: no keep is ever set)"
+                                : "quiet is put (uniform_keep_index=page answers the keeps of a page)")
                     : "only clean is put: quiet needs uniform_keep_index=page or uniform_keep_reuse=off (BW-B1)";
             if (bw_notice_mode == Core::Policy::CpuWriteBufferNotice::Verify) {
                 LOG_INFO(HW_GPU,
@@ -629,19 +623,8 @@ VideoCommon::BufferPageFacts BufferCache<P>::WritePageFacts(DAddr page_addr) {
     facts.listed = gpu_written_lists && gpu_written_registry.MeetsListPages(page_addr, DEVICE_PAGESIZE);
     facts.has_pending_download = HasPendingDownloadInPage(page_addr);
     facts.keep_answered = write_keep_answered;
-    if constexpr (requires { runtime.UniformPoolMayHoldPage(page_addr); }) {
-        if (uniform_pool_enabled) {
-            facts.keep_may_hold = runtime.UniformPoolMayHoldPage(page_addr);
-        } else {
-            facts.keep_may_hold = uniform_keep_pages != nullptr
-                                      ? uniform_keep_pages->MayHold(page_addr, DEVICE_PAGESIZE)
-                                      : kept_uniform_count != 0;
-        }
-    } else {
-        facts.keep_may_hold = uniform_keep_pages != nullptr
-                                  ? uniform_keep_pages->MayHold(page_addr, DEVICE_PAGESIZE)
-                                  : kept_uniform_count != 0;
-    }
+    facts.keep_may_hold = uniform_keep_pages != nullptr ? uniform_keep_pages->MayHold(page_addr, DEVICE_PAGESIZE)
+                                                        : kept_uniform_count != 0;
     memory_tracker.PageWordBits(page_addr, facts);
     return facts;
 }
@@ -804,19 +787,9 @@ VideoCommon::BufferWriteStates::State BufferCache<P>::ClassifyWritePage(void* co
         return State::Ask;
     }
     facts.keep_answered = true;
-    if constexpr (requires { self.runtime.UniformPoolMayHoldPage(page_addr); }) {
-        if (self.uniform_pool_enabled) {
-            facts.keep_may_hold = self.runtime.UniformPoolMayHoldPage(page_addr);
-        } else {
-            facts.keep_may_hold = self.uniform_keep_pages != nullptr
-                                      ? self.uniform_keep_pages->MayHold(page_addr, DEVICE_PAGESIZE)
-                                      : self.kept_uniform_count != 0;
-        }
-    } else {
-        facts.keep_may_hold = self.uniform_keep_pages != nullptr
-                                  ? self.uniform_keep_pages->MayHold(page_addr, DEVICE_PAGESIZE)
-                                  : self.kept_uniform_count != 0;
-    }
+    facts.keep_may_hold = self.uniform_keep_pages != nullptr
+                              ? self.uniform_keep_pages->MayHold(page_addr, DEVICE_PAGESIZE)
+                              : self.kept_uniform_count != 0;
     return VideoCommon::ClassifyBufferPage(facts);
 }
 
@@ -3495,11 +3468,6 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 }
 
                 TouchBuffer(buffer, binding.buffer_id);
-                if (write_keeper) {
-                    // BW3 + UniformPool: revoke Quiet -> Ask (seq_cst) before reading guest RAM and
-                    // inserting into UniformPool so any concurrent/future guest store invalidates the pool.
-                    write_keeper->Revoke(device_addr, size);
-                }
                 PublishUniformKeepPages(device_addr, size);
                 std::optional<std::size_t> inserted_slot;
                 const auto upload = runtime.CopyPooledUniform(device_addr, size, &inserted_slot);

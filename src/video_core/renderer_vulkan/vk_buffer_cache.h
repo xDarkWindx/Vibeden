@@ -422,10 +422,6 @@ public:
         guest_descriptor_queue.AddBuffer(*chunk.buffer, chunk.device_address, alloc->offset, size);
     }
 
-    [[nodiscard]] bool UniformPoolMayHoldPage(DAddr page_addr) const noexcept {
-        return uniform_pool && uniform_pool->state.MayHoldPage(page_addr);
-    }
-
     void InvalidateUniformPoolRange(DAddr addr, DAddr end) {
         uniform_pool->state.InvalidateRange(addr, end);
     }

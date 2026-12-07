@@ -280,12 +280,6 @@ struct UniformPoolState {
         }
     }
 
-    /// O(1) check whether any live pooled uniform buffer currently touches the 4 KiB page `page_addr`.
-    /// Returns true conservatively if the page ledger overflowed (`lost`).
-    [[nodiscard]] bool MayHoldPage(u64 page_addr) const noexcept {
-        return pages.MayHoldSinglePage(page_addr >> RenderPages::kPageBits);
-    }
-
     /// Drops only guest-RAM uniform entries (`entries`, `pages`) while leaving `root_tables`
     /// (CPU-side command-stream constants keyed by owner/generation) and chunks untouched.
     void ClearUniformEntries() {
