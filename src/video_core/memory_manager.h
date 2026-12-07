@@ -223,7 +223,11 @@ public:
     size_t GetMemoryLayoutSize(GPUVAddr gpu_addr,
                                size_t max_size = (std::numeric_limits<size_t>::max)()) const;
 
-    void FlushCaching();
+    void FlushCaching() {
+        if (!accumulator.Empty()) [[unlikely]] {
+            FlushCachingSlow();
+        }
+    }
 
     /// Leaves the caches' invalidation of a range already written in guest memory to the next
     /// FlushCaching (which every use of the caches runs first), merged with the other ranges.
@@ -244,6 +248,7 @@ private:
 
     /// What WriteBlockCached does after the copy: the range joins the accumulator, with the statistics marks of its origin.
     void AccumulateCommandWrite(GPUVAddr gpu_addr, std::size_t size);
+    void FlushCachingSlow();
 
     void ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size, VideoCommon::CacheType which, bool unsafe) const;
     void WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size, VideoCommon::CacheType which, bool unsafe, const GuestWriteNotice* note = nullptr);

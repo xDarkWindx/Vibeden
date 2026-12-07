@@ -329,6 +329,16 @@ public:
         return true;
     }
 
+    bool BindPooledUniform(DAddr addr, u32 size, u64 current_tick, u16& slot_hint) {
+        const auto* entry = uniform_pool->state.FindUniformWithHint(slot_hint, addr, size, current_tick);
+        if (!entry) {
+            return false;
+        }
+        const auto& chunk = uniform_pool->chunks[entry->chunk];
+        guest_descriptor_queue.AddBuffer(*chunk.buffer, chunk.device_address, entry->offset, size);
+        return true;
+    }
+
     [[nodiscard]] bool VerifyPooledUniform(
         const VideoCommon::UniformPoolState::EntryState& entry, std::span<const u8> guest_bytes,
         bool& comparable) const {

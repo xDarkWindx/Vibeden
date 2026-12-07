@@ -664,7 +664,7 @@ private:
     void BackLoop(std::stop_token stop_token);
     template<bool Diagnostic> void BackLoopImpl(std::stop_token stop_token);
     /// `next`: inline_upload_runs=run only, the word after a one-word entry when the front published it (else null).
-    size_t Execute(const u64* entry, const u64* next = nullptr);
+    size_t Execute(const u64* entry, const u64* next = nullptr, bool held_full = false, bool engine_full = false);
     size_t ExecuteSlow(const u64* entry, u64 head);
     /// inline_upload_runs=run: whether the macro write of `method` the back is about to call is held by its engine's upload
     /// (the entry after it, `next_head`, writes the same port: InlineUploadRuns::NextContinues).

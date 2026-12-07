@@ -1335,6 +1335,11 @@ struct RasterizerVulkan::PostedDraws {
     VideoCommon::RenderPages::MarkedRangeCache rt_cache;
     /// The address space, mapping generation and retire epoch (0 under sticky) of the last marking (10.153 U4).
     VideoCommon::RenderPages::MarkingKey rt_marked;
+    /// Bound engine whose Dirty::RenderTargets flag tracks changes since rt_marked; reset on catch-up/lent runs.
+    const Tegra::Engines::Maxwell3D* rt_fast_engine{};
+    /// Cached PoolSet slot indices for steady-state O(1) NotePools updates.
+    std::size_t last_header_pool_idx{VideoCommon::RenderPages::PoolSet::kKept};
+    std::size_t last_sampler_pool_idx{VideoCommon::RenderPages::PoolSet::kKept};
     /// A target of a posted packet whose pages could not all be named: macro reads are exact until R is caught up (every
     /// posted packet then played), when it clears.
     bool rt_marking_uncertain{};
@@ -1508,29 +1513,31 @@ struct RasterizerVulkan::PostedDraws {
             marks.MarkRenderTarget(*device_address, length);
             if (ledger_marks) {
                 pending.Raise(*device_address, length, packet, kind);
+                if (surface.ranges.size() < RP::MarkedRangeCache::MaxSegments) {
+                    if (surface.ranges.size() == surface.ranges.capacity()) {
+                        surface.ranges.reserve(RP::MarkedRangeCache::MaxSegments);
+                        if (counting) {
+                            VideoCommon::RenderMarks::counters.memo_allocations.fetch_add(1, std::memory_order_relaxed);
+                        }
+                    }
+                    surface.ranges.push_back({*device_address, length});
+                }
             }
             ++segment_count;
             if (marked_pages != nullptr) {
                 *marked_pages += VideoCommon::RenderView::PagesSpanned(*device_address, length, Core::DEVICE_PAGEBITS);
             }
-            if (surface.ranges.size() < RP::MarkedRangeCache::MaxSegments) {
-                if (surface.ranges.size() == surface.ranges.capacity()) {
-                    surface.ranges.reserve(RP::MarkedRangeCache::MaxSegments);
-                    if (counting) {
-                        VideoCommon::RenderMarks::counters.memo_allocations.fetch_add(1, std::memory_order_relaxed);
-                    }
-                }
-                surface.ranges.push_back({*device_address, length});
-            }
             expected += length;
         }
-        if (segment_count > RP::MarkedRangeCache::MaxSegments) {
+        if (ledger_marks && segment_count > RP::MarkedRangeCache::MaxSegments) {
             surface.ranges.clear();
         }
         return expected == addr + size;
     }
 
-    void NoteRenderTargets(Tegra::MemoryManager& memory, const Maxwell& regs, std::uint64_t packet) {
+    void NoteRenderTargets(Tegra::MemoryManager& memory, const Tegra::Engines::Maxwell3D& engine,
+                           std::uint64_t packet) {
+        const Maxwell& regs = engine.regs;
         namespace RV = VideoCommon::RenderView;
         namespace RP = VideoCommon::RenderPages;
         const std::uint64_t memory_id = memory.GetID();
@@ -1542,7 +1549,13 @@ struct RasterizerVulkan::PostedDraws {
         const bool settled = VideoCommon::PageLedger::RetireEpochSettled(epoch);
         // An odd epoch has sampled a retire position but may still be clearing live bits.
         // The fast path of every draw: the same targets in the same mapping, all of them named.
-        if (settled && rt_marked.Same(memory_id, generation, epoch) && !rt_marking_uncertain && rt_key.Matches(regs)) {
+        // When Dirty::RenderTargets is clean and MSAA mode is unchanged on the same bound engine, skip comparing all
+        // 8 color target descriptors + zeta via memcmp.
+        if (settled && rt_marked.Same(memory_id, generation, epoch) && !rt_marking_uncertain &&
+            ((rt_fast_engine == &engine && !engine.dirty.flags[VideoCommon::Dirty::RenderTargets] &&
+              rt_key.msaa == regs.anti_alias_samples_mode) ||
+             rt_key.Matches(regs))) [[likely]] {
+            rt_fast_engine = &engine;
             if (ledger_marks && VideoCommon::BackStats::Enabled()) {
                 VideoCommon::RenderMarks::Counters::AddSingleWriter(VideoCommon::RenderMarks::counters.memo_hits, 1);
             }
@@ -1578,7 +1591,10 @@ struct RasterizerVulkan::PostedDraws {
             segments += named_segments;
             all_confirmed &= !ledger_marks;
             std::atomic_thread_fence(std::memory_order_acquire);
-            if (!uncertain && !surface.ranges.empty() && RP::GuardStable(generation, memory.CommandMapGeneration())) {
+            // Under render_marks=sticky (!ledger_marks), ReuseImageCoverage never reads surface.ranges, so cache
+            // every fully named surface regardless of segment count instead of re-walking GetSubmappedRange per clear.
+            if (!uncertain && (!ledger_marks || !surface.ranges.empty()) &&
+                RP::GuardStable(generation, memory.CommandMapGeneration())) {
                 rt_cache.InsertSurface(memory_id, gpu_addr, size, std::move(surface));
             }
         };
@@ -1611,12 +1627,16 @@ struct RasterizerVulkan::PostedDraws {
         }
         if (uncertain) {
             rt_marking_uncertain = true; // retried at the next post, which does not take the fast path meanwhile
+            rt_fast_engine = nullptr;
             return;
         }
         if (settled && all_confirmed &&
             (!ledger_marks || VideoCommon::session_page_ledger.RetireEpoch() == epoch)) {
             rt_marked.Take(memory_id, generation, epoch);
             rt_key.Take(regs);
+            rt_fast_engine = &engine;
+        } else {
+            rt_fast_engine = nullptr;
         }
     }
 
@@ -1727,16 +1747,22 @@ struct RasterizerVulkan::PostedDraws {
         using PoolSet = VideoCommon::RenderPages::PoolSet;
         const bool linked = regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding;
         const u64 generation = memory.CommandMapGeneration();
-        const auto mark = [this, packet](const VideoCommon::RenderPages::PoolParams& params,
-                                         std::vector<PoolSet::DeviceRange>& ranges) {
-            MarkPool(params, packet, ranges);
-        };
-        const auto release = [this](std::span<const PoolSet::DeviceRange> ranges, std::uint64_t last_use) {
-            ReleasePool(ranges, last_use);
-        };
-        pools.Note({regs.tex_header.Address(), regs.tex_header.limit, &memory}, generation, packet, mark, release);
-        pools.Note({regs.tex_sampler.Address(), linked ? regs.tex_header.limit : regs.tex_sampler.limit, &memory},
-                   generation, packet, mark, release);
+        const VideoCommon::RenderPages::PoolParams header_params{
+            regs.tex_header.Address(), regs.tex_header.limit, &memory};
+        const VideoCommon::RenderPages::PoolParams sampler_params{
+            regs.tex_sampler.Address(), linked ? regs.tex_header.limit : regs.tex_sampler.limit, &memory};
+        if (!pools.FastTouchPair(generation, last_header_pool_idx, header_params, last_sampler_pool_idx,
+                                 sampler_params, packet)) [[unlikely]] {
+            const auto mark = [this, packet](const VideoCommon::RenderPages::PoolParams& params,
+                                             std::vector<PoolSet::DeviceRange>& ranges) {
+                MarkPool(params, packet, ranges);
+            };
+            const auto release = [this](std::span<const PoolSet::DeviceRange> ranges, std::uint64_t last_use) {
+                ReleasePool(ranges, last_use);
+            };
+            last_header_pool_idx = pools.Note(header_params, generation, packet, mark, release);
+            last_sampler_pool_idx = pools.Note(sampler_params, generation, packet, mark, release);
+        }
         if (ledger_marks && VideoCommon::BackStats::Enabled()) {
             VideoCommon::RenderMarks::Counters::AddSingleWriter(VideoCommon::RenderMarks::counters.pool_uses, 2);
         }
@@ -3190,6 +3216,7 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
             [&] {
                 // PD2-E5-M1: R played every packet posted so far, so no posted draw has an unmarked target any more.
                 posted_draws->rt_marking_uncertain = false;
+                posted_draws->rt_fast_engine = nullptr;
                 posted_draws->pending_target_exclusions.Clear();
                 // E4c: what E wrote since the last packet reaches the view engine before E's entry reads it (R is idle).
                 // PD2-SYNC-DIRTY: skipped when nothing moved since the last sync (RV::ShouldSyncView).
@@ -3736,9 +3763,8 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     }
     PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
     const bool stage_tables = Core::Policy::Session().handle_table_read == Core::Policy::HandleTableRead::Staged;
-    bool table_ownership_transferred = false;
-    SCOPE_EXIT {
-        if (stage_tables && !table_ownership_transferred) {
+    const auto release_staged = [&]() {
+        if (stage_tables && slot.handle_tables.bytes != 0) [[unlikely]] {
             ReleaseStagedHandleTables(slot);
         }
     };
@@ -3776,6 +3802,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         }
     }
     if (const RV::LendReason reason = RV::ClassifyTwoStage(facts, raw_index_conversion, true); reason != RV::LendReason::Posted) {
+        release_staged();
         if (raw_index_conversion && facts.pipeline_ready && !facts.mesh && BackStats::Enabled()) {
             RV::CheckCounters::Add(RV::checks.vertex_lent_after_index_lookup, 1);
         }
@@ -3787,6 +3814,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         mesh_launch = MeshLaunchOf(maxwell3d->draw_manager.draw_state, is_indexed);
         if (const auto reason = RV::CheckPostedMesh(device.MeshLimits(), pipeline->HasTaskProgram(), mesh_launch);
             reason != RV::LendReason::Posted) {
+            release_staged();
             NoteLend(reason);
             return false;
         }
@@ -3814,6 +3842,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     if (zpass_charged && !samples_budget.TryReserveDraw(!HasUnplayedWork(),
                                                         query_cache_runtime.UnbudgetedLedgerMutations(),
                                                         SamplesPressureSource())) {
+        release_staged();
         RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false; // lent: the caller catches R up, which refreshes the budget
     }
@@ -3880,12 +3909,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         RenderHalves::continuation = &slot.cont;
         VideoCommon::RenderPages::preparing_packet = number;
         buffer_cache.runtime.SetDeferRetireWaits(true); // PD2-E4-B3: nothing in the half waits for a tick
-        SCOPE_EXIT {
-            VideoCommon::RenderPages::preparing_packet = 0;
-            RenderHalves::phase = RenderHalves::Phase::Whole;
-            RenderHalves::continuation = nullptr;
-            buffer_cache.runtime.SetDeferRetireWaits(false);
-        };
         BackStats::Mark(BackStats::PostEntry); // L4-0
         try {
             slot.configured = pipeline->Configure(is_indexed);
@@ -3896,7 +3919,18 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
                 LOG_ERROR(Render_Vulkan, "Graphics descriptor binding failed on E's half of a posted draw: {} ({} so far)",
                           exception.what(), count);
             }
+        } catch (...) {
+            VideoCommon::RenderPages::preparing_packet = 0;
+            RenderHalves::phase = RenderHalves::Phase::Whole;
+            RenderHalves::continuation = nullptr;
+            buffer_cache.runtime.SetDeferRetireWaits(false);
+            release_staged();
+            throw;
         }
+        VideoCommon::RenderPages::preparing_packet = 0;
+        RenderHalves::phase = RenderHalves::Phase::Whole;
+        RenderHalves::continuation = nullptr;
+        buffer_cache.runtime.SetDeferRetireWaits(false);
         // The batch is final here (only this half adds to it, under this lock). Without a scatter, clearing it records
         // nothing and needs no wait for R, so it happens now instead of in a second lock after the post.
         scatter = buffer_cache.runtime.HasStorageScatter();
@@ -3905,7 +3939,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         }
     }
     if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off || posted.ledger_marks) {
-        posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs, slot.number); // PD2-E5-M1: the targets this draw writes
+        posted.NoteRenderTargets(*gpu_memory, *maxwell3d, slot.number); // PD2-E5-M1: the targets this draw writes
     }
     if (posted.track_pending_targets && slot.configured) {
         if (pipeline->HasWrittenImages()) {
@@ -3932,7 +3966,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         slot.carried.Clear();
     }
     (void)render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
-    table_ownership_transferred = true;
     if (took_carried) {
         // After the post: the split's front, seeing the flag down, then waits for the packet (WaitRenderAtFrontDrain).
         posted.has_pending_carried.store(false, std::memory_order_release);
@@ -4463,7 +4496,7 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     const bool writes = clear.R || clear.G || clear.B || clear.A || clear.Z || clear.S;
     if (writes && (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off || posted_draws->ledger_marks)) {
         // PD2-E5-M1: with the targets this clear writes (10.153 U4: and their positions, under render_marks).
-        posted_draws->NoteRenderTargets(*gpu_memory, maxwell3d->regs, slot->number);
+        posted_draws->NoteRenderTargets(*gpu_memory, *maxwell3d, slot->number);
     }
     if (writes && posted_draws->track_pending_targets) {
         posted_draws->RecordPendingRenderTargets(*gpu_memory, maxwell3d->regs, slot->number);

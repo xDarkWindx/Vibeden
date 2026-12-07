@@ -889,7 +889,7 @@ __forceinline
 #else
 inline __attribute__((always_inline))
 #endif
-size_t GpuSplit::Execute(const u64* entry, const u64* next) {
+size_t GpuSplit::Execute(const u64* entry, const u64* next, bool held_full, bool engine_full) {
     const u64 head = entry[0];
     switch (static_cast<Kind>(head & 0xf)) {
     case Kind::Method: {
@@ -899,21 +899,33 @@ size_t GpuSplit::Execute(const u64* entry, const u64* next) {
         if ((head & Direct) != 0) {
             // A macro's write: a failure counts until the macro ends (the front sends that).
             ConsumeSinkTimed(engine, *system); // the sink first: its entries come before this write
-            const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's
             const bool quiet = VideoCommon::RingShortcuts::RouteQuietMacroWrite(
                 (head & Quiet) != 0, engine->execution_mask[method], method,
                 static_cast<u32>(Tegra::Engines::Maxwell3D::Regs::NUM_REGS));
-            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full))
-                [[unlikely]] {
+            if (held_full) [[unlikely]] {
                 VideoCommon::RingShortcuts::NoteMacroWrite(BackStats::shared.ring_shortcuts, quiet);
             }
-            if (quiet) {
-                static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrite(method, argument);
-            } else if (next != nullptr && HoldMacroWord(engine, method, *next)) [[unlikely]] {
-                upload_word_held = true;
-                engine->CallMethod(*system, method, argument, false);
+            const auto run_direct = [&]() {
+                if (quiet) {
+                    static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrite(method, argument);
+                } else {
+                    // Inline 1-instruction NextContinues check: avoids out-of-line HoldMacroWord + virtual call
+                    // on consecutive different methods (millions/sec).
+                    static constexpr u64 kSameNonQuietDirectMask = u64{0xFFFF0FULL} | Direct | Quiet;
+                    if (next != nullptr && ((*next ^ head) & kSameNonQuietDirectMask) == 0 &&
+                        HoldMacroWord(engine, method, *next)) [[unlikely]] {
+                        upload_word_held = true;
+                        engine->CallMethod(*system, method, argument, false);
+                    } else {
+                        engine->CallMethod(*system, method, argument, true);
+                    }
+                }
+            };
+            if (engine_full) [[unlikely]] {
+                const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's
+                run_direct();
             } else {
-                engine->CallMethod(*system, method, argument, true);
+                run_direct();
             }
         } else if (!engine->execution_mask[method]) {
             engine->method_sink.emplace_back(method, argument);
@@ -932,13 +944,17 @@ size_t GpuSplit::Execute(const u64* entry, const u64* next) {
         auto* const engine = back_engine;
         if ((head & Direct) != 0) {
             ConsumeSinkTimed(engine, *system);
-            const BackStats::MacroWriteScope macro_writes;
-            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full))
-                [[unlikely]] {
+            if (held_full) [[unlikely]] {
                 VideoCommon::RingShortcuts::NoteMacroWrite(BackStats::shared.ring_shortcuts, true, count);
             }
-            static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrites(
-                std::span<const u64>{entry + 1, count});
+            if (engine_full) [[unlikely]] {
+                const BackStats::MacroWriteScope macro_writes;
+                static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrites(
+                    std::span<const u64>{entry + 1, count});
+            } else {
+                static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrites(
+                    std::span<const u64>{entry + 1, count});
+            }
         } else {
             auto& sink = engine->method_sink;
             if (sink.capacity() < sink.size() + count) [[unlikely]] {
@@ -999,6 +1015,8 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     // selection of the process).
     const bool ring_probes = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
                                                VideoCommon::BackStatsSelection::Level::Full);
+    const bool held_full = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                             VideoCommon::BackStatsSelection::Level::Full);
     // V10.3 item 6: BackStats::TriggeredWork after the last entry, to tell what each entry set off.
     u64 triggered_last = ring_probes ? BackStats::TriggeredWork() : 0;
     // docs/draw-path-plan.md 32.199 (inline_upload_runs=run, always since E1-B): Execute sees the next published word, so a
@@ -1077,7 +1095,7 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             // inline_upload_runs=run: the next entry's first word, when published (a one-word entry's next one).
             const u64* const next =
                 upload_runs && read_position + 1 != available ? &ring_ptr[(read_position + 1) & RingMask] : nullptr;
-            const size_t size = Execute(&ring_ptr[index], next);
+            const size_t size = Execute(&ring_ptr[index], next, held_full, ring_probes);
             bool word_held = false;
             if (upload_word_held) [[unlikely]] {
                 word_held = true;

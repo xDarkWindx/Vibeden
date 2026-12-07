@@ -1175,7 +1175,7 @@ void MemoryManager::GetSubmappedRangeImpl(GPUVAddr gpu_addr, std::size_t size, b
     split(0, 0, 0);
 }
 
-void MemoryManager::FlushCaching() {
+void MemoryManager::FlushCachingSlow() {
     // Flush from the invalidate accumulator
     boost::container::small_vector<std::pair<DAddr, std::size_t>, 32> page_stash_local;
     if (accumulator.InvalidateAll([this, &page_stash_local](GPUVAddr addr, size_t size) {

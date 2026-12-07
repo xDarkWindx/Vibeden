@@ -1253,7 +1253,8 @@ private:
 
     void BindHostGraphicsUniformBuffers(size_t stage, bool drain_uniforms = true);
 
-    void BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 binding_index, bool needs_bind);
+    void BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 binding_index, bool needs_bind,
+                                       bool pool_already_checked = false);
 
     void DrainQuietUniformWrites() noexcept;
 
@@ -1286,6 +1287,7 @@ private:
     void UpdateVertexBuffers();
 
     void UpdateVertexBuffer(u32 index);
+    void UpdateVertexBufferFast(u32 index, bool native, u64 map_gen, size_t as_id);
 
     void UpdateDrawIndirect();
 
@@ -1964,7 +1966,7 @@ private:
     /// Compact 16 KiB 2-way global uniform bind memo (256 sets x 2 ways x 32 B = 1 cache line/set).
     /// O(1) lazy stamp invalidation on (address_space, generation, binding_epoch) changes.
     struct UniformBindGlobalMemo {
-        static constexpr size_t NumSets = 256;
+        static constexpr size_t NumSets = 512;
         struct Entry {
             GPUVAddr gpu_addr{};
             DAddr device_addr{};
@@ -2082,8 +2084,15 @@ private:
     void InvalidateWrittenMarkMemo() noexcept {
         written_mark_epoch.fetch_add(1, std::memory_order_release);
     }
-    /// Per-draw vertex-buffer clean-skip state: when no dirty VB flag is set and none of these changed,
-    /// all enabled VBs were already touched on this frame_tick and synced at this dirty_gen/binding_epoch.
+    std::array<std::array<u16, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> uniform_pool_slot_hints = [] {
+        std::array<std::array<u16, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> hints{};
+        for (auto& row : hints) {
+            row.fill(static_cast<u16>(0xFFFFu));
+        }
+        return hints;
+    }();
+    /// Per-draw vertex-buffer clean-skip state: vb_clean_mask is the bitmask of VB slots already touched on this
+    /// frame_tick and synced at (vb_clean_channel, vb_clean_dirty_gen, vb_clean_binding_epoch).
     const ChannelInfo* vb_clean_channel{};
     u32 vb_clean_mask{};
     u64 vb_clean_dirty_gen{~u64{0}};

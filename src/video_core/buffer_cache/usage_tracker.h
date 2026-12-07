@@ -36,6 +36,8 @@ public:
     void Reset() noexcept {
         last_offset = (std::numeric_limits<u64>::max)();
         last_size = 0;
+        last_offset2 = (std::numeric_limits<u64>::max)();
+        last_size2 = 0;
         if (recent_used) {
             recent.fill(NO_RANGE);
             recent_used = false;
@@ -69,7 +71,8 @@ public:
         if (size == 0) {
             return; // touches no block; handled before any `size - 1`
         }
-        if (offset == last_offset && size == last_size) {
+        if ((offset == last_offset && size == last_size) ||
+            (offset == last_offset2 && size == last_size2)) [[likely]] {
             return;
         }
         const Blocks blocks = BlocksOf(offset, size);
@@ -77,6 +80,8 @@ public:
         if (pages.empty() || blocks.first_page >= pages.size()) {
             return;
         }
+        last_offset2 = last_offset;
+        last_size2 = last_size;
         last_offset = offset;
         last_size = size;
         const size_t first = static_cast<size_t>(blocks.first_page);
@@ -284,6 +289,8 @@ private:
     std::vector<u64> full;
     u64 last_offset{(std::numeric_limits<u64>::max)()};
     u64 last_size{};
+    u64 last_offset2{(std::numeric_limits<u64>::max)()};
+    u64 last_size2{};
     /// Direct-mapped O(1) cache for repeated multi-page storage/vertex bindings.
     std::array<Range, 16> recent = [] {
         std::array<Range, 16> ranges;

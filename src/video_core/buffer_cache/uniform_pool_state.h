@@ -91,7 +91,11 @@ struct UniformPoolState {
     }
 
     [[nodiscard]] static constexpr std::size_t SetIndex(u64 addr, u32 size) noexcept {
-        return static_cast<std::size_t>(((addr >> 4) ^ (addr >> 15) ^ size) & (NumSets - 1));
+        // UBOs are commonly 256-byte aligned; shifting by 8 spreads 512 consecutive 256 B blocks
+        // across all 512 sets with zero collisions while folding low 16 B bits and size for sub-256 B UBOs.
+        return static_cast<std::size_t>(
+            ((addr >> 8) ^ (addr >> 17) ^ ((addr >> 4) & 0xFULL) ^ (static_cast<u64>(size) >> 4)) &
+            (NumSets - 1));
     }
 
     [[nodiscard]] static constexpr std::size_t SlotIndex(std::size_t set_idx,
@@ -151,6 +155,31 @@ struct UniformPoolState {
         }
         ++chunk_fallbacks;
         return std::nullopt;
+    }
+
+    /// Looks up a live pooled UBO across ticks, checking a caller-held L1D slot hint first to avoid
+    /// hashing and scanning 2 cache lines on repeated per-stage UBO bindings.
+    [[nodiscard]] EntryState* FindUniformWithHint(u16& slot_hint, u64 addr, u32 size,
+                                                  u64 current_tick) noexcept {
+        if (slot_hint < Slots) [[likely]] {
+            EntryState& hinted = entries[slot_hint];
+            if (hinted.valid && hinted.guest_device_addr == addr && hinted.size == size) [[likely]] {
+                if (hinted.last_used_tick == current_tick) [[likely]] {
+                    ++same_tick_hits;
+                } else {
+                    ++cross_tick_hits;
+                    hinted.last_used_tick = current_tick;
+                    chunks[hinted.chunk].tick = current_tick;
+                }
+                hit_bytes += size;
+                return &hinted;
+            }
+        }
+        EntryState* const found = FindUniform(addr, size, current_tick);
+        if (found != nullptr) {
+            slot_hint = static_cast<u16>(found - entries.data());
+        }
+        return found;
     }
 
     /// Looks up a live pooled UBO across ticks and extends its backing chunk's GPU lifetime tick

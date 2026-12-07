@@ -3215,26 +3215,44 @@ void BufferCache<P>::BindHostVertexBuffers() {
             return;
         }
         const bool um_probes = VideoCommon::BackStats::UnifiedMemoryProbes();
-        bool vbs_pre_clean = false;
-        u64 cur_dirty_gen = ~u64{0};
+        u32 vb_dirty_mask = ~0u;
+        const bool fast_dirty_mask = DrawSplit::current_overlay == nullptr;
+        if (fast_dirty_mask) [[likely]] {
+            static_assert(Dirty::VertexBuffer31 < 64);
+            using Flags = std::remove_reference_t<decltype(flags)>;
+            static const Flags kVbDirtyBits{u64{0xFFFFFFFFULL} << Dirty::VertexBuffer0};
+            vb_dirty_mask = static_cast<u32>((flags & kVbDirtyBits).to_ullong() >> Dirty::VertexBuffer0);
+        }
+        u32 clean_slots_mask = 0;
         if (!Settings::IsGPULevelHigh() && !um_probes) [[likely]] {
             const bool in_flight = write_keeper ? write_keeper->HasInFlightClaims() : false;
             if (write_keeper) {
                 write_keeper->FoldPendingClaims();
             }
-            cur_dirty_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
-            vbs_pre_clean = !in_flight && vb_clean_channel == channel_state && vb_clean_mask == enabled_mask &&
-                            vb_clean_dirty_gen == cur_dirty_gen && vb_clean_binding_epoch == binding_epoch &&
-                            vb_clean_frame_tick == frame_tick;
-            if (vbs_pre_clean) {
-                u32 scan = enabled_mask;
+            const u64 cur_dirty_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
+            if (!in_flight && vb_clean_channel == channel_state && vb_clean_dirty_gen == cur_dirty_gen &&
+                vb_clean_binding_epoch == binding_epoch && vb_clean_frame_tick == frame_tick) {
+                clean_slots_mask = vb_clean_mask;
+            } else {
+                vb_clean_channel = channel_state;
+                vb_clean_mask = 0;
+                vb_clean_dirty_gen = cur_dirty_gen;
+                vb_clean_binding_epoch = binding_epoch;
+                vb_clean_frame_tick = frame_tick;
+            }
+            if ((clean_slots_mask & enabled_mask) == enabled_mask) [[likely]] {
                 bool any_dirty = false;
-                while (scan != 0) {
-                    const u32 idx = std::countr_zero(scan);
-                    scan &= (scan - 1);
-                    if (DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + idx)) {
-                        any_dirty = true;
-                        break;
+                if (fast_dirty_mask) [[likely]] {
+                    any_dirty = (vb_dirty_mask & enabled_mask) != 0;
+                } else {
+                    u32 scan = enabled_mask;
+                    while (scan != 0) {
+                        const u32 idx = std::countr_zero(scan);
+                        scan &= (scan - 1);
+                        if (DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + idx)) {
+                            any_dirty = true;
+                            break;
+                        }
                     }
                 }
                 if (!any_dirty) {
@@ -3264,11 +3282,14 @@ void BufferCache<P>::BindHostVertexBuffers() {
             bindings.max_index = 0;
             last_index = (std::numeric_limits<u32>::max)();
         };
+        u32 newly_clean_mask = 0;
         while (enabled_mask != 0) {
             const u32 index = std::countr_zero(enabled_mask);
             enabled_mask &= (enabled_mask - 1);
-            const bool is_dirty = DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + index);
-            if (vbs_pre_clean && !is_dirty) {
+            const u32 bit = 1u << index;
+            const bool is_dirty = fast_dirty_mask ? ((vb_dirty_mask & bit) != 0)
+                                                  : DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + index);
+            if ((clean_slots_mask & bit) != 0 && !is_dirty) {
                 if (VideoCommon::BackStats::Enabled()) {
                     VideoCommon::BackStats::AddSingleWriter(
                         VideoCommon::BackStats::shared.geometry_bind_memo.sync_hits, 1);
@@ -3280,6 +3301,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
             Buffer& buffer = slot_buffers[binding.buffer_id];
             TouchBuffer(buffer, binding.buffer_id);
             SynchronizeGeometry(index, buffer, binding.buffer_id, binding.device_addr, binding.size);
+            newly_clean_mask |= bit;
             // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: every enabled vertex buffer, each draw.
             if (um_probes) [[unlikely]] {
                 NoteUnifiedMemoryBinding(VideoCommon::UnifiedMemory::Kind::Vertex, binding.buffer_id != NULL_BUFFER_ID,
@@ -3309,11 +3331,17 @@ void BufferCache<P>::BindHostVertexBuffers() {
         if (!Settings::IsGPULevelHigh() && !um_probes) [[likely]] {
             const bool in_flight_after = write_keeper ? write_keeper->HasInFlightClaims() : false;
             if (!in_flight_after) {
-                vb_clean_channel = channel_state;
-                vb_clean_mask = enabled_vertex_buffers_mask;
-                vb_clean_dirty_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
-                vb_clean_binding_epoch = binding_epoch;
-                vb_clean_frame_tick = frame_tick;
+                const u64 post_dirty_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
+                if (vb_clean_channel == channel_state && vb_clean_dirty_gen == post_dirty_gen &&
+                    vb_clean_binding_epoch == binding_epoch && vb_clean_frame_tick == frame_tick) {
+                    vb_clean_mask |= newly_clean_mask;
+                } else {
+                    vb_clean_channel = channel_state;
+                    vb_clean_mask = enabled_vertex_buffers_mask;
+                    vb_clean_dirty_gen = post_dirty_gen;
+                    vb_clean_binding_epoch = binding_epoch;
+                    vb_clean_frame_tick = frame_tick;
+                }
             }
         }
     } else {
@@ -3380,9 +3408,52 @@ void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage, bool drain_uni
         dirty = std::exchange(channel_state->dirty_uniform_buffers[stage], 0);
     }
     u32 binding_index = 0;
+    const bool native_turing = maxwell3d->GetNativeMacroEngine().native_turing;
+    namespace BackStats = VideoCommon::BackStats;
+    using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
+    using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
+    const bool can_pool_fast =
+        !IS_OPENGL && uniform_pool_enabled && uniform_pool_fast_policy &&
+        !BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full) &&
+        !BackStats::UnifiedMemoryProbes();
+    u64 pool_tick = 0;
+    if constexpr (!IS_OPENGL && requires { runtime.CurrentTick(); }) {
+        if (can_pool_fast) [[likely]] {
+            pool_tick = runtime.CurrentTick();
+        }
+    }
+    const auto& stage_bindings = channel_state->uniform_buffers[stage];
+    const auto& stage_sizes = (*channel_state->uniform_buffer_sizes)[stage];
+    auto& stage_hints = uniform_pool_slot_hints[stage];
     ForEachEnabledBit(channel_state->enabled_uniform_buffer_masks[stage], [&](u32 index) {
+        if constexpr (!IS_OPENGL && requires(DAddr a, u32 s, u64 t, u16& h) {
+                          runtime.BindPooledUniform(a, s, t, h);
+                      }) {
+            if (can_pool_fast && !(native_turing && Tegra::NativeRootTables::IsBank(index))) [[likely]] {
+                const Binding& binding = stage_bindings[index];
+                const u32 size = (std::min)(binding.size, stage_sizes[index]);
+                if (binding.buffer_id != NULL_BUFFER_ID && binding.device_addr != 0 && size != 0) [[likely]] {
+                    ++channel_state->uniform_cache_shots[0];
+                    if (runtime.BindPooledUniform(binding.device_addr, size, pool_tick,
+                                                  stage_hints[index])) [[likely]] {
+                        channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
+                        channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
+                        if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
+                            ++binding_index;
+                        }
+                        return;
+                    }
+                    const bool needs_bind = ((dirty >> index) & 1) != 0;
+                    BindHostGraphicsUniformBuffer(stage, index, binding_index, needs_bind, true);
+                    if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
+                        ++binding_index;
+                    }
+                    return;
+                }
+            }
+        }
         const bool needs_bind = ((dirty >> index) & 1) != 0;
-        BindHostGraphicsUniformBuffer(stage, index, binding_index, needs_bind);
+        BindHostGraphicsUniformBuffer(stage, index, binding_index, needs_bind, false);
         if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
             ++binding_index;
         }
@@ -3390,8 +3461,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage, bool drain_uni
 }
 
 template <class P>
-void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 binding_index, bool needs_bind) {
-    ++channel_state->uniform_cache_shots[0];
+void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 binding_index, bool needs_bind,
+                                                   bool pool_already_checked) {
+    if (!pool_already_checked) {
+        ++channel_state->uniform_cache_shots[0];
+    }
     if (maxwell3d->GetNativeMacroEngine().native_turing && Tegra::NativeRootTables::IsBank(index)) {
         if (!uniform_pool_enabled) [[unlikely]] {
             ClearUniformKeep(stage, index);
@@ -3448,7 +3522,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     const DAddr device_addr = binding.device_addr;
     const u32 size = (std::min)(binding.size, (*channel_state->uniform_buffer_sizes)[stage][index]);
     const bool has_host_buffer = binding.buffer_id != NULL_BUFFER_ID;
-    bool pool_fast_checked = false;
+    bool pool_fast_checked = pool_already_checked;
     if constexpr (!IS_OPENGL && requires(DAddr addr, u32 sz) { runtime.BindPooledUniform(addr, sz); }) {
         namespace BackStats = VideoCommon::BackStats;
         using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
@@ -3456,7 +3530,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         // P2-A (10.247 item 2): fast-path rebind before slot_buffers/UniformMaybeGpuModified/TouchBuffer.
         // On miss (including same-draw invalidation by an earlier stage's writable storage), fall straight
         // through to the resolved binding.buffer_id so GPU-modified buffers bind the real GPU buffer.
-        if (CanTryUniformPoolFastPath(
+        if (!pool_fast_checked && CanTryUniformPoolFastPath(
                 uniform_pool_enabled,
                 uniform_pool_fast_policy,
                 device_addr, size, has_host_buffer,
@@ -3479,6 +3553,8 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             return has_host_buffer ? runtime.GetUniformBufferAlignment() : 1;
         }
     }();
+    const bool needs_alignment_stream =
+        !IS_OPENGL && has_host_buffer && alignment > 1 && (offset % alignment) != 0;
     const bool use_fast_buffer = ShouldUseFastUniformBuffer(
         has_host_buffer, offset, alignment, size, channel_state->uniform_buffer_skip_cache_size,
         [&] { return UniformMaybeGpuModified(device_addr, size); }, IS_OPENGL);
@@ -3582,13 +3658,16 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
 
                 TouchBuffer(buffer, binding.buffer_id);
                 PublishUniformKeepPages(device_addr, size);
-                if (IsRegionGpuModified(device_addr, size)) [[unlikely]] {
-                    // Misaligned fast UBO over a GPU-modified range can insert into UniformPool; ensure the
-                    // next MarkWrittenBuffer invalidates UniformPool rather than hitting WrittenMarkMemo.
+                if (needs_alignment_stream && IsRegionGpuModified(device_addr, size)) [[unlikely]] {
+                    // Only a misaligned fast UBO skips UniformMaybeGpuModified and could insert over a GPU-modified
+                    // range; invalidate WrittenMarkMemo in that rare case so MarkWrittenBuffer invalidates the pool.
                     InvalidateWrittenMarkMemo();
                 }
                 std::optional<std::size_t> inserted_slot;
                 const auto upload = runtime.CopyPooledUniform(device_addr, size, &inserted_slot);
+                if (inserted_slot) {
+                    uniform_pool_slot_hints[stage][index] = static_cast<u16>(*inserted_slot);
+                }
                 if (shadow_mode) {
                     tmp_buffer.resize_destructive(size);
                     device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size);
@@ -4641,9 +4720,24 @@ void BufferCache<P>::UpdateVertexBuffers() {
     }
     DrawSplit::WriteFlag(flags, Dirty::VertexBuffers, false, DrawSides::Site::DirtyVertexBuffers);
 
+    const bool native = maxwell3d->GetNativeMacroEngine().native_turing;
+    const u64 map_gen = gpu_memory->CommandMapGeneration();
+    const size_t as_id = gpu_memory->GetID();
+    if (DrawSplit::current_overlay == nullptr) [[likely]] {
+        static_assert(Dirty::VertexBuffer31 < 64);
+        using Flags = std::remove_reference_t<decltype(flags)>;
+        static const Flags kVbDirtyBits{u64{0xFFFFFFFFULL} << Dirty::VertexBuffer0};
+        u32 dirty_mask = static_cast<u32>((flags & kVbDirtyBits).to_ullong() >> Dirty::VertexBuffer0);
+        while (dirty_mask != 0) {
+            const u32 index = std::countr_zero(dirty_mask);
+            dirty_mask &= (dirty_mask - 1);
+            UpdateVertexBufferFast(index, native, map_gen, as_id);
+        }
+        return;
+    }
     for (u32 index = 0; index < NUM_VERTEX_BUFFERS; ++index) {
         if (DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + index)) [[unlikely]] {
-            UpdateVertexBuffer(index);
+            UpdateVertexBufferFast(index, native, map_gen, as_id);
         }
     }
 }
@@ -4653,10 +4747,15 @@ void BufferCache<P>::UpdateVertexBuffer(u32 index) {
     if (!DrawSplit::ReadFlag(maxwell3d->dirty.flags, Dirty::VertexBuffer0 + index)) {
         return;
     }
+    UpdateVertexBufferFast(index, maxwell3d->GetNativeMacroEngine().native_turing,
+                           gpu_memory->CommandMapGeneration(), gpu_memory->GetID());
+}
+
+template <class P>
+void BufferCache<P>::UpdateVertexBufferFast(u32 index, bool native, u64 map_gen, size_t as_id) {
     const auto& array = maxwell3d->regs.vertex_streams[index];
     const auto& limit = maxwell3d->regs.vertex_stream_limits[index];
     const GPUVAddr gpu_addr_begin = array.Address();
-    const bool native = maxwell3d->GetNativeMacroEngine().native_turing;
     const u64 native_size = native ? maxwell3d->regs.NativeVertexStreamSize(index) : 0;
     if (native && array.enable != 0 && native_size > (std::numeric_limits<u32>::max)()) {
         throw std::runtime_error("Native vertex stream exceeds supported 32-bit buffer size");
@@ -4674,8 +4773,8 @@ void BufferCache<P>::UpdateVertexBuffer(u32 index) {
     // BC-G1: every input of the binding below is in the key.
     const VideoCommon::GeometryBindingMemo::UpdateKey key{
         .binding_epoch = binding_epoch,
-        .map_generation = gpu_memory->CommandMapGeneration(),
-        .address_space = gpu_memory->GetID(),
+        .map_generation = map_gen,
+        .address_space = as_id,
         .gpu_begin = gpu_addr_begin,
         .gpu_end = gpu_addr_end,
         .size = address_size,

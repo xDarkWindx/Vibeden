@@ -250,9 +250,11 @@ public:
         bool confirmed{};
         std::uint64_t confirmed_epoch{};
     };
-    static constexpr std::size_t MaxSegments = 32;
+    static constexpr std::size_t MaxSegments = 256;
 
-    static constexpr std::size_t kSlots = 64;
+    static constexpr std::size_t kSets = 64;
+    static constexpr std::size_t kWays = 2;
+    static constexpr std::size_t kSlots = kSets * kWays;
     enum class LookupOutcome : std::uint8_t {
         Hit,           ///< this tuple was inserted in this generation
         MissCold,      ///< its slot is empty
@@ -269,29 +271,58 @@ public:
         return true;
     }
     [[nodiscard]] LookupOutcome Lookup(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) const noexcept {
-        const Entry& entry = entries[SlotOf(memory_id, gpu_addr, size)];
-        if (entry.size == 0) {
-            return LookupOutcome::MissCold;
+        const std::size_t base = SetOf(memory_id, gpu_addr, size) * kWays;
+        const Entry& e0 = entries[base];
+        const Entry& e1 = entries[base + 1];
+        if ((e0.size != 0 && e0.memory_id == memory_id && e0.gpu_addr == gpu_addr && e0.size == size) ||
+            (e1.size != 0 && e1.memory_id == memory_id && e1.gpu_addr == gpu_addr && e1.size == size)) {
+            return LookupOutcome::Hit;
         }
-        return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr && entry.size == size
-                   ? LookupOutcome::Hit
-                   : LookupOutcome::MissCollision;
+        return (e0.size == 0 || e1.size == 0) ? LookupOutcome::MissCold : LookupOutcome::MissCollision;
     }
     [[nodiscard]] Surface* Find(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
-        Entry& entry = entries[SlotOf(memory_id, gpu_addr, size)];
-        if (size == 0 || entry.memory_id != memory_id || entry.gpu_addr != gpu_addr || entry.size != size) {
+        if (size == 0) {
             return nullptr;
         }
-        return &entry.surface;
+        const std::size_t base = SetOf(memory_id, gpu_addr, size) * kWays;
+        Entry& e0 = entries[base];
+        if (e0.memory_id == memory_id && e0.gpu_addr == gpu_addr && e0.size == size) [[likely]] {
+            return &e0.surface;
+        }
+        Entry& e1 = entries[base + 1];
+        if (e1.memory_id == memory_id && e1.gpu_addr == gpu_addr && e1.size == size) {
+            std::swap(e0, e1);
+            return &e0.surface;
+        }
+        return nullptr;
     }
     void InsertSurface(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size, Surface&& surface) {
-        entries[SlotOf(memory_id, gpu_addr, size)] = Entry{memory_id, gpu_addr, size, std::move(surface)};
+        if (size == 0) {
+            return;
+        }
+        const std::size_t base = SetOf(memory_id, gpu_addr, size) * kWays;
+        Entry& e0 = entries[base];
+        Entry& e1 = entries[base + 1];
+        if (e0.size == 0 || (e0.memory_id == memory_id && e0.gpu_addr == gpu_addr && e0.size == size)) {
+            e0 = Entry{memory_id, gpu_addr, size, std::move(surface)};
+            return;
+        }
+        e1 = std::move(e0);
+        e0 = Entry{memory_id, gpu_addr, size, std::move(surface)};
     }
     void Insert(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
         if (size == 0) {
             return;
         }
-        entries[SlotOf(memory_id, gpu_addr, size)] = Entry{memory_id, gpu_addr, size};
+        const std::size_t base = SetOf(memory_id, gpu_addr, size) * kWays;
+        Entry& e0 = entries[base];
+        Entry& e1 = entries[base + 1];
+        if (e0.size == 0 || (e0.memory_id == memory_id && e0.gpu_addr == gpu_addr && e0.size == size)) {
+            e0 = Entry{memory_id, gpu_addr, size};
+            return;
+        }
+        e1 = std::move(e0);
+        e0 = Entry{memory_id, gpu_addr, size};
     }
     struct Range {
         std::uint64_t gpu_addr{};
@@ -317,12 +348,12 @@ private:
         std::uint64_t size{};
         Surface surface{};
     };
-    [[nodiscard]] static std::size_t SlotOf(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
+    [[nodiscard]] static std::size_t SetOf(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
         std::uint64_t hash = memory_id;
         hash = hash * 0x9E3779B97F4A7C15ull + (gpu_addr >> 8);
         hash = hash * 0x9E3779B97F4A7C15ull + (size >> 4);
         hash ^= hash >> 29;
-        return static_cast<std::size_t>(hash * 0xBF58476D1CE4E5B9ull >> 58) % kSlots; // the top 6 bits
+        return static_cast<std::size_t>(hash * 0xBF58476D1CE4E5B9ull >> 58) % kSets; // the top 6 bits
     }
     std::array<Entry, kSlots> entries{};
     std::uint64_t current_generation{~std::uint64_t{0}}; ///< none yet
@@ -418,16 +449,28 @@ public:
         std::uint64_t address{};
         std::uint64_t size{};
     };
+    /// O(1) steady-state touch when caller caches the kept slot indices for the current generation.
+    [[nodiscard]] bool FastTouchPair(std::uint64_t generation, std::size_t h_idx, const PoolParams& header,
+                                     std::size_t s_idx, const PoolParams& sampler, std::uint64_t packet) noexcept {
+        if (generation == marked_generation && h_idx < count && s_idx < count &&
+            kept[h_idx].params == header && kept[s_idx].params == sampler) [[likely]] {
+            kept[h_idx].last_use = packet;
+            kept[s_idx].last_use = packet;
+            return true;
+        }
+        return false;
+    }
+
     /// E, at a post of packet `packet`: `mark(params, ranges)` translates and marks a pool's pages and appends the device
     /// ranges it marked to `ranges` (emptied first by the set); called for a new pool and, when the generation moved, for
     /// every kept one. `release(ranges, last_use)`: the ranges a kept pool stops guarding, with its last use.
     template <class Mark, class Release>
-    void Note(const PoolParams& params, std::uint64_t generation, std::uint64_t packet, Mark&& mark, Release&& release) {
+    std::size_t Note(const PoolParams& params, std::uint64_t generation, std::uint64_t packet, Mark&& mark, Release&& release) {
         Refresh(generation, mark, release);
         for (std::size_t i = 0; i < count; ++i) {
             if (kept[i].params == params) {
                 kept[i].last_use = packet; // U4: the one write per post
-                return;
+                return i;
             }
         }
         if (count == kKept) {
@@ -441,11 +484,13 @@ public:
             kept[kKept - 1] = std::move(oldest); // its vector's capacity is reused by the newcomer
             --count;
         }
-        Kept& entry = kept[count++];
+        const std::size_t idx = count++;
+        Kept& entry = kept[idx];
         entry.params = params;
         entry.last_use = packet;
         entry.ranges.clear();
         mark(params, entry.ranges);
+        return idx;
     }
     /// E, before a guarded write: every kept pool again when the generation moved, its old ranges released first.
     template <class Mark, class Release>
