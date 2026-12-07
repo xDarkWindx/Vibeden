@@ -313,13 +313,11 @@ public:
                 flag_mapped = reinterpret_cast<u64*>(flag_buffer.Mapped().data());
                 std::memset(flag_mapped, 0, total_slots * sizeof(u64));
                 active_flag_bda = flag_sink_bda;
-                if (!Settings::IsGPULevelHigh()) {
-                    flag_mode = requested_flag_mode;
-                }
+                flag_mode = requested_flag_mode;
             }
         }
         LOG_INFO(Render_Vulkan,
-                 "[OcclFlag] mode={} (requested={}, bda={}, coherent={}, gpu_high={})",
+                 "[OcclFlag] mode={} (requested={}, bda={}, coherent={}, boot_gpu_high={})",
                  flag_mode, requested_flag_mode, device.IsBufferDeviceAddressSupported(),
                  flag_buffer.IsHostCoherent(), Settings::IsGPULevelHigh());
         for (size_t i = 0; i < MaxBanks; ++i) {
@@ -440,12 +438,17 @@ public:
         }
     }
 
+    [[nodiscard]] int EffectiveFlagMode() const noexcept {
+        return (flag_mapped != nullptr && !Settings::IsGPULevelHigh()) ? flag_mode : 0;
+    }
+
     void SetNextFlagDraw(bool is_flag) {
-        if (flag_mode == 0 || flag_mapped == nullptr) {
+        const int mode = EffectiveFlagMode();
+        if (mode == 0) {
             next_draw_is_flag = false;
             return;
         }
-        if (flag_mode == 2) {
+        if (mode == 2) {
             next_draw_is_flag = false;
             verify_next_is_flag = is_flag;
             if (ledger.Active() && current_bank != nullptr) {
@@ -494,7 +497,8 @@ public:
         NoteUnbudgetedMutation();
         current_bank->AddReference();
         active_slot = slot;
-        if (flag_mode == 1 && next_draw_is_flag && flag_mapped != nullptr) {
+        const int mode = EffectiveFlagMode();
+        if (mode == 1 && next_draw_is_flag) {
             current_bank->MarkFlagSlot(slot);
             active_is_flag = true;
             active_flag_bda = current_bank->FlagGpuAddr(slot);
@@ -502,10 +506,8 @@ public:
         } else {
             current_bank->MarkHwQuerySlot();
             active_is_flag = false;
-            active_flag_bda = (flag_mode == 2 && flag_mapped != nullptr)
-                                  ? current_bank->FlagGpuAddr(slot)
-                                  : flag_sink_bda;
-            if (flag_mode == 2) {
+            active_flag_bda = (mode == 2) ? current_bank->FlagGpuAddr(slot) : flag_sink_bda;
+            if (mode == 2) {
                 current_bank->NoteVerifyDraw(slot, verify_next_is_flag);
             }
             ++query_slots_opened;
@@ -515,7 +517,7 @@ public:
             });
         }
         const u64 total_slots = flag_slots_opened + query_slots_opened;
-        if (flag_mode != 0 && (total_slots & 8191ULL) == 0) [[unlikely]] {
+        if (mode != 0 && (total_slots & 8191ULL) == 0) [[unlikely]] {
             const auto now = std::chrono::steady_clock::now();
             if (flag_last_report.time_since_epoch().count() == 0) {
                 flag_last_report = now;
@@ -755,7 +757,7 @@ private:
             const auto src = *buffers[packet->buffer].samples;
             scheduler.RequestOutsideRenderPassOperationContext();
             bool any_flag = false;
-            if (flag_mode == 1 && flag_mapped != nullptr) {
+            if (flag_mapped != nullptr) {
                 for (const auto& span : packet->spans) {
                     if (CheckedBank(span).HasAnyFlagSlots()) {
                         any_flag = true;

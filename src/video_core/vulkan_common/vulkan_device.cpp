@@ -741,7 +741,9 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         RemoveExtensionFeature(extensions.descriptor_buffer, features.descriptor_buffer,
                                VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
     }
-    if (!extensions.descriptor_buffer) {
+    const char* const occl_flag_env = std::getenv("EDEN_OCCL_FLAG");
+    const bool occl_flag_wants_bda = (occl_flag_env == nullptr || occl_flag_env[0] != '0');
+    if (!extensions.descriptor_buffer && !occl_flag_wants_bda) {
         RemoveExtensionFeature(extensions.buffer_device_address, features.buffer_device_address,
                                VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
     }
