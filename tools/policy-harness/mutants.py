@@ -28,6 +28,7 @@ PCO = "video_core/renderer_vulkan/pipeline_cache_owner.h"
 HWA = "video_core/held_write_answer.h"
 DSK = "video_core/diag_skip.h"
 DCE = "video_core/diag_ceiling.h"
+FBB = "video_core/feedback_barrier.h"
 GTP = "video_core/gpu_thread_placement.h"
 RTB = "video_core/buffer_cache/read_traps.h"
 RTC = "core/read_trap_pages.h"
@@ -646,6 +647,18 @@ MUTATIONS = [
     ("iud-alias-accepts-three", REGISTRY, r'if \(value == "2"\) \{\n        return 2;\n    \}', 'if (value == "2") {\n        return 2;\n    }\n    if (value == "3") {\n        return 2;\n    }'),
     ("iud-alias-ignores-zero", REGISTRY, r'if \(value == "0"\) \{\n        return 0;\n    \}', 'if (false && value == "0") {\n        return 0;\n    }'),
     ("iud-alias-returns-wrong-mode", REGISTRY, r'if \(value == "1"\) \{\n        return 1;\n    \}', 'if (value == "1") {\n        return 2;\n    }'),
+    # feedback_barrier: written by default, no alias; the registry entry and the pure decisions.
+    ("fbb-default-always", REGISTRY, r'kFeedbackBarrierModes, 1,', 'kFeedbackBarrierModes, 0,'),
+    ("fbb-written-classified-compat", REGISTRY, r'\{"written", "experimental",', '{"written", "compat",'),
+    ("fbb-projection-reads-neighbour", REGISTRY, r'static_cast<FeedbackBarrier>\(Sel\(resolution, "feedback_barrier"\)\.mode\)', 'static_cast<FeedbackBarrier>(Sel(resolution, "inline_upload_defer").mode)'),
+    ("fbb-depth-write-without-test", FBB, r'return \(depth_test && depth_write\) \|\| stencil_test;', 'return depth_write || stencil_test;'),
+    ("fbb-stencil-not-a-write", FBB, r'return \(depth_test && depth_write\) \|\| stencil_test;', 'return (depth_test && depth_write);'),
+    ("fbb-clean-ignores-clear", FBB, r'return !begins_with_clear && !next_draw_writes;', 'return !next_draw_writes;'),
+    ("fbb-clean-ignores-first-draw", FBB, r'return !begins_with_clear && !next_draw_writes;', 'return !begins_with_clear;'),
+    ("fbb-ignores-pending-clear", FBB, r'return !clear_pending && \(!pass_open \|\| pass_clean\);', 'return (!pass_open || pass_clean);'),
+    ("fbb-open-pass-always-clean", FBB, r'return !clear_pending && \(!pass_open \|\| pass_clean\);', 'return !clear_pending;'),
+    ("fbb-written-never-ends", FBB, r'return mode == Mode::Always \|\| !reads_loaded_depth;', 'return mode == Mode::Always;'),
+    ("fbb-written-always-ends", FBB, r'return mode == Mode::Always \|\| !reads_loaded_depth;', 'return true;'),
     ("iud-alias-hint-wrong", REGISTRY, r'"EDEN_INLINE_DEFER",\n     InlineUploadDeferAlias,\n     "0, 1 or 2",', '"EDEN_INLINE_DEFER",\n     InlineUploadDeferAlias,\n     "4 or 64",'),
 ]
 
@@ -712,6 +725,7 @@ SOURCES = [
     "src/tests/video_core/held_write_answer.cpp",
     "src/tests/video_core/diag_skip.cpp",
     "src/tests/video_core/diag_ceiling.cpp",
+    "src/tests/video_core/feedback_barrier.cpp",
     "src/tests/video_core/gpu_thread_placement.cpp",
     "src/tests/video_core/read_traps.cpp",
     "src/tests/core/read_trap_pages.cpp",

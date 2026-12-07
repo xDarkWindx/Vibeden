@@ -429,12 +429,14 @@ void Scheduler::DispatchWork() {
 }
 
 void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass renderpass,
-                                    const VkClearValue* clear_values, u32 clear_value_count) {
+                                    const VkClearValue* clear_values, u32 clear_value_count,
+                                    bool writes_depth_stencil) {
     const VkFramebuffer framebuffer_handle = framebuffer->Handle();
     const VkExtent2D render_area = framebuffer->RenderArea();
     state.renderpass = renderpass;
     state.framebuffer = framebuffer_handle;
     state.render_area = render_area;
+    depth_stencil_clean = VideoCommon::FeedbackBarrier::CleanAtBegin(clear_value_count != 0, writes_depth_stencil);
 
     if (GPU::Logging::IsActive() && Settings::values.gpu_log_vulkan_calls.GetValue()) {
         const std::string render_pass_info =
@@ -518,7 +520,7 @@ void Scheduler::RealizeDeferredClear() {
     const VkRenderPass renderpass = dc.framebuffer->RenderPassVariant(
         dc.color_clear_mask, dc.depth_stencil, color_discard_mask, depth_stencil_discard);
     EndRenderPass();
-    BeginRenderPassImpl(dc.framebuffer, renderpass, clear_values.data(), count);
+    BeginRenderPassImpl(dc.framebuffer, renderpass, clear_values.data(), count, true);
     // Without MSAA discards, the clear variant shares store ops, layouts, and attachments with
     // the framebuffer's load render pass, so subsequent draws can stay in the same pass.
     state.clear_variant = color_discard_mask == 0 && !depth_stencil_discard;
@@ -564,7 +566,7 @@ void Scheduler::FlushDeferredClear() {
     EndRenderPass();
 }
 
-void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, bool writes_depth_stencil) {
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedRequestRenderpass);
     if (deferred_clear.framebuffer == framebuffer) {
@@ -579,11 +581,14 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
         framebuffer_handle == state.framebuffer &&
         render_area.width == state.render_area.width &&
         render_area.height == state.render_area.height) {
+        if (writes_depth_stencil) {
+            depth_stencil_clean = false;
+        }
         return;
     }
     // Ends any active pass and realizes a deferred clear
     EndRenderPass();
-    BeginRenderPassImpl(framebuffer, renderpass, nullptr, 0);
+    BeginRenderPassImpl(framebuffer, renderpass, nullptr, 0, writes_depth_stencil);
 }
 
 void Scheduler::RequestOutsideRenderPassOperationContext() {

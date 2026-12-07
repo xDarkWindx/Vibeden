@@ -13,6 +13,7 @@ common="-std=c++20 -Wall -Wextra -Werror -pthread -I $root/tools/list-diag-harne
 # pipeline_cache_owner.cpp: the pure decision and log line of the vk_pipeline_cache policy (docs/speed-round.md V3.1).
 # diag_skip.cpp: what each mode of the diag_skip diagnostic removes (draw path plan 16.1).
 # diag_ceiling.cpp: which flush diag_ceiling=early-no-flush leaves out and counts (critical path study 10.3).
+# feedback_barrier.cpp: when a draw sampling the bound depth image ends the render pass (policy feedback_barrier).
 # gpu_thread_placement.cpp: the masks of gpu_thread_placement=pin (draw path plan 34.1).
 # held_write_answer.cpp: what the guest thread asks and remembers with held_write_answer=lock|mirror (draw path plan 11).
 # read_traps.cpp, read_trap_pages.cpp: the buffer cache's and the core's side of native_read_back=trap (draw path plan 32.182).
@@ -20,7 +21,7 @@ common="-std=c++20 -Wall -Wextra -Werror -pthread -I $root/tools/list-diag-harne
 # fence_rewrites.cpp: the GPU writes over a fence copy in flight (critical path study 10.159 SB2-B2).
 # download_lots.cpp: the download lots by packet position of download_lots=positional (critical path study 10.152 SB2).
 # submit_in_packet.cpp: the render thread's submission in a packet and the recording tick (critical path study 10.152 SB3).
-src="$root/src/tests/common/policy.cpp $root/src/tests/common/policy_session_peer.cpp $root/src/tests/video_core/compute_write_order.cpp $root/src/tests/video_core/native_acquire_fences.cpp $root/src/tests/video_core/pipeline_cache_owner.cpp $root/src/tests/video_core/held_write_answer.cpp $root/src/tests/video_core/diag_skip.cpp $root/src/tests/video_core/diag_ceiling.cpp $root/src/tests/video_core/gpu_thread_placement.cpp $root/src/tests/video_core/read_traps.cpp $root/src/tests/core/read_trap_pages.cpp $root/src/tests/video_core/read_downloads.cpp $root/src/tests/video_core/fence_rewrites.cpp $root/src/tests/video_core/download_lots.cpp $root/src/tests/video_core/submit_in_packet.cpp"
+src="$root/src/tests/common/policy.cpp $root/src/tests/common/policy_session_peer.cpp $root/src/tests/video_core/compute_write_order.cpp $root/src/tests/video_core/native_acquire_fences.cpp $root/src/tests/video_core/pipeline_cache_owner.cpp $root/src/tests/video_core/held_write_answer.cpp $root/src/tests/video_core/diag_skip.cpp $root/src/tests/video_core/diag_ceiling.cpp $root/src/tests/video_core/feedback_barrier.cpp $root/src/tests/video_core/gpu_thread_placement.cpp $root/src/tests/video_core/read_traps.cpp $root/src/tests/core/read_trap_pages.cpp $root/src/tests/video_core/read_downloads.cpp $root/src/tests/video_core/fence_rewrites.cpp $root/src/tests/video_core/download_lots.cpp $root/src/tests/video_core/submit_in_packet.cpp"
 # One object per source, built in parallel and only when the source or a header it includes changed (the compiler
 # writes the dependency list next to each object). POLICY_JOBS: parallel jobs (default: all processors). The single-call
 # build recompiled all the sources for every change.

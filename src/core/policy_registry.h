@@ -795,12 +795,24 @@ inline constexpr std::array<Machine::Mode, 3> kInlineUploadDeferModes{{
      "to FlushCaching; A/B against immediate owed before main"},
     {"all", "experimental", "mitigation: also defers texture cache invalidation to FlushCaching"},
 }};
+// feedback_barrier (video_core/feedback_barrier.h): when a draw that samples the bound depth image ends the render pass.
+// "always" (the code before) ends it at every such draw. "written" (default) ends it only when the open pass recorded a
+// depth or stencil write since it began (or a clear waits): otherwise the draw reads what the pass loaded, already ordered
+// by the barrier at the end of the previous pass. Ocarina: ~36,000 render pass ends a second came from this check (EDEN_RP_BREAKS), the
+// device ran ~93% busy at 66 W; "written" took it from 40.3 to 49.3 FPS. Counted as [FeedbackBarrier]. Read once per
+// process. No alias.
+inline constexpr std::array<Machine::Mode, 2> kFeedbackBarrierModes{{
+    {"always", "compat", ""},
+    {"written", "experimental",
+     "new default: a draw sampling the bound depth image ends the render pass only when the pass wrote depth or stencil "
+     "since it began; A/B against always owed before main"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 49> kEntries{{
+inline constexpr std::array<Machine::Entry, 50> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -864,6 +876,7 @@ inline constexpr std::array<Machine::Entry, 49> kEntries{{
      InlineUploadDeferAlias,
      "0, 1 or 2",
      {}},
+    {"feedback_barrier", kFeedbackBarrierModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -1011,6 +1024,9 @@ enum class HeldWriteAnswer : std::uint8_t { Lock = 0, Mirror = 1, Registered = 2
 /// Projection of inline_upload_defer, in the order of its modes (immediate=0, caches=1, all=2).
 enum class InlineUploadDefer : std::uint8_t { Immediate = 0, Caches = 1, All = 2 };
 
+/// Projection of feedback_barrier, in the order of its modes (video_core/feedback_barrier.h Mode has the same values).
+enum class FeedbackBarrier : std::uint8_t { Always = 0, Written = 1 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -1108,6 +1124,8 @@ struct Snapshot {
     HeldWriteAnswer held_write_answer;
     /// inline_upload_defer: fallback inline-upload cache invalidation deferral (Immediate, Caches, All).
     InlineUploadDefer inline_upload_defer;
+    /// feedback_barrier (video_core/feedback_barrier.h): the mode (FeedbackBarrier).
+    FeedbackBarrier feedback_barrier;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -1214,6 +1232,7 @@ Snapshot Resolve(Reader&& reader) {
         static_cast<CpuWriteBufferNotice>(Sel(resolution, "cpu_write_buffer_notice").mode);
     const auto query_copy_wait = static_cast<QueryCopyWait>(Sel(resolution, "query_copy_wait").mode);
     const auto inline_upload_defer = static_cast<InlineUploadDefer>(Sel(resolution, "inline_upload_defer").mode);
+    const auto feedback_barrier = static_cast<FeedbackBarrier>(Sel(resolution, "feedback_barrier").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
@@ -1224,7 +1243,8 @@ Snapshot Resolve(Reader&& reader) {
             posted_buffer_ops, cpu_write_texture_notice, compute_sides,
             posted_fence, handle_table_read,
             uniform_keep_index, render_marks, read_landing, posted_dispatch, download_lots, submit_in_packet,
-            guest_read_protection, cpu_write_buffer_notice, query_copy_wait, held_write_answer, inline_upload_defer};
+            guest_read_protection, cpu_write_buffer_notice, query_copy_wait, held_write_answer, inline_upload_defer,
+            feedback_barrier};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

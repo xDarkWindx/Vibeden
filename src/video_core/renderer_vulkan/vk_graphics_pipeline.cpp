@@ -46,6 +46,7 @@
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/gpu_written_pages.h"
+#include "video_core/feedback_barrier.h"
 #include "core/policy_registry.h"
 #include "common/settings.h"
 
@@ -2478,7 +2479,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         return false;
     }
     return ConfigureDraw(rescaling, render_area, guest_descriptor_queue.UpdateData(),
-                         guest_descriptor_queue.Generation());
+                         guest_descriptor_queue.Generation(),
+                         VideoCommon::FeedbackBarrier::DrawWritesDepthStencil(
+                             regs.depth_test_enable != 0, regs.depth_write_enabled != 0, regs.stencil_enable != 0));
 }
 
 // docs/draw-path-plan.md 24.3 (PD-1a, policy draw_sides=split): the same draw as ConfigureImpl, prepared in the order
@@ -3615,12 +3618,15 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                          phase == RenderHalves::Phase::RHalf ? continuation->descriptor_data
                                                              : guest_descriptor_queue.UpdateData(),
                          phase == RenderHalves::Phase::RHalf ? continuation->descriptor_generation
-                                                             : guest_descriptor_queue.Generation());
+                                                             : guest_descriptor_queue.Generation(),
+                         VideoCommon::FeedbackBarrier::DrawWritesDepthStencil(
+                             regs.depth_test_enable != 0, regs.depth_write_enabled != 0, regs.stencil_enable != 0));
 }
 
 bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                      const RenderAreaPushConstant& render_area,
-                                     const void* descriptor_data, u64 descriptor_generation) {
+                                     const void* descriptor_data, u64 descriptor_generation,
+                                     bool writes_depth_stencil) {
     namespace BackStats = VideoCommon::BackStats;
     const u64 payload_bytes = u64{num_descriptor_entries} * sizeof(DescriptorUpdateEntry);
     auto& draw_stats = BackStats::draw_thread;
@@ -3701,7 +3707,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         }
     }
 
-    scheduler.RequestRenderpass(texture_cache.GetFramebuffer());
+    scheduler.RequestRenderpass(texture_cache.GetFramebuffer(), writes_depth_stencil);
     if (!is_built.load(std::memory_order::relaxed)) {
         // Wait for the pipeline to be built
         scheduler.Record([this](vk::CommandBuffer) {

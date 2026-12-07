@@ -5594,7 +5594,8 @@ void RasterizerVulkan::ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_coun
                                  !scheduler.IsRenderPassActive() &&
                                  (!use_color || color_full_channels) && ds_deferrable;
     if (!can_defer_clear) {
-        scheduler.RequestRenderpass(framebuffer);
+        // A color-only clear leaves depth and stencil as the pass loaded them (policy feedback_barrier).
+        scheduler.RequestRenderpass(framebuffer, use_depth || use_stencil);
     }
 
     query_cache.NotifySegment(true);

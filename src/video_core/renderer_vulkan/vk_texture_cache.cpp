@@ -1301,7 +1301,27 @@ void TextureCacheRuntime::EraseResolveShadow(VkImage msaa_image) {
 }
 
 void TextureCacheRuntime::BarrierFeedbackLoop() {
-    scheduler.RequestOutsideRenderPassOperationContext();
+    // Policy feedback_barrier (video_core/feedback_barrier.h): under written (the default), a draw that samples the bound
+    // depth image ends the render pass only when what it would read was written in that pass; always ends it every time.
+    namespace FB = VideoCommon::FeedbackBarrier;
+    static const FB::Mode mode = [] {
+        const auto m = static_cast<FB::Mode>(Core::Policy::Session().feedback_barrier);
+        LOG_INFO(Render_Vulkan, "[FeedbackBarrier] mode {}", FB::Name(m));
+        return m;
+    }();
+    // Counted by outcome (5.1): the barriers kept and the ones written leaves out, logged at powers of two from 1024.
+    static std::atomic<u64> kept{};
+    static std::atomic<u64> skipped{};
+    const bool ends = FB::EndsRenderPass(mode, scheduler.ReadsLoadedDepth());
+    const u64 total = (ends ? kept : skipped).fetch_add(1, std::memory_order_relaxed) + 1;
+    if (total >= 1024 && std::has_single_bit(total)) {
+        LOG_INFO(Render_Vulkan, "[FeedbackBarrier] {} {} so far (mode {}; kept {}, skipped {})",
+                 ends ? "kept" : "skipped", total, FB::Name(mode), kept.load(std::memory_order_relaxed),
+                 skipped.load(std::memory_order_relaxed));
+    }
+    if (ends) {
+        scheduler.RequestOutsideRenderPassOperationContext();
+    }
 }
 
 void TextureCacheRuntime::ReinterpretImage(Image& dst, Image& src,

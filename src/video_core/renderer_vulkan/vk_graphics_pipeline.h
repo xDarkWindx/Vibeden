@@ -372,8 +372,9 @@ private:
     template <typename Spec>
     bool ConfigureSplitImpl(bool is_indexed);
 
+    /// `writes_depth_stencil`: the draw may write depth or stencil (Scheduler::RequestRenderpass, policy feedback_barrier).
     bool ConfigureDraw(const RescalingPushConstant& rescaling, const RenderAreaPushConstant& render_are,
-                       const void* descriptor_data, u64 descriptor_generation);
+                       const void* descriptor_data, u64 descriptor_generation, bool writes_depth_stencil);
 
     const VideoCommon::CompactTextureTable* LookupOrDecodeSharedCbufArray(
         const Shader::TextureDescriptor& desc, u64 primary_inside, u64 secondary_inside,

@@ -28,6 +28,7 @@
 #include "video_core/buffer_commands.h"
 #include "video_core/draw_shortcuts.h"
 #include "video_core/draw_sides.h"
+#include "video_core/feedback_barrier.h"
 #include "video_core/renderer_vulkan/compute_write_order.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/submit_in_packet.h"
@@ -83,8 +84,9 @@ public:
     /// Sends currently recorded work to the worker thread.
     void DispatchWork();
 
-    /// Requests to begin a renderpass.
-    void RequestRenderpass(const Framebuffer* framebuffer);
+    /// Requests to begin a renderpass. `writes_depth_stencil`: whether what is recorded next in it may write depth or stencil
+    /// (policy feedback_barrier; a draw passes its state, everything else keeps the conservative true).
+    void RequestRenderpass(const Framebuffer* framebuffer, bool writes_depth_stencil = true);
 
     /// Defers a full-attachment color clear so it becomes the next render pass.
     bool DeferColorClear(const Framebuffer* framebuffer, u32 rt_slot, const VkClearValue& value);
@@ -131,6 +133,15 @@ public:
 
     [[nodiscard]] bool RenderPassHasStores() const noexcept {
         return render_pass_has_stores;
+    }
+
+    /// Policy feedback_barrier (video_core/feedback_barrier.h): a draw that samples the bound depth image now would read
+    /// only what its render pass loaded (no pending clear, and no open pass or one with no depth or stencil write recorded
+    /// since it began). Recording-thread state, like `state`.
+    [[nodiscard]] bool ReadsLoadedDepth() const {
+        SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
+        return VideoCommon::FeedbackBarrier::ReadsLoadedDepth(deferred_clear.framebuffer != nullptr,
+                                                              state.renderpass != VK_NULL_HANDLE, depth_stencil_clean);
     }
 
     /// Recording-thread command serial (increments on every Record / RecordWithUploadBuffer).
@@ -549,7 +560,7 @@ private:
 
     /// Begins a render pass for the given framebuffer, optionally with clear values.
     void BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass renderpass,
-                             const VkClearValue* clear_values, u32 clear_value_count);
+                             const VkClearValue* clear_values, u32 clear_value_count, bool writes_depth_stencil);
 
     /// If a deferred clear is pending.
     void RealizeDeferredClear();
@@ -601,6 +612,8 @@ private:
 
     bool fragment_barrier_pending{};
     bool render_pass_has_stores{};
+    /// Policy feedback_barrier: no depth or stencil write recorded in the open render pass since it began.
+    bool depth_stencil_clean{};
 
     /// SCHEDULER_BUFFER_COMMANDS_GATE: the runtime whose packet is pending, null otherwise (the owner gate instead while
     /// SetOwnerCheck holds one).
