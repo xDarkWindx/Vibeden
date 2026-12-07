@@ -282,28 +282,39 @@ std::optional<DAddr> BufferCache<P>::TranslateBindGpuAddr(GPUVAddr gpu_addr) {
     if (gpu_memory->PageBits() < 12) [[unlikely]] {
         return gpu_memory->GpuToCpuAddress(gpu_addr);
     }
-    const size_t as_id = gpu_memory->GetID();
+    const u32 as_id = static_cast<u32>(gpu_memory->GetID());
     const u64 gen = gpu_memory->CommandMapGeneration();
     const u64 gpu_page = gpu_addr >> 12;
     const u64 page_off = gpu_addr & 0xFFFULL;
     if (last_bind_addr.valid && last_bind_addr.gpu_page == gpu_page &&
-        last_bind_addr.generation == gen && last_bind_addr.address_space == as_id) {
+        last_bind_addr.generation == gen && last_bind_addr.address_space == as_id) [[likely]] {
         return last_bind_addr.cpu_page + page_off;
     }
-    BindAddrMemoEntry& entry = bind_addr_memo[(gpu_page ^ (gpu_page >> 9)) & (BIND_ADDR_MEMO_SIZE - 1)];
-    if (entry.valid && entry.address_space == as_id && entry.generation == gen &&
-        entry.gpu_page == gpu_page) {
-        last_bind_addr = entry;
-        return entry.cpu_page + page_off;
+    const size_t set_idx = static_cast<size_t>((gpu_page ^ (gpu_page >> 9)) & (BIND_ADDR_MEMO_SETS - 1));
+    const size_t base = set_idx * BIND_ADDR_MEMO_WAYS;
+    BindAddrMemoEntry& e0 = bind_addr_memo[base];
+    if (e0.valid && e0.gpu_page == gpu_page && e0.generation == gen && e0.address_space == as_id) {
+        last_bind_addr = e0;
+        bind_addr_next_way[set_idx] = 1;
+        return e0.cpu_page + page_off;
+    }
+    BindAddrMemoEntry& e1 = bind_addr_memo[base + 1];
+    if (e1.valid && e1.gpu_page == gpu_page && e1.generation == gen && e1.address_space == as_id) {
+        last_bind_addr = e1;
+        bind_addr_next_way[set_idx] = 0;
+        return e1.cpu_page + page_off;
     }
     const std::optional<DAddr> resolved = gpu_memory->GpuToCpuAddress(gpu_addr);
     if (resolved) {
-        entry.address_space = as_id;
-        entry.generation = gen;
-        entry.gpu_page = gpu_page;
-        entry.cpu_page = *resolved & ~0xFFFULL;
-        entry.valid = true;
-        last_bind_addr = entry;
+        const u8 way = bind_addr_next_way[set_idx] & 1u;
+        bind_addr_next_way[set_idx] = static_cast<u8>(way ^ 1u);
+        BindAddrMemoEntry& dst = bind_addr_memo[base + way];
+        dst.generation = gen;
+        dst.gpu_page = gpu_page;
+        dst.cpu_page = *resolved & ~0xFFFULL;
+        dst.address_space = as_id;
+        dst.valid = 1;
+        last_bind_addr = dst;
     }
     return resolved;
 }
@@ -4594,6 +4605,14 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     // O(1) exact fast path: next_dirty_generation increments on every manager dirty_gen bump process-wide.
     const u64 global_gen = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
     if (sync_memo.FastClean(slot, buffer_id.index, binding_epoch, device_addr, size, global_gen)) [[likely]] {
+        if (stats) {
+            BackStats::AddSingleWriter(hits, 1);
+        }
+        return;
+    }
+    // O(1) exact direct word-manager clean check: bypasses DirtyGenerationSum x2, L2 SyncMemo hash/store
+    // pollution, and SynchronizeBuffer completely whenever every covering manager has zero CPU/Untracked bits.
+    if (memory_tracker.IsRangeCpuCleanFast(device_addr, size)) [[likely]] {
         if (stats) {
             BackStats::AddSingleWriter(hits, 1);
         }

@@ -90,6 +90,42 @@ public:
         });
     }
 
+    /// Exact O(1) check that ForEachUploadRange(query_cpu_addr, query_size) is a complete no-op:
+    /// every covered 4 MiB manager already exists and has neither CPU nor Untracked bits set in the range.
+    [[nodiscard]] bool IsRangeCpuCleanFast(VAddr query_cpu_addr, u64 query_size) const noexcept {
+        if (query_size == 0) [[unlikely]] {
+            return true;
+        }
+        if (query_size > (u64{64} << 20)) [[unlikely]] {
+            return false;
+        }
+        std::size_t page_index{query_cpu_addr >> HIGHER_PAGE_BITS};
+        const std::size_t last_index{(query_cpu_addr + query_size - 1) >> HIGHER_PAGE_BITS};
+        if (last_index >= top_tier.size()) [[unlikely]] {
+            return false;
+        }
+        if (page_index == last_index) [[likely]] {
+            const Manager* const manager = top_tier[page_index];
+            return manager != nullptr &&
+                   manager->IsRangeCpuClean(query_cpu_addr & HIGHER_PAGE_MASK, query_size);
+        }
+        u64 page_offset = query_cpu_addr & HIGHER_PAGE_MASK;
+        u64 remaining = query_size;
+        for (; page_index <= last_index; ++page_index) {
+            const Manager* const manager = top_tier[page_index];
+            if (manager == nullptr) {
+                return false;
+            }
+            const u64 chunk = (std::min)(HIGHER_PAGE_SIZE - page_offset, remaining);
+            if (!manager->IsRangeCpuClean(page_offset, chunk)) {
+                return false;
+            }
+            page_offset = 0;
+            remaining -= chunk;
+        }
+        return true;
+    }
+
     /// Returns true when MarkRegionAsCpuModified over the region would change nothing. Creates no region: a page without
     /// a manager is not asked (docs/draw-path-plan.md 18.2 item 5, statistics only).
     [[nodiscard]] bool IsCpuWriteQuiet(VAddr query_cpu_addr, u64 query_size) noexcept {

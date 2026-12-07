@@ -1965,7 +1965,9 @@ private:
 
     static constexpr size_t FIND_PAGE_MEMO_SIZE = 1024;
     static constexpr size_t SINGLE_SEG_MEMO_SIZE = 1024;
-    static constexpr size_t BIND_ADDR_MEMO_SIZE = 512;
+    static constexpr size_t BIND_ADDR_MEMO_SETS = 512;
+    static constexpr size_t BIND_ADDR_MEMO_WAYS = 2;
+    static constexpr size_t BIND_ADDR_MEMO_SIZE = BIND_ADDR_MEMO_SETS * BIND_ADDR_MEMO_WAYS;
 
     struct FindPageMemoEntry {
         u64 page{~u64{0}};
@@ -1990,14 +1992,15 @@ private:
     std::array<SingleSegMemoEntry, SINGLE_SEG_MEMO_SIZE> single_seg_memo{};
 
     struct BindAddrMemoEntry {
-        size_t address_space{};
         u64 generation{};
         u64 gpu_page{~u64{0}};
         DAddr cpu_page{};
-        bool valid{};
+        u32 address_space{};
+        u32 valid{};
     };
     BindAddrMemoEntry last_bind_addr{};
     std::array<BindAddrMemoEntry, BIND_ADDR_MEMO_SIZE> bind_addr_memo{};
+    std::array<u8, BIND_ADDR_MEMO_SETS> bind_addr_next_way{};
 
     struct UniformKeepEntry {
         DAddr addr{};

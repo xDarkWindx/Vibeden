@@ -456,6 +456,25 @@ struct WordManager {
         return result;
     }
 
+    /// @brief Exact O(1) check that ForEachModifiedRange(Type::CPU, true, ...) over [offset, offset + size) is a
+    /// complete no-op (no CPU and no Untracked bits set on any covered page).
+    [[nodiscard]] bool IsRangeCpuClean(u64 offset, u64 size) const noexcept {
+        if (!cpu_hint) [[likely]] {
+            return true;
+        }
+        const std::span<const u64> cpu_words = Span(Type::CPU);
+        const std::span<const u64> untracked_words = Span(Type::Untracked);
+        bool clean = true;
+        IterateWords(offset, size, [&](size_t index, u64 mask) {
+            if (((cpu_words[index] | untracked_words[index]) & mask) != 0) {
+                clean = false;
+                return true;
+            }
+            return false;
+        });
+        return clean;
+    }
+
     /// @brief True when ChangeRegionState(CPU, true, ...) over the region would change nothing: every page already has
     /// its CPU and Untracked bits set and no CachedCPU bit (docs/draw-path-plan.md 18.2 item 5, statistics only).
     [[nodiscard]] bool IsCpuWriteQuiet(u64 offset, u64 size) const noexcept {
