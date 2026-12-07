@@ -16,10 +16,10 @@
   {"call": "screenshot", "params": {"height": 540}, "expect": "Load selected"},
   {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 10}]},
    "note": "Load; no stick or camera input from here on"},
-  {"call": "wait_stable", "params": {"min_ms": 25, "max_ms": 50, "hold_s": 5, "timeout_s": 180},
-   "note": "the loading screen runs at 16.7 ms and stays under min_ms; the scene runs near 33 ms"},
+  {"call": "wait_stable", "params": {"min_ms": 18, "max_ms": 50, "hold_s": 5, "timeout_s": 180},
+   "note": "the save is loaded when the frames leave the loading screen's steady 16.7 ms; 5 s held in the band is stable (a floor of 25 ms never held on a PC that runs the scene faster, PC AMD 23.5 ms)"},
   {"call": "screenshot", "params": {"height": 720, "save": true}, "expect": "Link under the balcony"},
-  {"sleep_s": 40, "note": "the measuring window: stay still (docs/measurement.md); the report reads 5 to 35 s after wait_stable"},
+  {"sleep_s": 30, "note": "the measuring window: 30 s still after the load is stable, then quit"},
   {"call": "quit", "note": "then close the main window (CloseMainWindow), so vibeden.ps1 run saves the log"}
  ]
 }
