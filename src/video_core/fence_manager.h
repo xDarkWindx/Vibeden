@@ -107,7 +107,12 @@ public:
     void SyncOperation(std::function<void()>&& func) {
         NoteOwnerEntry();
         uncommitted_operations.emplace_back(std::move(func));
+        ++operation_stamp;
         last_queued_op_seq = next_commit_seq.load(std::memory_order_relaxed);
+    }
+
+    [[nodiscard]] u64 CurrentOperationStamp() const noexcept {
+        return operation_stamp;
     }
 
     /// docs/critical-path-study.md 10.142 FN1-B2, 10.147: who may enter. The render's (or whoever has it parked, with it
@@ -170,6 +175,7 @@ public:
             return;
         }
         uncommitted_operations.emplace_back(std::move(func));
+        ++operation_stamp;
         last_queued_op_seq = next_commit_seq.load(std::memory_order_relaxed);
         coalesced_pending.store(true, std::memory_order_relaxed);
         coalesced_count.fetch_add(1, std::memory_order_relaxed);
@@ -228,6 +234,7 @@ private:
         if (delay_fence) {
             uncommitted_operations.emplace_back(std::move(func));
         }
+        ++operation_stamp;
         pending_operations.emplace_back(std::move(uncommitted_operations));
         pending_seqs.push_back(seq);
         pending_has_tex_flush.push_back(has_tex_flush ? 1 : 0);
@@ -753,7 +760,9 @@ private:
         }
         query_cache.CommitRenderAsyncFlushes(
             [](void* self, std::function<void()>&& func) {
-                static_cast<FenceManager*>(self)->uncommitted_operations.emplace_back(std::move(func));
+                auto* const mgr = static_cast<FenceManager*>(self);
+                mgr->uncommitted_operations.emplace_back(std::move(func));
+                ++mgr->operation_stamp;
             },
             this);
         return committed_tex;
@@ -795,6 +804,7 @@ private:
     std::atomic<u32> seq_waiters{0};
     std::atomic<bool> seq_stopped{false};
     u64 last_queued_op_seq{0};
+    u64 operation_stamp{1};
     std::mutex seq_wait_mutex;
     std::condition_variable seq_wait_cv;
     /// QC-1 (docs/draw-path-plan.md 32.96 item 1): vectors, not deques (an MSVC deque of 32-byte elements allocates a block

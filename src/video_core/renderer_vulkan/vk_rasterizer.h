@@ -175,6 +175,7 @@ public:
     void SignalReference() override;
     void ReleaseFences(bool force = true) override;
     [[nodiscard]] u64 LastQueuedFenceOpSeq() const override;
+    [[nodiscard]] u64 CurrentOperationStamp() const override;
     void WaitForFenceSeq(u64 seq) override;
     std::optional<VideoCommon::FenceWaitStats::FenceWork> PendingFenceWork() override;
     void FlushAndInvalidateRegion(

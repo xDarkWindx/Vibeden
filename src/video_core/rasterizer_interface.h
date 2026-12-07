@@ -141,6 +141,11 @@ public:
         return 0;
     }
 
+    /// Monotonic stamp identifying the tail of FenceManager::uncommitted_operations (for coalescing ReportRuns).
+    [[nodiscard]] virtual u64 CurrentOperationStamp() const {
+        return 0;
+    }
+
     /// Wait only until fence sequence `seq` has completed its downloads and operations (committing it if still pending).
     virtual void WaitForFenceSeq(u64 /*seq*/) {
         ReleaseFences(true);

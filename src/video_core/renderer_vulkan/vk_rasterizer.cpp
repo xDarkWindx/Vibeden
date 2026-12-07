@@ -7891,6 +7891,10 @@ u64 RasterizerVulkan::LastQueuedFenceOpSeq() const {
     return fence_manager.LastQueuedOpSeq();
 }
 
+u64 RasterizerVulkan::CurrentOperationStamp() const {
+    return fence_manager.CurrentOperationStamp();
+}
+
 void RasterizerVulkan::WaitForFenceSeq(u64 seq) {
     if (seq != 0 && fence_manager.CompletedCommitSeq() >= seq) {
         return;

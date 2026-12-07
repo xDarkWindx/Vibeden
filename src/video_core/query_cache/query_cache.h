@@ -240,6 +240,35 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
     StreamerOwnership::Masks owners{};
     std::mutex flush_guard;
     std::deque<u64> flushes_pending;
+    struct ReportOperation {
+        QueryCacheBase* cache;
+        QueryBase* query_base;
+        u8* pointer;
+        u8* pointer_timestamp;
+        DAddr cpu_addr;
+        u32 location; ///< QueryLocation::raw; the small members last, so that they share one word
+        bool is_synced;
+        bool tracked;       ///< exact_query_flush: counted in active_query_buckets at creation
+        bool has_timestamp; ///< the bytes it counted: 16 with a timestamp, 4 otherwise
+        void operator()() const {
+            QueryLocation query_location{};
+            query_location.raw = location;
+            auto* const op_streamer = cache->impl->streamers[query_location.stream_id.Value()];
+            cache->FinishCounterReport(is_synced, op_streamer, query_base, query_location, pointer, pointer_timestamp,
+                                       cpu_addr >> Core::DEVICE_PAGEBITS,
+                                       static_cast<u32>(cpu_addr & Core::DEVICE_PAGEMASK));
+            if (tracked) {
+                // Landed (memcpy before, release here) or dropped as Invalidated/Suppressed.
+                cache->impl->NoteActiveQuery(cpu_addr, has_timestamp, false);
+            }
+        }
+    };
+    static_assert(sizeof(ReportOperation) <= 48);
+    static_assert(std::is_trivially_copyable_v<ReportOperation>);
+    static_assert(std::is_nothrow_move_constructible_v<ReportOperation>);
+    std::shared_ptr<std::vector<ReportOperation>> active_report_run;
+    u64 active_report_run_stamp{};
+
     std::vector<QueryCacheBase<Traits>::QueryLocation> pending_unregister;
 
     /// exact_query_flush (policy): the report operations made but not finished yet, counted per hashed word of
@@ -502,31 +531,7 @@ bool QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
     // value of the report is read from (`pointer`, `pointer_timestamp`, `query_base`) is still resolved here, on the
     // producer: nothing of the device memory or of the query slots is looked up on the fencing thread. It is built only where
     // it is handed over (a Payload report published at once never makes one).
-    struct ReportOperation {
-        QueryCacheBase* cache;
-        QueryBase* query_base;
-        u8* pointer;
-        u8* pointer_timestamp;
-        DAddr cpu_addr;
-        u32 location; ///< QueryLocation::raw; the small members last, so that they share one word
-        bool is_synced;
-        bool tracked;       ///< exact_query_flush: counted in active_query_buckets at creation
-        bool has_timestamp; ///< the bytes it counted: 16 with a timestamp, 4 otherwise
-        void operator()() const {
-            QueryLocation query_location{};
-            query_location.raw = location;
-            auto* const op_streamer = cache->impl->streamers[query_location.stream_id.Value()];
-            cache->FinishCounterReport(is_synced, op_streamer, query_base, query_location, pointer, pointer_timestamp, cpu_addr >> Core::DEVICE_PAGEBITS,
-                                       static_cast<u32>(cpu_addr & Core::DEVICE_PAGEMASK));
-            if (tracked) {
-                // Landed (memcpy before, release here) or dropped as Invalidated/Suppressed.
-                cache->impl->NoteActiveQuery(cpu_addr, has_timestamp, false);
-            }
-        }
-    };
-    static_assert(sizeof(ReportOperation) <= 48);
-    static_assert(std::is_trivially_copyable_v<ReportOperation>);
-    static_assert(std::is_nothrow_move_constructible_v<ReportOperation>);
+    using ReportOperation = typename QueryCacheBaseImpl::ReportOperation;
     const auto make_operation = [&]() -> ReportOperation {
         if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
                                            VideoCommon::BackStatsSelection::Level::Full)) {
@@ -570,7 +575,28 @@ bool QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
             streamer->Free(new_query_id);
             return true; // published above, on this thread
         }
-        impl->rasterizer.SyncOperation(make_operation());
+        // Coalesce consecutive non-fence sample reports into a single batched FenceManager operation run
+        // whenever no other operation or fence commit intervened since our last run was queued.
+        const u64 stamp =
+            (!is_synced && counter_type == QueryType::ZPassPixelCount64)
+                ? impl->rasterizer.CurrentOperationStamp()
+                : 0;
+        if (stamp != 0 && impl->active_report_run && stamp == impl->active_report_run_stamp) {
+            impl->active_report_run->push_back(make_operation());
+        } else if (stamp != 0) {
+            auto run = std::make_shared<std::vector<ReportOperation>>();
+            run->reserve(256);
+            run->push_back(make_operation());
+            impl->active_report_run = run;
+            impl->rasterizer.SyncOperation([run = std::move(run)] {
+                for (const auto& op : *run) {
+                    op();
+                }
+            });
+            impl->active_report_run_stamp = impl->rasterizer.CurrentOperationStamp();
+        } else {
+            impl->rasterizer.SyncOperation(make_operation());
+        }
     }
     if (is_synced) {
         // The signal ran the operation at once (the caller's decision, handed to it too: ReportAt).
