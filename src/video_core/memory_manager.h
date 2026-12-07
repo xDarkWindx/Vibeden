@@ -273,7 +273,7 @@ private:
     VideoCommon::MapGeneration mapping_generation;
     /// DeviceContiguousSize results (docs/speed-round.md V8.3): a run stays valid until a change of the table touches
     /// it; its own mutex (was contiguous_mutex) is taken after the command map mutex, never before it.
-    VideoCommon::ContiguousRunCache<512> contiguous_runs;
+    VideoCommon::ContiguousRunCache<2048> contiguous_runs;
 
     Core::System& system;
     MaxwellDeviceMemoryManager& memory;

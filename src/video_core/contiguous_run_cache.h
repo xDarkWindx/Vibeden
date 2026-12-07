@@ -90,11 +90,11 @@ public:
         std::scoped_lock lock{mutex};
         const std::uint64_t cur_epoch = atomic_epoch.load(std::memory_order_relaxed);
         const bool can_cache_tl = changes_in_progress == 0;
-        for (const Slot& slot : slots) {
-            const ContiguousRun& run = slot.run;
-            if (!slot.valid || gpu_addr < run.gpu_addr || gpu_addr - run.gpu_addr >= run.size) {
+        for (std::size_t i = 0; i < high_water; ++i) {
+            if (gpu_addr < slot_begin[i] || gpu_addr >= slot_end[i]) {
                 continue;
             }
+            const ContiguousRun& run = slots[i].run;
             const std::uint64_t remaining = run.gpu_addr + run.size - gpu_addr;
             if (remaining >= max_size) {
                 if (can_cache_tl) {
@@ -120,10 +120,16 @@ public:
         if (run.size == 0) {
             return StoreResult::NotKeptEmpty;
         }
-        Slot& slot = slots[next];
-        next = (next + 1) % Capacity;
+        const std::size_t idx = next;
+        Slot& slot = slots[idx];
+        next = (idx + 1) % Capacity;
+        if (idx >= high_water) {
+            high_water = idx + 1;
+        }
         const bool evicted = slot.valid;
         slot = Slot{.run = run, .valid = true};
+        slot_begin[idx] = run.gpu_addr;
+        slot_end[idx] = run.gpu_addr + run.size;
         ThreadLocalCache().Insert(instance_id, atomic_epoch.load(std::memory_order_relaxed), run);
         return evicted ? StoreResult::KeptEvictingValid : StoreResult::Kept;
     }
@@ -183,9 +189,12 @@ private:
 
     std::size_t DropTouched(std::uint64_t gpu_addr, std::uint64_t size, std::uint64_t big_page_size) {
         std::size_t dropped = 0;
-        for (Slot& slot : slots) {
+        for (std::size_t i = 0; i < high_water; ++i) {
+            Slot& slot = slots[i];
             if (slot.valid && Touches(slot.run, gpu_addr, size, big_page_size)) {
                 slot.valid = false;
+                slot_begin[i] = 0;
+                slot_end[i] = 0;
                 ++dropped;
             }
         }
@@ -193,10 +202,11 @@ private:
     }
 
     struct ThreadCache {
-        static constexpr std::size_t kCapacity = 64;
+        static constexpr std::size_t kCapacity = 128;
         std::uint64_t instance_id{};
         std::uint64_t epoch{};
         std::size_t count{};
+        std::size_t cursor{};
         std::array<ContiguousRun, kCapacity> entries{};
 
         void Insert(std::uint64_t id, std::uint64_t ep, const ContiguousRun& run) noexcept {
@@ -204,6 +214,7 @@ private:
                 instance_id = id;
                 epoch = ep;
                 count = 0;
+                cursor = 0;
             }
             for (std::size_t i = 0; i < count; ++i) {
                 if (entries[i].gpu_addr == run.gpu_addr && entries[i].size == run.size) {
@@ -214,7 +225,9 @@ private:
             if (count < kCapacity) {
                 entries[count++] = run;
             } else {
-                entries[kCapacity - 1] = run;
+                // Rotate eviction across the cold half so hot MTF entries at the front stay resident.
+                const std::size_t victim = (kCapacity / 2) + (cursor++ & ((kCapacity / 2) - 1));
+                entries[victim] = run;
             }
         }
     };
@@ -234,6 +247,9 @@ private:
     std::atomic<std::uint32_t> atomic_changes{0};
     mutable std::mutex mutex;
     mutable std::array<Slot, Capacity> slots{};
+    mutable std::array<std::uint64_t, Capacity> slot_begin{};
+    mutable std::array<std::uint64_t, Capacity> slot_end{};
+    mutable std::size_t high_water{};
     mutable std::size_t next{};
     std::uint64_t epoch{};
     std::size_t changes_in_progress{};
