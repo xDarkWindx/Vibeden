@@ -43,13 +43,20 @@ class FakeEmulator:
         # frame_times medians to answer in turn, then the last one forever (None: one interval);
         # empty: the fixed answer below.
         self.medians = []
+        # status answers guest_breaks 0 this many times, then 1 (the game broke execution); None:
+        # always 0.
+        self.breaks_after = None
         threading.Thread(target=self.serve, daemon=True).start()
 
     def answer(self, request):
         method = request["method"]
         if method == "status":
+            breaks = 0
+            if self.breaks_after is not None:
+                breaks = 1 if self.breaks_after <= 0 else 0
+                self.breaks_after -= 1
             return {"result": {"title": "Test", "presents": 3, "program_id": "0400486024DEC000",
-                               "uptime_s": 10.0}}
+                               "uptime_s": 10.0, "guest_breaks": breaks}}
         if method == "frame_times" and self.medians:
             time.sleep(request["params"]["seconds"])
             median = self.medians.pop(0) if len(self.medians) > 1 else self.medians[0]
@@ -181,6 +188,9 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(json.loads(result["content"][0]["text"]), {"previous": True, "on": False})
         self.assertEqual(self.fake.requests[-1]["params"], {"on": False})
 
+    def last_params(self, method):
+        return [request for request in self.fake.requests if request["method"] == method][-1]["params"]
+
     def wait_stable(self, **arguments):
         result = self.call("wait_stable", {"window_s": 0.05, "hold_s": 0.15, **arguments})
         return result["isError"], result["content"][0]["text"]
@@ -194,7 +204,16 @@ class AdapterTest(unittest.TestCase):
         result = json.loads(text)
         self.assertEqual(result["held_medians_ms"], [33.2, 32.9, 33.4])
         self.assertEqual(result["windows"], 8)
-        self.assertEqual(self.fake.requests[-1]["params"], {"seconds": 0.05})
+        self.assertEqual(self.last_params("frame_times"), {"seconds": 0.05})
+
+    def test_wait_stable_stops_when_the_game_broke_execution(self):
+        # A panicked game keeps presenting at a steady rate in the band: without the status check
+        # this would pass as a stable scene (Ocarina at 2002-6005, PC AMD 2026-12-08).
+        self.fake.medians = [33.0]
+        self.fake.breaks_after = 1
+        failed, text = self.wait_stable(min_ms=25, max_ms=50, timeout_s=5)
+        self.assertTrue(failed)
+        self.assertIn("broke execution 1 time(s)", text)
 
     def test_wait_stable_times_out_on_a_loading_screen(self):
         self.fake.medians = [16.7]
@@ -394,7 +413,22 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(lines[2]["expect"], "the menu")
         with open(lines[2]["result"]["png"], "rb") as file:
             self.assertEqual(file.read(), PNG_BYTES)
-        self.assertEqual(self.fake.requests[-1]["params"], {"steps": [{"frames": 3}]})
+        self.assertEqual([r for r in self.fake.requests if r["method"] == "input_sequence"][-1]["params"],
+                         {"steps": [{"frames": 3}]})
+
+    def test_play_stops_once_the_game_broke_execution(self):
+        # Statuses: the route's own, the check before step 0, after step 0, then a break after step 1.
+        self.fake.breaks_after = 3
+        code, lines = self.play([{"call": "screenshot"}, {"sleep_s": 1}, {"call": "screenshot"}])
+        self.assertEqual(code, 1)
+        self.assertEqual([line["step"] for line in lines], [0, 1, 1])
+        self.assertIn("broke execution", lines[-1]["error"])
+        self.assertEqual(sum(r["method"] == "screenshot" for r in self.fake.requests), 1)
+        # Already broken when the route starts: nothing runs.
+        self.fake.breaks_after = 1
+        code, lines = self.play([{"call": "screenshot"}])
+        self.assertEqual((code, lines[0]["step"]), (1, "status"))
+        self.assertEqual(sum(r["method"] == "screenshot" for r in self.fake.requests), 1)
 
     def test_play_stops_at_the_first_error_and_says_where_to_resume(self):
         code, lines = self.play([{"call": "status"}, {"call": "log_filter", "params": {"filter": "x"}},

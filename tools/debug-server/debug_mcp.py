@@ -182,7 +182,9 @@ TOOLS = [
                        "frame_times. min_ms is required: a loading screen at a steady 16.7 ms must "
                        "fall below it (Ocarina under the balcony: min_ms 25, max_ms 50). A window "
                        "with fewer than 2 intervals breaks the streak. Fails after timeout_s "
-                       "(default 120) with the medians of the last windows.",
+                       "(default 120) with the medians of the last windows, and at once when the "
+                       "game broke execution (status guest_breaks: a dead program can keep "
+                       "presenting at a steady rate).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -216,6 +218,19 @@ TOOL_NAMES = {tool["name"] for tool in TOOLS}
 
 class EmulatorError(Exception):
     pass
+
+
+def guest_break_error(status):
+    """The error to stop on when the game broke execution (svcBreak: panic, failed assertion), or
+    None. A program whose main thread died can keep presenting from another thread, so a steady
+    frame rate does not say the game runs. An emulator older than the field answers None."""
+    breaks = status.get("guest_breaks")
+    if not breaks:
+        return None
+    return EmulatorError(
+        f"the game broke execution {breaks} time(s) (svcBreak; 'Userspace PANIC' or 'Assertion "
+        f"failed' in the log): it no longer runs, whatever the frame rate says; the run is not a "
+        f"measurement")
 
 
 class Emulator:
@@ -354,6 +369,10 @@ class Adapter:
                     f"intervals): {medians[-10:]}")
             times = self.emulator.call("frame_times", {"seconds": window},
                                        default_timeout("frame_times", {"seconds": window}) + 30)
+            error = guest_break_error(self.emulator.call("status", {"fps_window_ms": 0},
+                                                         default_timeout("status", {}) + 30))
+            if error is not None:
+                raise error
             median = times.get("p50_ms") if times.get("frames", 0) >= 2 else None
             medians.append(None if median is None else round(median, 1))
             streak = streak + 1 if median is not None and low <= median <= high else 0

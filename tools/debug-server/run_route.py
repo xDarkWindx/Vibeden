@@ -12,7 +12,8 @@ optional note, and steps. A step is {"call": <tool>, "params": {...}}, {"sleep_s
 {"until_uptime_s": <seconds>} (sleeps until the debug server has run that long, about the time
 since the game loaded; nothing when already past), with an optional "note" and "expect" (what its
 screenshot should show). One JSON line per step on
-stdout; screenshots go to --out-dir. Stops at the first failing step, exit status 1.
+stdout; screenshots go to --out-dir. Stops at the first failing step, exit status 1, and after any
+step once the game has broken execution (status guest_breaks: a panicked game can keep presenting).
 Standard library only.
 """
 
@@ -127,6 +128,19 @@ def play(adapter, route, out_dir, start, stdout, sleep=time.sleep):
         emit({"step": "status", "error": f"the running game is {status.get('program_id')} "
               f"({status.get('title')}), the route is for {route['program_id']} ({route['title']})"})
         return 1
+
+    def broke(record, index):
+        """After a step: an error record when the game broke execution (frames go on regardless)."""
+        try:
+            now, _ = adapter.run("status", {"fps_window_ms": 0})
+        except debug_mcp.EmulatorError as error:
+            return {**record, "error": f"status after the step: {error}", "resume": f"--from {index}"}
+        error = debug_mcp.guest_break_error(now)
+        return None if error is None else {**record, "error": str(error)}
+
+    if (error := broke({"step": "status"}, start)) is not None:
+        emit(error)
+        return 1
     for index in range(start, len(steps)):
         step = steps[index]
         record = {"step": index, **{key: step[key] for key in ("note", "expect") if key in step}}
@@ -136,6 +150,9 @@ def play(adapter, route, out_dir, start, stdout, sleep=time.sleep):
                 seconds = max(0.0, step["until_uptime_s"] - uptime[0] - (time.monotonic() - uptime[1]))
             sleep(seconds)
             emit({**record, "slept_s": round(seconds, 2)})
+            if (error := broke(record, index + 1)) is not None:
+                emit(error)
+                return 1
             continue
         try:
             result, png = adapter.run(step["call"], step.get("params", {}))
@@ -150,6 +167,9 @@ def play(adapter, route, out_dir, start, stdout, sleep=time.sleep):
                 file.write(png)
             result["png"] = os.path.abspath(path).replace("\\", "/")
         emit({**record, "call": step["call"], "result": result})
+        if step["call"] != "quit" and (error := broke(record, index + 1)) is not None:
+            emit(error)
+            return 1
     return 0
 
 

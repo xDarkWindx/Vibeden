@@ -75,6 +75,8 @@ struct ToolState {
                     std::chrono::system_clock::now().time_since_epoch())
                     .count()};
     std::string log_filter{Settings::values.log_filter.GetValue()};
+    /// g_guest_break_count when this boot's server started: status reports the breaks since.
+    u64 guest_breaks_at_start{g_guest_break_count.load(std::memory_order_relaxed)};
     u64 screenshots{};
     std::atomic<bool> stopping{};
 };
@@ -189,6 +191,10 @@ json Status(ToolState& state, const json& params) {
         {"powered_on", state.system.IsPoweredOn()},
         {"paused", state.system.IsPaused()},
         {"presents", after},
+        // A program that broke execution can keep presenting from another thread: frames alone do
+        // not say the game still runs (the route runner and wait_stable stop on this).
+        {"guest_breaks",
+         g_guest_break_count.load(std::memory_order_relaxed) - state.guest_breaks_at_start},
         {"fps", seconds > 0.0 ? static_cast<double>(after - before) / seconds : 0.0},
         {"uptime_s", std::chrono::duration<double>(std::chrono::steady_clock::now() - state.start)
                          .count()},

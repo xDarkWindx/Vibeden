@@ -85,6 +85,7 @@ namespace Core {
 std::atomic<u64> g_nx2_present_count{};
 static_assert(std::atomic<u64>::is_always_lock_free);
 std::array<std::atomic<u64>, 4096> g_nx2_present_times_ns{};
+std::atomic<u64> g_guest_break_count{};
 static std::atomic<bool> g_vi2_presents_seen{};
 
 void ResetGuestPresentSource() {

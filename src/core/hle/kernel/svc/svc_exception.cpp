@@ -100,6 +100,7 @@ void Break(Core::System& system, BreakReason reason, u64 info1, u64 info2) {
         has_dumped_buffer ? std::make_optional(debug_buffer) : std::nullopt);
 
     if (!notification_only) {
+        Core::g_guest_break_count.fetch_add(1, std::memory_order_relaxed);
         LOG_CRITICAL(
             Debug_Emulated,
             "Emulated program broke execution! reason={:#016x}, info1={:#016x}, info2={:#016x}",

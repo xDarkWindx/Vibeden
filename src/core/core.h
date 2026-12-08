@@ -122,6 +122,10 @@ namespace Core {
 extern std::atomic<u64> g_nx2_present_count;
 /// Steady-clock time of each guest present, by present count, for the debug server's frame_times.
 extern std::array<std::atomic<u64>, 4096> g_nx2_present_times_ns;
+/// svcBreak calls that stop the program (panic, failed assertion; not notification-only), by any
+/// boot of this process. A dead main thread can leave a presenting thread running, so the debug
+/// server reports these apart from the frame counts (its status and wait_stable).
+extern std::atomic<u64> g_guest_break_count;
 enum class GuestPresentSource { Composer, Vi2 };
 /// Counts one guest frame. Composition stops counting once the boot has made a vi2 present: those
 /// are the game's own presents, not paced by the compositor's vsync, and its images also reach a

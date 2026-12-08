@@ -84,6 +84,10 @@ Sem `--call`, `debug_mcp.py` roda como servidor MCP via stdio. Métodos: `status
 `log_tail`, `log_filter`, `input`, `input_sequence` (em quadros apresentados), `speed_limit`, `read_memory`,
 `search_memory`, `wait_stable` (no adaptador) e `quit`.
 
+**Quadros não provam que o jogo roda:** um jogo que deu PANIC (`svcBreak`) segue apresentando a 60 Hz por outra
+thread. `status` traz `guest_breaks` (desde o início do servidor); `wait_stable` e `run_route.py` param com erro quando
+passa de 0, e o print de cada `expect` precisa ser conferido de fato (a cena certa, não só um quadro).
+
 ---
 
 ## 4. Verificação na nuvem (quando Windows/MSVC não estiver disponível)
