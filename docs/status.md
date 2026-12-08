@@ -37,6 +37,7 @@ médias somadas e desserialização.
   - `guest_read_protection=owner`, `cpu_write_buffer_notice=self` (com aviso de `UniformPool` na fase 2B e isolamento `alignas(64)`) e `cpu_write_texture_notice=map` promovidos a padrão.
   - Otimizações de caminho quente (`WrittenWords` + `ViewFeed::FillStages`, `UniformPool` 32 B + drenagem 1×/draw + preservação em `SyncOperation`/WFI/compute, `CaptureHandles` rápido + `ExactFlushComparedBytes=256`, `GetGuestCounterTicks` sem divisão 64-bit, `HeldWriteMirror` inlined sem `LOCK OR` + `GPUDirtyMemoryManager` `alignas(64)`).
   - Resultados limpos no `medio`: **Ocarina** `28,1 ms` mediana / `28,4 ms` média (`35,2 FPS`, `>40 ms 0/min`, `1% low 27,0 FPS`, `9,9 us/draw`); **FE** `30,6 ms` mediana / `31,0 ms` média (`32,2 FPS`, `>50 ms 0/min`, `1% low 23,3 FPS`, `6,5 us/draw`).
+- **PC da sala deve sem-regressão (RTX 5060 Ti, 5700X):** `render_thread=on` no AMD (`b8cd8bf5`, `6e07e0be`), luz do FE (`45e54ea2`) e o build com LTCG no `video_core` sem padding JCC (`71414012`; PC AMD: FE 47,3 → 49,7 FPS, back 4,61 → 4,39 µs/draw). PC AMD: o Ocarina com mod de resolução oscila 54,5–59,9 FPS com o mesmo executável (às vezes trava no teto de 60): julgar por ≥ 2 rodadas.
 - **A/B devidos antes do `main`:** Bananza e Pokopia na nova base; P1 (`exact_query_flush` / `payload_query_on_engine`), P2 (`e2_samples_budget=e2-2`), W1 (`wfi_guest_sync=carry`), B1 (`posted_blit=on`), `inline_upload_defer=caches`, `feedback_barrier=written`.
 - **Temas Qt (`932cc2f`):** conferência visual/funcional (Estúdio, Sala, Vitrine, Launcher, EmuAmp, overlay, temas externos, `--scrape-metadata`) + A/B de suspensão e overlay contra build anterior (orçamento ≤ 3%).
 
@@ -63,7 +64,8 @@ médias somadas e desserialização.
 | `macro_query_reads=stale` como padrão | Faz a cena do Ocarina piscar ao girar a câmera (`exact` voltou a padrão) |
 | Consolidar `buffer_cache.mutex` em 1 trava em `TryPostDraw` (`E2-1`) / `E2-3` | Subiu espera de `OnCPUWrite` nos dois jogos (Ocarina 110→148, FE 800→934 ms/s); removidos |
 | `EDEN_UNIFORM_POOL_HASH=1` | Ganho < 1 ms no FE e Ocarina (`9f3f80ea`); removido |
-| Portar `EXP9` / `BANK_FLAGGED` | Otimiza laço de `native_bank` que não temos; nosso custo é `ReadBlockUnsafe` + `StagingBufferPool` |
+| LTCG no tree inteiro ou no `core`; `/Ob3` (tree ou `video_core`) | MSVC 14.52 quebra no link (`C1001`): LTCG só no `video_core` (`71414012`); `/Ob3` sem ganho no FE e o Ocarina não decide (PC AMD, 2026-12-08) |
+| `EDEN_GPU_PIN_CORES=2`; `ReleaseNotes` com 65536 slots | PC AMD 2026-12-07: pin 2 piorou (OoT 53,3, FE 46,4 FPS); notas maiores cortam drains por colisão 92→9/s sem mudar o FPS (sobem esperas de fence) |
 | `EDEN_SPECULATIVE_HANDLES=1` no FE | Reduziu `Finish` mas manteve o quadro igual e dobrou a cauda; removido |
 | `list_draw_on_back` / `deliver` / `deliver-queries` no acquire | `list_draw_on_back` piorou 10 ms; `deliver*` sem ganho (38,5–40 ms); removidos |
 | `ring_shortcuts` (encurtar caminho por escrita de registrador) | 45,9 ms com e sem no Ocarina; o custo não está no caminho por entrada |
@@ -71,7 +73,6 @@ médias somadas e desserialização.
 | Reaproveitar draw inteiro do quadro anterior / cache de command lists | Tetos medidos: 0,0% dos draws e só 33,7% das palavras se repetem |
 | Tratar cópias adiantadas como desperdício geral | No FE sobram (1.601/s para 25 leituras), mas no Ocarina ganham −2,9 ms (`trap-early`) |
 | Medir `render_thread=on` com `EDEN_TEXTURE_TABLE_STATS=1` | Ativa `LendReason::Diagnostic` e força draws síncronos, invalidando a medida |
-| Usar `slots`/`signals`/`emit` como identificadores em headers alcançáveis do Qt | Quebra build Windows em `src/yuzu` (macros do Qt) |
 | `EDEN_EXACT_FLUSH_256=1` | 0 mismatches, mas ganho `< 1 ms` no FE e Ocarina (`0,0` e `<= 0,23 ms`); removido |
 | `compute_sides=split` + `posted_dispatch=on` (dispatch na thread de render) | Ocarina para de apresentar quadros após ~1:26 (`27d55981`, 2026-12-07); não medido |
 | Cortar barreiras de GPU no FE (WFI preguiçoso; teto sem barreira antes de dispatch) | WFI só 14% evitável; teto `EDEN_DISPATCH_BARRIER=off` 42,2/41,7 contra 42,0 FPS na mesma sessão: GPU (70% ocupada) não limita o FE |
