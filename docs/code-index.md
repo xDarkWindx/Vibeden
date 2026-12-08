@@ -35,6 +35,7 @@ o seu índice em `docs/README.md`.
 | Perfil de CPU do Visual Studio em JSON | `diagsession_json.py` | `tools/diagsession-json/` |
 | Quem espera quem numa captura ETL do kernel | `etl_ledger.py` | `tools/etl-ledger/` |
 | Build do MSVC aproximado na nuvem | `msvc-check/run.sh` | `tools/msvc-check/` |
+| Saber se uma mudança no JIT A64 (dynarmic x64) muda o resultado de código de jogo, ou aloca registrador depois de um salto já emitido | `jit_oracle.py` (diferencial contra o JIT de antes das otimizações, alocador instrumentado) | `tools/jit-oracle/` |
 | Compilação do frontend Qt (`src/yuzu`) na nuvem, o que o `msvc-check` pula | `qt-check/run.sh` | `tools/qt-check/` |
 | Portes de fork já levantados | a lista por item, com SHA | `docs/perf-ledger.md` 6 e 6.1; `docs/future-optimizations-plan.md` 9 |
 
@@ -462,6 +463,7 @@ Comandos e cobertura em `tools/README.md`.
 | Ferramenta | O que é | Arquivos |
 | --- | --- | --- |
 | `qt-library-harness` | Biblioteca Qt e Propriedades. | `tools/qt-library-harness/library.cpp`, `tools/qt-library-harness/properties.cpp`, `tools/qt-library-harness/theme.cpp`, `tools/qt-library-harness/validate_cli.cpp`, `tools/qt-library-harness/overlay.cpp`, `tools/qt-library-harness/status.cpp`, `tools/qt-library-harness/qt_lint.py`, `tools/qt-library-harness/run.sh` |
+| `jit-oracle` | Oráculo diferencial do JIT A64 (dynarmic x64): programas ARM64 aleatórios na árvore de trabalho contra uma revisão de referência, com alocador de registradores instrumentado (`jit_oracle.py --help`). | `tools/jit-oracle/jit_oracle.py`, `tools/jit-oracle/probe.cpp`, `tools/jit-oracle/stubs.cpp` |
 | `qt-check` | g++ `-fsyntax-only` of the Qt frontend (`src/yuzu`), which `msvc-check` skips (`qt-check/README.md`). | `tools/qt-check/run.sh` |
 | `metadata-scraper-harness` | Buscador de metadados (8.24) sobre respostas gravadas: núcleo e comando, sem rede; mutantes por nome. | `tools/metadata-scraper-harness/cases.cpp`, `tools/metadata-scraper-harness/mutants.py`, `tools/metadata-scraper-harness/run.sh` |
 | `theme-manifest-harness` | Leitor, resolução de variantes/larguras e descoberta de pacotes de tema sem Qt; schema com `description`/`examples` em todo campo e os três exemplos de `THEMES.md` lidos pelo leitor real. | `tools/theme-manifest-harness/manifest.cpp`, `tools/theme-manifest-harness/run.sh`, `tools/theme-manifest-harness/schema_check.py`, `tools/theme-manifest-harness/path_lint.py` |

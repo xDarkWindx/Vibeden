@@ -101,6 +101,12 @@ Se o ambiente real (Windows/MSVC/jogo) estiver disponível, prefira validação 
 - **Frontend Qt (`src/yuzu/`):** `sh tools/qt-check/run.sh <base>` (`--all` ao mudar header comum) → 0 `fail`.
 - **Shaders (`shader_recompiler/`):** `NATIVE_MESH_SIRIT=<sirit v1.0.5> sh tools/native-shader-harness/fingerprint.sh check`
   (`write` ao atualizar `RECORD_REVISION`/`TRANSLATION_REVISION` ou `docs/dumps/shaders.zip`).
+- **JIT A64 (`src/dynarmic/`):** `python3 -I tools/jit-oracle/jit_oracle.py` a cada mudança no JIT, antes do push
+  (`--help`: cobertura e opções). Compara a árvore de trabalho com o JIT de antes das otimizações em programas ARM64
+  aleatórios (tudo ligado, padrão, tudo desligado, chaves sorteadas) e roda um alocador instrumentado (despejo
+  forçado, pool do tamanho do Windows, alocação depois de salto emitido). Exigir `RESULT: no difference found`
+  (saída 0). Não cobre os registradores fixados (só Windows) nem FPSR; 1º build ~3 min em 4 núcleos, depois
+  incremental (segundos).
 - **Guardas rápidos de repo:**
   - `python3 -I tools/docs-check/docs_check.py --check` e `--commits <base>..<head>`
   - `python3 -I tools/code-index/code_index.py --check` (`--skeleton` imprime linhas faltantes)
@@ -123,6 +129,7 @@ Se o ambiente real (Windows/MSVC/jogo) estiver disponível, prefira validação 
 | Shaders nativos / IR / mesh / HMMA | `native-shader-harness` (`run.sh`, `ir_suite.sh`, `fingerprint.sh`), `native-mesh-harness`, `mesh-state-harness`, `native-hmma-harness`, `native-interpolation-harness` | `ir_suite.sh` com filtro Catch2; SIGSEGV não conta como verde |
 | Caminho quente (`PageFilteredRangeSet`, `FrontMethodClass`, `TIC`) | `cq-harness/run.sh`, `mutants.py` | — |
 | Relógio / overlay / `ThreadBudget` | `wall-clock-harness`, `overlay-figures-harness`, `gpu-timestamp-harness`, `pipeline-key-harness` | — |
+| JIT A64 (`src/dynarmic/`, backend x64) | `jit-oracle/jit_oracle.py` | Diferencial contra `01eafaa`; `--minutes N`, `--ref <rev>`; lê contagem de programas e a tabela por modo |
 | Áudio / vídeo / kernel / misc | `nx2-audio-harness`, `audio-sink-harness`, `hwacod-harness`, `native-av1-harness`, `native-video-name-harness`, `address-arbiter-harness`, `sparse-vector-harness`, `qmd-harness`, `gpu-contract-harness` | — |
 | Temas Qt / scraper | `theme-manifest-harness/run.sh`, `qt-library-harness/run.sh`, `metadata-scraper-harness/run.sh` | `schema_check.py` lê `docs/config/theme-v1.schema.json` |
 

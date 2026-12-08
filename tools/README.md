@@ -8,8 +8,8 @@ Tools for Eden and Vibeden. Keep shell scripts POSIX compliant (`#!/bin/sh -e`) 
 O guia unificado de ferramentas do Vibeden está em **[docs/tools.md](../docs/tools.md)**:
 - Windows: build, deploy, execução, perfis e testes (`tools/windows/vibeden.ps1`, [windows/README.md](./windows/README.md)).
 - Medição e diagnóstico: `tools/perf-report/`, `tools/diagsession-json/`, `tools/etl-ledger/`, `tools/debug-server/`.
-- Verificação na nuvem: `tools/msvc-check/`, `tools/qt-check/`, `tools/native-shader-harness/fingerprint.sh` e tabela
-  de harnesses (`tools/*-harness/`).
+- Verificação na nuvem: `tools/msvc-check/`, `tools/qt-check/`, `tools/native-shader-harness/fingerprint.sh`,
+  `tools/jit-oracle/` (mudanças no JIT) e tabela de harnesses (`tools/*-harness/`).
 - Guardas do repositório: `tools/docs-check/`, `tools/code-index/`, `tools/logs-index/`, `tools/stats-sites/`,
   `tools/host-profile/`, `tools/dumps/`.
 
