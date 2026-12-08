@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // EDEN_JIT_OFF (boot): a comma list of JIT optimizations to turn off, to bisect a miscompile in one
-// build (Ocarina's 2002-6005 panic after Continue, 2026-12-08). Unset or empty: the default list,
-// "xmmfastmem" (PC AMD 2026-12-08: off loads Ocarina, memdisp or directpin off do not; the defect in
-// it is not found yet). "none" turns nothing off; "all" turns every listed one off. Names: superblock, irfold, bitfield, memdisp, leascale, xmmhints, fusecb,
+// build. Unset, empty, or "none": all on (default). "all" turns every listed one off. Names: superblock, irfold, bitfield, memdisp, leascale, xmmhints, fusecb,
 // fpflags, fpucomis, termregs, selfloop, directpin, regmove, xmmfastmem, addlea, inlinersb,
 // upperzero (and its two consumers alone: uzstore, uzalias). An unknown name is logged as an error and ignored (nothing else turns off).
 // Off means the code path before the optimization (the commits c502c8d, f334540); what stays on
@@ -56,7 +54,7 @@ inline constexpr std::string_view names[] = {
 static_assert(std::size(names) == static_cast<size_t>(JitOpt::Count));
 
 /// What stays off when EDEN_JIT_OFF is unset: optimizations with a reproduced defect still open.
-inline constexpr const char* kDefaultOff = "xmmfastmem";
+inline constexpr const char* kDefaultOff = "";
 
 inline unsigned Parse() {
     const char* text = std::getenv("EDEN_JIT_OFF");
