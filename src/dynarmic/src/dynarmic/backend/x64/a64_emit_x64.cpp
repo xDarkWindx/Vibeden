@@ -699,6 +699,9 @@ A64EmitX64::A64EmitX64(BlockOfCode& code, A64::UserConfig conf, A64::Jit* jit_in
     }
     pin_verify = code.Pins().verify;
     pin_shadow = code.Pins().shadow;  // FRITCHII_JIT_VERIFY=2
+    if (pin_verify || conf.very_verbose_debugging_output || EnvSwitch("FRITCHII_JIT_VERIFY") != 0) {
+        code.SetOpenBranchGuard(true);
+    }
     if (pin_shadow) {
         for (const PinnedRegister& pin : code.Pins().regs) {
             pin_shadow_offset[size_t(pin.poison & 31)] = pin.shadow_offset;  // low half = register
@@ -1534,6 +1537,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
 #undef A64OPC
     };
 
+    code.ResetInstBranchGuard();
     for (auto& inst : block.instructions) {
         auto const opcode = inst.GetOpcode();
         ctx.host_flags_set_here = false;
@@ -1580,6 +1584,7 @@ a64_branch:
         (this->*a64_handlers[size_t(opcode) - std::size(opcode_handlers)])(ctx, &inst);
 finish_this_inst:
         ctx.reg_alloc.EndOfAllocScope();
+        code.ResetInstBranchGuard();
         // Fritchii (FRITCHII_JIT_FLAG_BRANCH): an instruction that neither recorded the flags it
         // left nor is known to leave them alone ends what the record says.
         if (track_host_flags && !ctx.host_flags_set_here && !PreservesHostFlags(inst, has_sse41)) {
