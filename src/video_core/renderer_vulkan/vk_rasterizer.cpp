@@ -1953,14 +1953,10 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     if (Core::Policy::Session().render_thread == Core::Policy::RenderThread::On) {
         const RT::Mode mode = RT::Mode::On;
         RT::stats.mode.store(static_cast<u8>(mode), std::memory_order_relaxed);
-        // E4 (render_thread=on): the reference keeps its one follower off on AMD's proprietary driver after a device
-        // loss; so does this one, said here (no per-game test: a driver).
-        const bool amd_proprietary = device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY;
-        if (amd_proprietary) {
-            RT::stats.mode.store(static_cast<u8>(RT::Mode::Off), std::memory_order_relaxed);
-            LOG_ERROR(Render_Vulkan, "[RenderThread] render_thread=on refused on AMD's proprietary driver (device losses in "
-                                     "the reference): draws run on the thread that prepares them (off)");
-        } else {
+        // E4 (render_thread=on): the reference kept its one follower off on AMD's proprietary driver after device losses.
+        // PC AMD: those losses were draws with no vertex buffer bound after a render thread submission (a vertex fetch from
+        // an unbound binding faults there); Scheduler::NoteVertexBind records the binds again, so no driver is refused.
+        {
             // docs/back-thread-split-plan.md 3.38: the clock with the statistics on (E's sleeps, the counts of the basic
             // line); a stamp per packet only from the medium level of perf.
             render_thread = std::make_unique<RT::Channel<>>(
