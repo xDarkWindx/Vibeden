@@ -746,7 +746,11 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                     code.lea(code.ABI_PARAM5, code.ptr[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_fpsr_exc]);
                     code.CallFunction(fallback_fn);
 #endif
-                    code.movq(result, code.ABI_RETURN);
+                    if constexpr (fsize == 32) {
+                        code.movd(result, code.ABI_RETURN.cvt32());
+                    } else {
+                        code.movq(result, code.ABI_RETURN);
+                    }
                     ABI_PopCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));
                     code.add(rsp, 8);
                     code.jmp(*end);

@@ -233,6 +233,8 @@ void EmitX64::EmitGetNZFromOp(EmitContext& ctx, IR::Inst* inst) {
 void EmitX64::EmitGetNZCVFromOp(EmitContext& ctx, IR::Inst* inst) {
     if (ctx.reg_alloc.IsValueLive(inst)) {
         ctx.reg_alloc.RegisterPseudoOperation(inst);
+        // No code emitted when the parent op already materialized this pseudo-op; host flags stay intact.
+        ctx.host_flags_set_here = true;
         return;
     }
 
