@@ -65,7 +65,7 @@ médias somadas e desserialização.
 | Consolidar `buffer_cache.mutex` em 1 trava em `TryPostDraw` (`E2-1`) / `E2-3` | Subiu espera de `OnCPUWrite` nos dois jogos (Ocarina 110→148, FE 800→934 ms/s); removidos |
 | `EDEN_UNIFORM_POOL_HASH=1` | Ganho < 1 ms no FE e Ocarina (`9f3f80ea`); removido |
 | LTCG no tree inteiro ou no `core`; `/Ob3` (tree ou `video_core`) | MSVC 14.52 quebra no link (`C1001`): LTCG só no `video_core` (`71414012`); `/Ob3` sem ganho no FE e o Ocarina não decide (PC AMD, 2026-12-08) |
-| Core 0 do guest num núcleo físico só dele; escrita da CPU manter a proteção (como `WrittenTracked`); `EDEN_MID_FLUSH_DRAWS` 64/128 | PC AMD 2026-12-08: FE 49,4 (SMT não limita); sem estado *quiet* cada escrita seguinte pega a trava (FE 6 FPS); OoT igual à base (59,2–59,5) |
+| Core 0 do guest num núcleo físico só dele; escrita da CPU manter a proteção (como `WrittenTracked`); `EDEN_MID_FLUSH_DRAWS` 64/128; `EDEN_JIT_INDIRECT_CACHE=3`; tirar a referência do alpha test da chave do pipeline (o FE a anima: ~30 pipelines novos/partida) | PC AMD 2026-12-08: FE 49,4 (SMT não limita); sem estado *quiet* cada escrita seguinte pega a trava (FE 6 FPS); OoT igual à base (59,2–59,5); `=3` +0,6 FPS em 4×2 rodadas (< 1 ms); teto do alpha sem mudar a cauda do FE (a cauda é a chegada na praça) |
 | `EDEN_GPU_PIN_CORES=2`; `ReleaseNotes` com 65536 slots | PC AMD 2026-12-07: pin 2 piorou (OoT 53,3, FE 46,4 FPS); notas maiores cortam drains por colisão 92→9/s sem mudar o FPS (sobem esperas de fence) |
 | `EDEN_SPECULATIVE_HANDLES=1` no FE | Reduziu `Finish` mas manteve o quadro igual e dobrou a cauda; removido |
 | `list_draw_on_back` / `deliver` / `deliver-queries` no acquire | `list_draw_on_back` piorou 10 ms; `deliver*` sem ganho (38,5–40 ms); removidos |
