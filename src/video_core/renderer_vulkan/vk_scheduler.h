@@ -7,6 +7,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -319,6 +320,24 @@ public:
     /// SB3 rule 4: the render thread submits inside a packet (a Flush) and publishes no cap; counted by reason. Returns the
     /// tick it submitted.
     u64 SubmitInPacket(VideoCommon::SubmitInPacket::Reason reason);
+    /// Recording thread: a vertex buffer bind recorded into the current command buffer (`ext`: with size and stride,
+    /// vkCmdBindVertexBuffers2EXT). render_thread=on: every submission records these binds again in the next command buffer
+    /// (SubmitExecution). The back stages a bind only for a slot its own dirty flags mark, and a submission of the render
+    /// thread dirties the render thread's view, not the back's: without this the back's later draws found nothing bound
+    /// (PC AMD: a vertex fetch from an unbound buffer, device lost). The rasterizer's TickFrame, with the render thread
+    /// caught up, marks the back's vertex buffers dirty and calls ForgetVertexBinds, so a bind kept here is at most a frame
+    /// old and its buffer outlives it (the buffer cache destroys a deleted buffer TICKS_TO_DESTROY frames later).
+    void NoteVertexBind(u32 index, VkBuffer buffer, u64 offset, u64 size, u64 stride, bool ext) noexcept {
+        if (index >= VERTEX_BIND_SLOTS) [[unlikely]] {
+            return;
+        }
+        vertex_binds.slots[index] = VertexBindShadow::Slot{buffer, offset, size, stride, ext};
+        vertex_binds.mask |= 1u << index;
+    }
+    void ForgetVertexBinds() noexcept {
+        vertex_binds.mask = 0;
+    }
+    static constexpr u32 VERTEX_BIND_SLOTS = 32;
     /// SB3 rule 5: the open tick as a recording tick, read by the thread that records, when it records.
     [[nodiscard]] VideoCommon::SubmitInPacket::TickRecord RecordingTick() const noexcept {
         return VideoCommon::SubmitInPacket::TickRecord::Recorded(CurrentTick());
@@ -550,6 +569,21 @@ private:
         VideoCommon::DrawShortcuts::RescalePush rescale_push;
     };
 
+    /// The vertex buffer binds in effect in the current command buffer, recording thread (NoteVertexBind).
+    struct VertexBindShadow {
+        struct Slot {
+            VkBuffer buffer;
+            u64 offset;
+            u64 size;
+            u64 stride;
+            bool ext;
+        };
+        std::array<Slot, VERTEX_BIND_SLOTS> slots;
+        u32 mask = 0;
+    };
+
+    void RecordVertexBindsAgain(const VertexBindShadow& binds);
+
     struct DeferredClear {
         const Framebuffer* framebuffer = nullptr;
         u32 color_clear_mask = 0;
@@ -657,6 +691,8 @@ private:
     static void NoteSchedulerShared(const char* what);
 
     WorkerShadow worker_shadow;
+    VertexBindShadow vertex_binds{};
+    std::atomic<u64> vertex_bind_replays{0}; ///< render_thread=on submissions that recorded the vertex binds again
 
     /// V3.1 item 1: commands recorded (RecordWithUploadBuffer), and record_serial at the last
     /// Flush or Finish. Recording-thread state, not atomic: Record, Flush and Finish already run

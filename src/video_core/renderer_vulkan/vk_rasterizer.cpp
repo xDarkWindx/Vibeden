@@ -8865,6 +8865,14 @@ void RasterizerVulkan::FlushCommandsBatched() {
 
 void RasterizerVulkan::TickFrame() {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Submit);
+    if (render_thread && maxwell3d != nullptr) {
+        // render_thread=on, R caught up (Scheduler::NoteVertexBind): the back binds every vertex buffer again at its next
+        // draw, so the binds the scheduler records again after a submission never name a buffer older than this frame.
+        for (u32 index = 0; index < VideoCommon::NUM_VERTEX_BUFFERS; ++index) {
+            maxwell3d->dirty.flags[VideoCommon::Dirty::VertexBuffer0 + index] = true;
+        }
+        scheduler.ForgetVertexBinds();
+    }
     VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.frame, 1);
     draw_counter = 0;
     guest_descriptor_queue.TickFrame();

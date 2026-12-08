@@ -795,6 +795,10 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
     VideoCommon::LotCensus::NoteSubmission(); // EDEN_LOT_CENSUS (SB1): the render thread's submissions, by site
     EndPendingOperations();
     InvalidateState();
+    // render_thread=on: the vertex buffer binds in effect go again into the next command buffer (below, NoteVertexBind).
+    const bool rebind_vertex = capped_ticks != nullptr && vertex_binds.mask != 0;
+    const VertexBindShadow binds = rebind_vertex ? vertex_binds : VertexBindShadow{};
+    vertex_binds.mask = 0;
 
     const u64 signal_value = master_semaphore->NextTick();
     const u64 recorded = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;
@@ -862,7 +866,37 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
     });
     chunk->MarkSubmit();
     DispatchWork();
+    if (rebind_vertex) [[unlikely]] {
+        RecordVertexBindsAgain(binds);
+    }
     return signal_value;
+}
+
+void Scheduler::RecordVertexBindsAgain(const VertexBindShadow& binds) {
+    vertex_binds = binds;
+    Record([binds](vk::CommandBuffer cmdbuf) {
+        u32 scan = binds.mask;
+        while (scan != 0) {
+            const u32 index = static_cast<u32>(std::countr_zero(scan));
+            scan &= scan - 1;
+            const VertexBindShadow::Slot& slot = binds.slots[index];
+            if (slot.ext) {
+                const VkDeviceSize offset = slot.offset;
+                const VkDeviceSize size = slot.size;
+                const VkDeviceSize stride = slot.stride;
+                cmdbuf.BindVertexBuffers2EXT(index, 1, &slot.buffer, &offset, &size, &stride);
+            } else {
+                cmdbuf.BindVertexBuffer(index, slot.buffer, slot.offset);
+            }
+        }
+    });
+    const u64 count = vertex_bind_replays.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (count == 1 || std::has_single_bit(count)) {
+        LOG_INFO(Render_Vulkan,
+                 "[RenderThread] a submission recorded {} vertex buffer binds again in the next command buffer ({} such "
+                 "submissions so far)",
+                 std::popcount(binds.mask), count);
+    }
 }
 
 void Scheduler::AllocateNewContext() {

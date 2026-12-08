@@ -387,11 +387,17 @@ struct BufferCacheRuntime::CommandExecutor {
         });
     }
     void VertexBuffer(u32 index, u64 handle, u32 offset) {
+        scheduler.NoteVertexBind(index, FromHandle(handle), offset, 0, 0, false);
         scheduler.Record([index, buffer = FromHandle(handle), offset](vk::CommandBuffer cmdbuf) {
             cmdbuf.BindVertexBuffer(index, buffer, offset);
         });
     }
     void VertexBufferExt(u32 index, u64 handle, u32 offset, u32 size, u32 stride) {
+        {
+            const VkBuffer buffer = FromHandle(handle);
+            scheduler.NoteVertexBind(index, buffer, buffer != VK_NULL_HANDLE ? offset : 0,
+                                     buffer != VK_NULL_HANDLE ? size : VK_WHOLE_SIZE, stride, true);
+        }
         scheduler.Record([index, buffer = FromHandle(handle), offset, size, stride](vk::CommandBuffer cmdbuf) {
             const VkDeviceSize vk_offset = buffer != VK_NULL_HANDLE ? offset : 0;
             const VkDeviceSize vk_size = buffer != VK_NULL_HANDLE ? size : VK_WHOLE_SIZE;
@@ -412,12 +418,19 @@ struct BufferCacheRuntime::CommandExecutor {
         return Words(words.begin(), words.end());
     }
     void VertexBuffers(u32 first, std::span<const u64> buffers, std::span<const u64> offsets) {
+        for (size_t i = 0; i < buffers.size(); ++i) {
+            scheduler.NoteVertexBind(first + static_cast<u32>(i), FromHandle(buffers[i]), offsets[i], 0, 0, false);
+        }
         scheduler.Record([first, buffers_ = ToHandles(buffers), offsets_ = ToWords(offsets)](vk::CommandBuffer cmdbuf) {
             cmdbuf.BindVertexBuffers(first, static_cast<u32>(buffers_.size()), buffers_.data(), offsets_.data());
         });
     }
     void VertexBuffersExt(u32 first, std::span<const u64> buffers, std::span<const u64> offsets, std::span<const u64> sizes,
                           std::span<const u64> strides) {
+        for (size_t i = 0; i < buffers.size(); ++i) {
+            scheduler.NoteVertexBind(first + static_cast<u32>(i), FromHandle(buffers[i]), offsets[i], sizes[i], strides[i],
+                                     true);
+        }
         scheduler.Record([first, buffers_ = ToHandles(buffers), offsets_ = ToWords(offsets), sizes_ = ToWords(sizes),
                           strides_ = ToWords(strides)](vk::CommandBuffer cmdbuf) {
             cmdbuf.BindVertexBuffers2EXT(first, static_cast<u32>(buffers_.size()), buffers_.data(), offsets_.data(),
