@@ -25,12 +25,18 @@ bool TranslatorVisitor::SBFM(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, 
 
     const size_t datasize = sf ? 64 : 32;
     const auto src = X(datasize, Rn);
+    const u64 full_mask = sf ? ~u64(0) : u64(0xFFFF'FFFFu);
+    const u64 bot_mask = (masks->wmask & masks->tmask) & full_mask;
 
-    auto bot = ir.And(ir.RotateRight(src, ir.Imm8(R)), I(datasize, masks->wmask));
+    IR::U32U64 bot;
+    if (R == 0) {
+        bot = ir.And(src, I(datasize, bot_mask));
+    } else {
+        bot = ir.And(ir.RotateRight(src, ir.Imm8(R)), I(datasize, bot_mask));
+    }
     auto top = ir.ReplicateBit(src, S);
 
     top = ir.And(top, I(datasize, ~masks->tmask));
-    bot = ir.And(bot, I(datasize, masks->tmask));
 
     X(datasize, Rd, ir.Or(top, bot));
     return true;
@@ -54,10 +60,27 @@ bool TranslatorVisitor::BFM(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, R
     const size_t datasize = sf ? 64 : 32;
     const auto dst = X(datasize, Rd);
     const auto src = X(datasize, Rn);
+    const u64 full_mask = sf ? ~u64(0) : u64(0xFFFF'FFFFu);
+    // Exact Boolean identity: (dst & ~tmask) | (((dst & ~wmask) | (ror(src, R) & wmask)) & tmask)
+    // == (dst & ~(wmask & tmask)) | (ror(src, R) & (wmask & tmask)).
+    const u64 insert_mask = (masks->wmask & masks->tmask) & full_mask;
 
-    const auto bot = ir.Or(ir.And(dst, I(datasize, ~masks->wmask)), ir.And(ir.RotateRight(src, ir.Imm8(R)), I(datasize, masks->wmask)));
+    IR::U32U64 ins_part;
+    if (R == 0) {
+        ins_part = ir.And(src, I(datasize, insert_mask));
+    } else if (insert_mask == ((full_mask << (datasize - R)) & full_mask)) {
+        // Upper-bits BFI (e.g. BFI Xd, Xn, #32, #32): ror(src, R) & top_mask == shl(src, datasize - R).
+        ins_part = ir.LogicalShiftLeft(src, ir.Imm8(u8(datasize - R)));
+    } else if (insert_mask == (full_mask >> R)) {
+        ins_part = ir.LogicalShiftRight(src, ir.Imm8(R));
+    } else if ((insert_mask >> (datasize - R)) == 0) {
+        ins_part = ir.And(ir.LogicalShiftRight(src, ir.Imm8(R)), I(datasize, insert_mask));
+    } else {
+        ins_part = ir.And(ir.RotateRight(src, ir.Imm8(R)), I(datasize, insert_mask));
+    }
 
-    X(datasize, Rd, ir.Or(ir.And(dst, I(datasize, ~masks->tmask)), ir.And(bot, I(datasize, masks->tmask))));
+    const auto dst_part = ir.And(dst, I(datasize, (~insert_mask) & full_mask));
+    X(datasize, Rd, ir.Or(dst_part, ins_part));
     return true;
 }
 
@@ -78,9 +101,23 @@ bool TranslatorVisitor::UBFM(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, 
 
     const size_t datasize = sf ? 64 : 32;
     const auto src = X(datasize, Rn);
-    const auto bot = ir.And(ir.RotateRight(src, ir.Imm8(R)), I(datasize, masks->wmask));
+    const u64 full_mask = sf ? ~u64(0) : u64(0xFFFF'FFFFu);
+    const u64 mask = (masks->wmask & masks->tmask) & full_mask;
 
-    X(datasize, Rd, ir.And(bot, I(datasize, masks->tmask)));
+    IR::U32U64 result;
+    if (R == 0) {
+        result = ir.And(src, I(datasize, mask));
+    } else if (mask == ((full_mask << (datasize - R)) & full_mask)) {
+        result = ir.LogicalShiftLeft(src, ir.Imm8(u8(datasize - R)));
+    } else if (mask == (full_mask >> R)) {
+        result = ir.LogicalShiftRight(src, ir.Imm8(R));
+    } else if ((mask >> (datasize - R)) == 0) {
+        result = ir.And(ir.LogicalShiftRight(src, ir.Imm8(R)), I(datasize, mask));
+    } else {
+        result = ir.And(ir.RotateRight(src, ir.Imm8(R)), I(datasize, mask));
+    }
+
+    X(datasize, Rd, result);
     return true;
 }
 
