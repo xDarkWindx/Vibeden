@@ -325,6 +325,15 @@ Xbyak::Label EmitX64::EmitCond(IR::Cond cond) {
     return pass;
 }
 
+Xbyak::Label EmitX64::EmitCondFromEax(IR::Cond cond) {
+    Xbyak::Label pass;
+
+    code.LoadRequiredFlagsForCondFromRax(cond);
+
+    EmitCondJump(cond, pass);
+    return pass;
+}
+
 // Fritchii: FRITCHII_JIT_FLAG_BRANCH. The stored NZCV is the lahf + seto snapshot of these host
 // flags (AH = SF ZF - AF - PF 1 CF, AL = OF), so EmitCond's reload (sahf restores SF, ZF, CF from
 // that AH; cmp al, 0x81 restores OF from that AL) would give them back unchanged. Only the cmc it
@@ -335,6 +344,71 @@ Xbyak::Label EmitX64::EmitCondFromHostFlags(IR::Cond cond) {
         code.cmc();
     }
     EmitCondJump(cond, pass);
+    return pass;
+}
+
+Xbyak::Label EmitX64::EmitCondFromUcomisFlags(IR::Cond cond) {
+    // Exact ARM FP condition mapping directly on x86 ucomis/comis (ZF, PF, CF) flags, including NaN:
+    //   GT: ZF=0,PF=0,CF=0 -> NZCV=0010    LT: ZF=0,PF=0,CF=1 -> NZCV=1000
+    //   EQ: ZF=1,PF=0,CF=0 -> NZCV=0110    UN: ZF=1,PF=1,CF=1 -> NZCV=0011
+    Xbyak::Label pass;
+    switch (cond) {
+    case IR::Cond::GT:
+        code.ja(pass);
+        break;
+    case IR::Cond::LE:
+        code.jbe(pass);
+        break;
+    case IR::Cond::GE:
+        code.jae(pass);
+        break;
+    case IR::Cond::LT:
+        code.jb(pass);
+        break;
+    case IR::Cond::VS:
+        code.jp(pass);
+        break;
+    case IR::Cond::VC:
+        code.jnp(pass);
+        break;
+    case IR::Cond::NE:
+        code.jp(pass);
+        code.jne(pass);
+        break;
+    case IR::Cond::EQ: {
+        Xbyak::Label fail;
+        code.jp(fail);
+        code.je(pass);
+        code.L(fail);
+        break;
+    }
+    case IR::Cond::PL:
+    case IR::Cond::CS:
+        code.jp(pass);
+        code.jae(pass);
+        break;
+    case IR::Cond::MI:
+    case IR::Cond::CC: {
+        Xbyak::Label fail;
+        code.jp(fail);
+        code.jb(pass);
+        code.L(fail);
+        break;
+    }
+    case IR::Cond::HI:
+        code.jp(pass);
+        code.ja(pass);
+        break;
+    case IR::Cond::LS: {
+        Xbyak::Label fail;
+        code.jp(fail);
+        code.jbe(pass);
+        code.L(fail);
+        break;
+    }
+    default:
+        UNREACHABLE();
+    }
     return pass;
 }
 

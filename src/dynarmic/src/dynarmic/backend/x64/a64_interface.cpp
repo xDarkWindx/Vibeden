@@ -54,9 +54,7 @@ static RunCodeCallbacks GenRunCodeCallbacks(A64::UserCallbacks* cb, CodePtr (*Lo
 
 static std::function<void(BlockOfCode&)> GenRCP(const A64::UserConfig& conf) {
     return [conf](BlockOfCode& code) {
-        if (conf.page_table) {
-            code.mov(code.r14, std::bit_cast<u64>(conf.page_table));
-        }
+        // page_table is read through CoreRef::PageTable on the rare non-fastmem path, freeing r14.
         if (conf.fastmem_pointer) {
             code.mov(code.r13, *conf.fastmem_pointer);
         }
@@ -205,7 +203,7 @@ public:
         p.record.far_size = u32(far_size);
         p.record.sequence = sequence;
         const u64 end_pc = A64::LocationDescriptor{block.EndLocation()}.PC();
-        const u64 count = end_pc > pc ? (end_pc - pc) / 4 : 0;
+        const u64 count = (end_pc > pc && (end_pc - pc) <= 4096) ? (end_pc - pc) / 4 : 0;
         p.words.reserve(size_t(count));
         for (u64 i = 0; i < count; ++i) {
             p.words.push_back(get_code(pc + i * 4).value_or(0));
@@ -357,6 +355,7 @@ struct CodeEngine {
     A64EmitX64 emitter;
     Optimization::PolyfillOptions polyfill_options;
     IR::Block ir_block{LocationDescriptor(0, FP::FPCR(0), false)};
+    std::vector<std::pair<u64, u64>> block_code_ranges;
     const void* creator;  ///< the JIT that made it (its dispatch table is the emitter's)
     const UserConfig creator_conf;
     /// Shared mode: the JITs that run this cache, by core (halted for a whole-cache clear).
@@ -491,6 +490,7 @@ public:
         , emitter(engine->emitter)
         , polyfill_options(engine->polyfill_options)
         , ir_block(engine->ir_block)
+        , block_code_ranges(engine->block_code_ranges)
         , shared(engine->shared_code.get())
         , shared_verify(shared != nullptr && A64EmitX64::SharedMode() == 2)
     {
@@ -856,7 +856,8 @@ private:
                            {.define_unpredictable_behaviour = conf.define_unpredictable_behaviour,
                             .wall_clock_cntpct = conf.wall_clock_cntpct,
                             .enable_pauth_returns = conf.enable_pauth_returns,
-                            .address_space_bits = conf.page_table_address_space_bits});
+                            .address_space_bits = conf.page_table_address_space_bits,
+                            .code_ranges = &block_code_ranges});
             Optimization::Optimize(ir_block, conf, polyfill_options);
         } catch (const std::exception& error) {
             LOG_CRITICAL(Core_ARM, "JIT translate of {:#x} (core {}) threw: {}",
@@ -869,7 +870,7 @@ private:
         if (shared != nullptr) {
             shared->compiled.fetch_add(1, std::memory_order_relaxed);
         }
-        const auto bdesc = emitter.Emit(ir_block);
+        const auto bdesc = emitter.Emit(ir_block, false, &block_code_ranges);
         if (code_dump.Active()) [[unlikely]] {
             code_dump.Record(ir_block, bdesc.entrypoint, bdesc.size, emitter.last_far_entry,
                              emitter.last_far_size, false, get_code);
@@ -904,7 +905,8 @@ private:
                                {.define_unpredictable_behaviour = conf.define_unpredictable_behaviour,
                                 .wall_clock_cntpct = conf.wall_clock_cntpct,
                                 .enable_pauth_returns = conf.enable_pauth_returns,
-                                .address_space_bits = conf.page_table_address_space_bits});
+                                .address_space_bits = conf.page_table_address_space_bits,
+                                .code_ranges = &block_code_ranges});
                 Optimization::Optimize(ir_block, conf, polyfill_options);
             } catch (const std::exception& error) {
                 LOG_CRITICAL(Core_ARM, "JIT translate of chained {:#x} (core {}) threw: {}",
@@ -917,7 +919,7 @@ private:
             if (shared != nullptr) {
                 shared->compiled.fetch_add(1, std::memory_order_relaxed);
             }
-            const auto bdesc = emitter.Emit(ir_block, true);
+            const auto bdesc = emitter.Emit(ir_block, true, &block_code_ranges);
             if (code_dump.Active()) [[unlikely]] {
                 code_dump.Record(ir_block, bdesc.entrypoint, bdesc.size, emitter.last_far_entry,
                                  emitter.last_far_size, true, get_code);
@@ -1471,6 +1473,7 @@ private:
     A64EmitX64& emitter;
     Optimization::PolyfillOptions& polyfill_options;
     IR::Block& ir_block;
+    std::vector<std::pair<u64, u64>>& block_code_ranges;
     SharedCode* const shared;
     const bool shared_verify;  ///< FRITCHII_JIT_SHARED=2
     CodeDump code_dump{conf, block_of_code}; // after the code: written out before it goes

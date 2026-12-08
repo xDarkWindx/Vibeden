@@ -185,7 +185,7 @@ bool Argument::IsInMemory(RegAlloc& reg_alloc) const noexcept {
     return HostLocIsSpill(*reg_alloc.ValueLocation(value.GetInst()));
 }
 
-void RegAlloc::Reset(std::bitset<32> new_gpr_order, std::bitset<32> new_xmm_order) noexcept {
+void RegAlloc::Reset(std::bitset<32> new_gpr_order, std::bitset<32> new_xmm_order, std::bitset<32> new_pinned_gprs) noexcept {
     u32 regs = touched_regs;
     touched_regs = 0;
     while (regs) {
@@ -195,6 +195,7 @@ void RegAlloc::Reset(std::bitset<32> new_gpr_order, std::bitset<32> new_xmm_orde
     }
     gpr_order = new_gpr_order;
     xmm_order = new_xmm_order;
+    pinned_gprs = new_pinned_gprs;
     reserved_stack_space = 0;
     dirty_lo = 0;
     dirty_hi = 0;
@@ -267,6 +268,22 @@ void RegAlloc::DefineValue(BlockOfCode& code, IR::Inst* inst, Argument& arg) noe
     DefineValueImpl(code, inst, arg.value);
 }
 
+void RegAlloc::DefinePinnedValue(IR::Inst* inst, const Xbyak::Reg64& reg) noexcept {
+    const auto hostloc = static_cast<HostLoc>(reg.getIdx() + size_t(HostLoc::RAX));
+    DEBUG_ASSERT(pinned_gprs.test(size_t(hostloc)));
+    DEBUG_ASSERT(!ValueLocation(inst) && "inst has already been defined");
+    LocInfo(hostloc).AddValue(hostloc, inst);
+    MarkDirty(hostloc);
+    SetOccupied(hostloc, true);
+}
+
+void RegAlloc::PreparePinnedWrite(BlockOfCode& code, const Xbyak::Reg64& reg) noexcept {
+    const auto hostloc = static_cast<HostLoc>(reg.getIdx() + size_t(HostLoc::RAX));
+    if (!LocInfo(hostloc).IsEmpty() && LocInfo(hostloc).HasFutureUses()) {
+        MoveOutOfTheWay(code, hostloc);
+    }
+}
+
 void RegAlloc::Release(const Xbyak::Reg& reg) noexcept {
     ASSERT(reg.getKind() == Xbyak::Operand::XMM || reg.getKind() == Xbyak::Operand::REG);
     const auto hostloc = static_cast<HostLoc>(reg.getIdx() + static_cast<size_t>(reg.getKind() == Xbyak::Operand::XMM ? HostLoc::XMM0 : HostLoc::RAX));
@@ -282,13 +299,16 @@ HostLoc RegAlloc::UseImpl(BlockOfCode& code, IR::Value use_value, std::bitset<32
     auto const* use_inst = use_value.GetInst();
     HostLoc const current_location = *ValueLocation(use_inst);
 
-    if (HostLocIsRegister(current_location) && desired_locations.test(size_t(current_location))) {
+    if (HostLocIsRegister(current_location) &&
+        (desired_locations.test(size_t(current_location)) ||
+         (HostLocIsGPR(current_location) && pinned_gprs.test(size_t(current_location)) && desired_locations == gpr_order))) {
         LocInfo(current_location).ReadLock();
         MarkDirty(current_location);
         return current_location;
     }
 
-    if (LocInfo(current_location).IsLocked()) {
+    if (LocInfo(current_location).IsLocked() ||
+        (HostLocIsGPR(current_location) && pinned_gprs.test(size_t(current_location)))) {
         return UseScratchImpl(code, use_value, desired_locations);
     }
 
@@ -318,9 +338,26 @@ HostLoc RegAlloc::UseScratchImpl(BlockOfCode& code, IR::Value use_value, std::bi
     if (HostLocIsRegister(current_location) && desired_locations.test(size_t(current_location)) && !LocInfo(current_location).IsLocked()) {
         if (LocInfo(current_location).IsLastUse()) {
             LocInfo(current_location).is_set_last_use = true;
-        } else {
-            MoveOutOfTheWay(code, current_location);
+            LocInfo(current_location).WriteLock();
+            MarkDirty(current_location);
+            return current_location;
         }
+        // Not last use: prefer copying into an empty register in desired_locations instead of spilling current_location!
+        if (desired_locations.count() > 1) {
+            for (size_t i = 0; i < desired_locations.size(); ++i) {
+                const HostLoc cand = HostLoc(i);
+                if (desired_locations.test(i) && cand != current_location &&
+                    cand != HostLoc::RBP && !(cand >= HostLoc::R13 && cand <= HostLoc::R15) &&
+                    LocInfo(cand).IsEmpty()) {
+                    CopyToScratch(code, bit_width, cand, current_location);
+                    LocInfo(cand).WriteLock();
+                    MarkDirty(cand);
+                    touched_regs |= u32(1) << i;
+                    return cand;
+                }
+            }
+        }
+        MoveOutOfTheWay(code, current_location);
         LocInfo(current_location).WriteLock();
         MarkDirty(current_location);
         return current_location;
@@ -362,6 +399,12 @@ void RegAlloc::HostCall(
         return ret;
     }();
 
+    // Callers frequently call EndOfAllocScope() before HostCall() while still holding
+    // live unlocked registers (e.g. XMM result/arg regs in vector fallbacks or ABI_PARAM2/XMM1
+    // in memory_write_128), so HostCall must only spill to stack and never relocate into
+    // another register.
+    in_host_call = true;
+
     ScratchGpr(code, ABI_RETURN);
     if (result_def)
         DefineValueImpl(code, result_def, ABI_RETURN);
@@ -381,6 +424,15 @@ void RegAlloc::HostCall(
             MarkDirty(i);
         }
     }
+    // Evict any live values aliased onto pinned host registers that are needed after the call.
+    if (pinned_gprs.any()) {
+        for (size_t i = 0; i < 16; ++i) {
+            if (pinned_gprs.test(i) && !LocInfo(HostLoc(i)).IsEmpty() && LocInfo(HostLoc(i)).HasFutureUses()) {
+                MoveOutOfTheWay(code, HostLoc(i));
+            }
+        }
+    }
+    in_host_call = false;
     for (size_t i = 0; i < args.size(); i++) {
         if (args[i] && !args[i]->get().IsVoid()) {
             // LLVM puts the burden of zero-extension of 8 and 16 bit values on the caller instead of the callee
@@ -567,6 +619,18 @@ void RegAlloc::Exchange(BlockOfCode& code, HostLoc a, HostLoc b) noexcept {
 void RegAlloc::MoveOutOfTheWay(BlockOfCode& code, HostLoc reg) noexcept {
     ASSERT(!LocInfo(reg).IsLocked());
     if (!LocInfo(reg).IsEmpty()) {
+        if (!in_host_call && (HostLocIsGPR(reg) || HostLocIsXMM(reg))) {
+            const auto& order = HostLocIsGPR(reg) ? gpr_order : xmm_order;
+            for (size_t i = 0; i < order.size(); ++i) {
+                const HostLoc cand = HostLoc(i);
+                if (order.test(i) && cand != reg &&
+                    cand != HostLoc::RBP && !(cand >= HostLoc::R13 && cand <= HostLoc::R15) &&
+                    LocInfo(cand).IsEmpty()) {
+                    Move(code, cand, reg);
+                    return;
+                }
+            }
+        }
         SpillRegister(code, reg);
     }
 }

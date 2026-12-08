@@ -153,25 +153,115 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
         ctx.reg_alloc.ScratchGpr(code, HostLoc::RDX);
     }
 
+    const s32 disp = fastmem_marker ? ctx.GetFoldedMemDisp(inst) : 0;
+
+#ifdef AXX_HAS_XMM_FASTMEM
+    if constexpr (bitsize == 32 || bitsize == 64) {
+        if (!ordered && fastmem_marker && args[2].GetImmediateAccType() == IR::AccType::VEC) {
+            const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(code, args[1]);
+            const Xbyak::Xmm value = ctx.reg_alloc.ScratchXmm(code);
+            const auto wrapped_fn = read_xmm_fallbacks[std::make_tuple(bitsize, vaddr.getIdx(), value.getIdx())];
+            const int tmp_idx = (vaddr.getIdx() == 0) ? 1 : 0;
+            const auto fault_wrapped_fn = disp != 0
+                                              ? read_xmm_fallbacks[std::make_tuple(bitsize, tmp_idx, value.getIdx())]
+                                              : wrapped_fn;
+            SharedLabel abort = ctx.GenSharedLabel(), end = ctx.GenSharedLabel();
+
+            bool require_abort_handling = false;
+            const auto base_ptr = EmitFastmemVAddr(code, ctx, *abort, vaddr, require_abort_handling);
+            const auto src_ptr = disp != 0 ? (base_ptr + disp) : base_ptr;
+
+            const void* location = code.getCurr();
+            if constexpr (bitsize == 32) {
+                if (code.HasHostFeature(HostFeature::AVX)) {
+                    code.vmovd(value, dword[src_ptr]);
+                } else {
+                    code.movd(value, dword[src_ptr]);
+                }
+            } else {
+                if (code.HasHostFeature(HostFeature::AVX)) {
+                    code.vmovq(value, qword[src_ptr]);
+                } else {
+                    code.movq(value, qword[src_ptr]);
+                }
+            }
+
+            ctx.deferred_emits.emplace_back([=, this, &ctx] {
+                if (disp != 0) {
+                    const auto fault_cb = code.getCurr<void (*)()>();
+                    const Xbyak::Reg64 tmp{tmp_idx};
+                    code.push(tmp);
+                    code.lea(tmp, ptr[vaddr + disp]);
+                    code.call(fault_wrapped_fn);
+                    code.pop(tmp);
+                    code.ret();
+                    AddFastmemPatch(location, code.getCurr(), fault_cb, *fastmem_marker, conf.recompile_on_fastmem_failure);
+                } else {
+                    code.L(*abort);
+                    code.call(wrapped_fn);
+                    AddFastmemPatch(location, code.getCurr(), wrapped_fn, *fastmem_marker, conf.recompile_on_fastmem_failure);
+                }
+
+                EmitCheckMemoryAbort(ctx, inst, end);
+                code.jmp(*end, code.T_NEAR);
+            });
+            code.L(*end);
+
+            ctx.reg_alloc.DefineValue(code, inst, value);
+            if constexpr (bitsize == 32) {
+                ctx.MarkXmmUpper32Zero(inst);
+            } else {
+                ctx.MarkXmmUpper64Zero(inst);
+            }
+            return;
+        }
+    }
+#endif
+
+    const int direct_pin_idx = (bitsize != 128 && fastmem_marker && !ordered) ? ctx.GetDirectPinLoadRegIdx(inst) : -1;
+    if (direct_pin_idx >= 0) {
+        ctx.reg_alloc.PreparePinnedWrite(code, Xbyak::Reg64{direct_pin_idx});
+    }
     const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(code, args[1]);
-    const int value_idx = bitsize == 128 ? ctx.reg_alloc.ScratchXmm(code).getIdx() : ctx.reg_alloc.ScratchGpr(code).getIdx();
+    const int value_idx = direct_pin_idx >= 0
+                              ? direct_pin_idx
+                              : (bitsize == 128 ? ctx.reg_alloc.ScratchXmm(code).getIdx()
+                                                : ctx.reg_alloc.ScratchGpr(code).getIdx());
 
     const auto wrapped_fn = read_fallbacks[std::make_tuple(ordered, bitsize, vaddr.getIdx(), value_idx)];
+    int tmp_idx = 0;
+    while (tmp_idx == vaddr.getIdx() || (bitsize != 128 && tmp_idx == value_idx)) {
+        ++tmp_idx;
+    }
+    const auto fault_wrapped_fn = disp != 0
+                                      ? read_fallbacks[std::make_tuple(ordered, bitsize, tmp_idx, value_idx)]
+                                      : wrapped_fn;
 
     SharedLabel abort = ctx.GenSharedLabel(), end = ctx.GenSharedLabel();
 
     if (fastmem_marker) {
         // Use fastmem
         bool require_abort_handling = false;
-        const auto src_ptr = EmitFastmemVAddr(code, ctx, *abort, vaddr, require_abort_handling);
+        const auto base_ptr = EmitFastmemVAddr(code, ctx, *abort, vaddr, require_abort_handling);
+        const auto src_ptr = disp != 0 ? (base_ptr + disp) : base_ptr;
 
         const auto location = EmitReadMemoryMov<bitsize>(code, value_idx, src_ptr, ordered);
 
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
-            code.L(*abort);
-            code.call(wrapped_fn);
-
-            AddFastmemPatch(location, code.getCurr(), wrapped_fn, *fastmem_marker, conf.recompile_on_fastmem_failure);
+            if (disp != 0) {
+                const auto fault_cb = code.getCurr<void (*)()>();
+                const Xbyak::Reg64 tmp{tmp_idx};
+                code.push(tmp);
+                code.lea(tmp, ptr[vaddr + disp]);
+                code.call(fault_wrapped_fn);
+                code.pop(tmp);
+                code.ret();
+                AddFastmemPatch(location, code.getCurr(), fault_cb, *fastmem_marker, conf.recompile_on_fastmem_failure);
+            } else {
+                code.L(*abort);
+                code.call(wrapped_fn);
+                AddFastmemPatch(location, code.getCurr(), wrapped_fn, *fastmem_marker, conf.recompile_on_fastmem_failure);
+            }
 
             EmitCheckMemoryAbort(ctx, inst, end);
             code.jmp(*end, code.T_NEAR);
@@ -193,6 +283,10 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
 
     if constexpr (bitsize == 128) {
         ctx.reg_alloc.DefineValue(code, inst, Xbyak::Xmm{value_idx});
+    } else if (direct_pin_idx >= 0) {
+        if (inst->HasUses()) {
+            ctx.reg_alloc.DefinePinnedValue(inst, Xbyak::Reg64{direct_pin_idx});
+        }
     } else {
         ctx.reg_alloc.DefineValue(code, inst, Xbyak::Reg64{value_idx});
     }
@@ -231,27 +325,104 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
         ctx.reg_alloc.ScratchGpr(code, HostLoc::RDX);
     }
 
+    s32 disp = fastmem_marker ? ctx.GetFoldedMemDisp(inst) : 0;
+
+#ifdef AXX_HAS_XMM_FASTMEM
+    if constexpr (bitsize == 32 || bitsize == 64) {
+        if (!ordered && fastmem_marker && !args[2].IsImmediate() &&
+            (args[3].GetImmediateAccType() == IR::AccType::VEC || args[2].IsInXmm(ctx.reg_alloc))) {
+            const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(code, args[1]);
+            const Xbyak::Xmm value = ctx.reg_alloc.UseXmm(code, args[2]);
+            const auto wrapped_fn = write_xmm_fallbacks[std::make_tuple(bitsize, vaddr.getIdx(), value.getIdx())];
+            const int tmp_idx = (vaddr.getIdx() == 0) ? 1 : 0;
+            const auto fault_wrapped_fn = disp != 0
+                                              ? write_xmm_fallbacks[std::make_tuple(bitsize, tmp_idx, value.getIdx())]
+                                              : wrapped_fn;
+            SharedLabel abort = ctx.GenSharedLabel(), end = ctx.GenSharedLabel();
+
+            bool require_abort_handling = false;
+            const auto base_ptr = EmitFastmemVAddr(code, ctx, *abort, vaddr, require_abort_handling);
+            const auto dest_ptr = disp != 0 ? (base_ptr + disp) : base_ptr;
+
+            const void* location = code.getCurr();
+            if constexpr (bitsize == 32) {
+                if (code.HasHostFeature(HostFeature::AVX)) {
+                    code.vmovd(dword[dest_ptr], value);
+                } else {
+                    code.movd(dword[dest_ptr], value);
+                }
+            } else {
+                if (code.HasHostFeature(HostFeature::AVX)) {
+                    code.vmovq(qword[dest_ptr], value);
+                } else {
+                    code.movq(qword[dest_ptr], value);
+                }
+            }
+
+            ctx.deferred_emits.emplace_back([=, this, &ctx] {
+                if (disp != 0) {
+                    const auto fault_cb = code.getCurr<void (*)()>();
+                    const Xbyak::Reg64 tmp{tmp_idx};
+                    code.push(tmp);
+                    code.lea(tmp, ptr[vaddr + disp]);
+                    code.call(fault_wrapped_fn);
+                    code.pop(tmp);
+                    code.ret();
+                    AddFastmemPatch(location, code.getCurr(), fault_cb, *fastmem_marker, conf.recompile_on_fastmem_failure);
+                } else {
+                    code.L(*abort);
+                    code.call(wrapped_fn);
+                    AddFastmemPatch(location, code.getCurr(), wrapped_fn, *fastmem_marker, conf.recompile_on_fastmem_failure);
+                }
+
+                EmitCheckMemoryAbort(ctx, inst, end);
+                code.jmp(*end, code.T_NEAR);
+            });
+            code.L(*end);
+            return;
+        }
+    }
+#endif
+
     const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(code, args[1]);
     const int value_idx = bitsize == 128
                             ? ctx.reg_alloc.UseXmm(code, args[2]).getIdx()
                             : (ordered ? ctx.reg_alloc.UseScratchGpr(code, args[2]).getIdx() : ctx.reg_alloc.UseGpr(code, args[2]).getIdx());
 
     const auto wrapped_fn = write_fallbacks[std::make_tuple(ordered, bitsize, vaddr.getIdx(), value_idx)];
+    int tmp_idx = 0;
+    while (tmp_idx == vaddr.getIdx() || (bitsize != 128 && tmp_idx == value_idx)) {
+        ++tmp_idx;
+    }
+    const auto fault_wrapped_fn = disp != 0
+                                      ? write_fallbacks[std::make_tuple(ordered, bitsize, tmp_idx, value_idx)]
+                                      : wrapped_fn;
 
     SharedLabel abort = ctx.GenSharedLabel(), end = ctx.GenSharedLabel();
 
     if (fastmem_marker) {
         // Use fastmem
         bool require_abort_handling = false;
-        const auto dest_ptr = EmitFastmemVAddr(code, ctx, *abort, vaddr, require_abort_handling);
+        const auto base_ptr = EmitFastmemVAddr(code, ctx, *abort, vaddr, require_abort_handling);
+        const auto dest_ptr = disp != 0 ? (base_ptr + disp) : base_ptr;
 
         const auto location = EmitWriteMemoryMov<bitsize>(code, dest_ptr, value_idx, ordered);
 
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
-            code.L(*abort);
-            code.call(wrapped_fn);
-
-            AddFastmemPatch(location, code.getCurr(), wrapped_fn, *fastmem_marker, conf.recompile_on_fastmem_failure);
+            if (disp != 0) {
+                const auto fault_cb = code.getCurr<void (*)()>();
+                const Xbyak::Reg64 tmp{tmp_idx};
+                code.push(tmp);
+                code.lea(tmp, ptr[vaddr + disp]);
+                code.call(fault_wrapped_fn);
+                code.pop(tmp);
+                code.ret();
+                AddFastmemPatch(location, code.getCurr(), fault_cb, *fastmem_marker, conf.recompile_on_fastmem_failure);
+            } else {
+                code.L(*abort);
+                code.call(wrapped_fn);
+                AddFastmemPatch(location, code.getCurr(), wrapped_fn, *fastmem_marker, conf.recompile_on_fastmem_failure);
+            }
 
             EmitCheckMemoryAbort(ctx, inst, end);
             code.jmp(*end, code.T_NEAR);

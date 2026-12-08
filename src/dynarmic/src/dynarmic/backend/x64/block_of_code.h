@@ -81,6 +81,7 @@ enum class CoreRef : u32 {
     IndirectSlots,      ///< FRITCHII_JIT_INDIRECT_CACHE's slot array
     IndirectCounters,   ///< FRITCHII_JIT_INDIRECT_CACHE's counters
     CntpctLast,         ///< FRITCHII_JIT_INLINE_CNTPCT's previous read (the callbacks object's)
+    PageTable,          ///< guest page table pointer (frees r14 for register pinning on Windows)
     Count,
 };
 struct StateRefConfig {

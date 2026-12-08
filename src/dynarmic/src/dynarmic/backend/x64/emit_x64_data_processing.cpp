@@ -138,15 +138,185 @@ void EmitX64::EmitTestBit(EmitContext& ctx, IR::Inst* inst) {
 
 static void EmitConditionalSelect(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bitsize) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
-    const Xbyak::Reg32 nzcv = ctx.reg_alloc.ScratchGpr(code, HostLoc::RAX).cvt32();
-    const Xbyak::Reg then_ = ctx.reg_alloc.UseGpr(code, args[1]).changeBit(bitsize);
-    const Xbyak::Reg else_ = ctx.reg_alloc.UseScratchGpr(code, args[2]).changeBit(bitsize);
+    const IR::Cond cond = args[0].GetImmediateCond();
+    if (cond == IR::Cond::AL || cond == IR::Cond::NV) {
+        const Xbyak::Reg then_ = ctx.reg_alloc.UseScratchGpr(code, args[1]).changeBit(bitsize);
+        ctx.reg_alloc.DefineValue(code, inst, then_);
+        return;
+    }
 
-    code.mov(nzcv, dword[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
+    const bool arg1_zero_imm = args[1].IsImmediate() && args[1].GetImmediateU64() == 0;
+    const bool arg2_zero_imm = args[2].IsImmediate() && args[2].GetImmediateU64() == 0;
+    const bool arg1_one_imm = args[1].IsImmediate() && args[1].GetImmediateU64() == 1;
+    const bool arg2_one_imm = args[2].IsImmediate() && args[2].GetImmediateU64() == 1;
+    const bool ucomis_single_cmov = cond == IR::Cond::GT || cond == IR::Cond::LE ||
+                                    cond == IR::Cond::GE || cond == IR::Cond::LT ||
+                                    cond == IR::Cond::VS || cond == IR::Cond::VC;
+    const bool use_ucomis_flags = ctx.track_host_flags && ctx.guest_nzcv_in_host_flags &&
+                                  ctx.host_flags_are_ucomis && ucomis_single_cmov;
+    const bool use_host_flags = ctx.track_host_flags && ctx.guest_nzcv_in_host_flags &&
+                                !ctx.host_flags_are_ucomis;
+    const bool skip_reload = use_host_flags || use_ucomis_flags;
 
-    code.LoadRequiredFlagsForCondFromRax(args[0].GetImmediateCond());
+    // Fast path for CSET: ConditionalSelect(cond, 1, 0) or ConditionalSelect(cond, 0, 1).
+    // Emits setcc + movzx (2 insns, 1 GPR, preserves host flags when not HI/LS).
+    if ((arg1_one_imm && arg2_zero_imm) || (arg1_zero_imm && arg2_one_imm)) {
+        const IR::Cond eff_cond = arg1_one_imm ? cond : IR::Cond(u32(cond) ^ 1u);
+        const Xbyak::Reg32 nzcv = skip_reload ? Xbyak::Reg32{-1} : ctx.reg_alloc.ScratchGpr(code, HostLoc::RAX).cvt32();
+        const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr(code);
 
-    switch (args[0].GetImmediateCond()) {
+        if (use_ucomis_flags) {
+            ctx.host_flags_set_here = true;
+            switch (eff_cond) {
+            case IR::Cond::GT:
+                code.seta(result.cvt8());
+                break;
+            case IR::Cond::LE:
+                code.setbe(result.cvt8());
+                break;
+            case IR::Cond::GE:
+                code.setae(result.cvt8());
+                break;
+            case IR::Cond::LT:
+                code.setb(result.cvt8());
+                break;
+            case IR::Cond::VS:
+                code.setp(result.cvt8());
+                break;
+            case IR::Cond::VC:
+                code.setnp(result.cvt8());
+                break;
+            default:
+                UNREACHABLE();
+            }
+            code.movzx(result.cvt32(), result.cvt8());
+            ctx.reg_alloc.DefineValue(code, inst, result.changeBit(bitsize));
+            return;
+        }
+
+        if (use_host_flags) {
+            if (eff_cond == IR::Cond::HI || eff_cond == IR::Cond::LS) {
+                code.cmc();
+            } else {
+                ctx.host_flags_set_here = true;
+            }
+        } else {
+            code.mov(nzcv, dword[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
+            code.LoadRequiredFlagsForCondFromRax(eff_cond);
+        }
+
+        switch (eff_cond) {
+        case IR::Cond::EQ:
+            code.setz(result.cvt8());
+            break;
+        case IR::Cond::NE:
+            code.setnz(result.cvt8());
+            break;
+        case IR::Cond::CS:
+            code.setc(result.cvt8());
+            break;
+        case IR::Cond::CC:
+            code.setnc(result.cvt8());
+            break;
+        case IR::Cond::MI:
+            code.sets(result.cvt8());
+            break;
+        case IR::Cond::PL:
+            code.setns(result.cvt8());
+            break;
+        case IR::Cond::VS:
+            code.seto(result.cvt8());
+            break;
+        case IR::Cond::VC:
+            code.setno(result.cvt8());
+            break;
+        case IR::Cond::HI:
+            code.seta(result.cvt8());
+            break;
+        case IR::Cond::LS:
+            code.setna(result.cvt8());
+            break;
+        case IR::Cond::GE:
+            code.setge(result.cvt8());
+            break;
+        case IR::Cond::LT:
+            code.setl(result.cvt8());
+            break;
+        case IR::Cond::GT:
+            code.setg(result.cvt8());
+            break;
+        case IR::Cond::LE:
+            code.setle(result.cvt8());
+            break;
+        default:
+            UNREACHABLE();
+        }
+        code.movzx(result.cvt32(), result.cvt8());
+        ctx.reg_alloc.DefineValue(code, inst, result.changeBit(bitsize));
+        return;
+    }
+
+    // Reserve RAX before allocating then_/else_ when reloading cpsr_nzcv so neither operand locks RAX.
+    const Xbyak::Reg32 nzcv = skip_reload ? Xbyak::Reg32{-1} : ctx.reg_alloc.ScratchGpr(code, HostLoc::RAX).cvt32();
+    // When preserving live host flags, materialize immediate 0 with `mov r32, 0` (flags-preserving)
+    // instead of RegAlloc's `xor r32, r32` (which clobbers EFLAGS).
+    Xbyak::Reg then_ = Xbyak::Reg32{-1};
+    if (skip_reload && arg1_zero_imm) {
+        then_ = ctx.reg_alloc.ScratchGpr(code).changeBit(bitsize);
+        code.mov(then_.cvt32(), 0);
+    } else {
+        then_ = ctx.reg_alloc.UseGpr(code, args[1]).changeBit(bitsize);
+    }
+    Xbyak::Reg else_ = Xbyak::Reg32{-1};
+    if (skip_reload && arg2_zero_imm) {
+        else_ = ctx.reg_alloc.ScratchGpr(code).changeBit(bitsize);
+        code.mov(else_.cvt32(), 0);
+    } else {
+        else_ = ctx.reg_alloc.UseScratchGpr(code, args[2]).changeBit(bitsize);
+    }
+
+    if (use_ucomis_flags) {
+        // cmovcc preserves EFLAGS, so subsequent FCSEL/B.cond can keep reusing ucomis flags.
+        ctx.host_flags_set_here = true;
+        switch (cond) {
+        case IR::Cond::GT:
+            code.cmova(else_, then_);
+            break;
+        case IR::Cond::LE:
+            code.cmovbe(else_, then_);
+            break;
+        case IR::Cond::GE:
+            code.cmovae(else_, then_);
+            break;
+        case IR::Cond::LT:
+            code.cmovb(else_, then_);
+            break;
+        case IR::Cond::VS:
+            code.cmovp(else_, then_);
+            break;
+        case IR::Cond::VC:
+            code.cmovnp(else_, then_);
+            break;
+        default:
+            UNREACHABLE();
+        }
+        ctx.reg_alloc.DefineValue(code, inst, else_);
+        return;
+    }
+
+    if (use_host_flags) {
+        if (cond == IR::Cond::HI || cond == IR::Cond::LS) {
+            code.cmc();
+        } else {
+            // cmovcc preserves EFLAGS, so subsequent CSEL/If can keep reusing host flags.
+            ctx.host_flags_set_here = true;
+        }
+    } else {
+        code.mov(nzcv, dword[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
+        code.LoadRequiredFlagsForCondFromRax(cond);
+    }
+
+    switch (cond) {
     case IR::Cond::EQ:
         code.cmovz(else_, then_);
         break;
@@ -926,17 +1096,37 @@ static void EmitAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, size_t 
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     auto& carry_in = args[2];
 
-    // Consider using LEA.
+    // Consider using LEA (non-destructive 3-operand so base registers stay live without copying/spilling).
     if (!carry_inst && !overflow_inst && !nzcv_inst && carry_in.IsImmediate() && !carry_in.GetImmediateU1()) {
-        if (args[1].IsImmediate() && args[1].FitsInImmediateS32()) {
-            Xbyak::Reg const result = ctx.reg_alloc.UseScratchGpr(code, args[0]).changeBit(bitsize);
-            code.lea(result, code.ptr[result + args[1].GetImmediateS32()]);
+        const bool arg0_zero = args[0].IsImmediate() && args[0].GetImmediateU64() == 0;
+        const bool arg1_zero = args[1].IsImmediate() && args[1].GetImmediateU64() == 0;
+        const u8 lea_scale = ctx.GetFoldedLeaScale(inst);
+        if (lea_scale != 0) {
+            Xbyak::Reg64 const op1 = ctx.reg_alloc.UseGpr(code, args[0]);
+            Xbyak::Reg64 const op2 = ctx.reg_alloc.UseGpr(code, args[1]);
+            Xbyak::Reg64 const result = ctx.reg_alloc.ScratchGpr(code);
+            code.lea(result, code.ptr[op1 + op2 * (1 << lea_scale)]);
             ctx.reg_alloc.DefineValue(code, inst, result);
+            if (!arg0_zero && !arg1_zero) {
+                ctx.host_flags_set_here = true;
+            }
+        } else if (args[1].IsImmediate() && args[1].FitsInImmediateS32()) {
+            Xbyak::Reg const op1 = ctx.reg_alloc.UseGpr(code, args[0]).changeBit(bitsize);
+            Xbyak::Reg const result = ctx.reg_alloc.ScratchGpr(code).changeBit(bitsize);
+            code.lea(result, code.ptr[op1 + args[1].GetImmediateS32()]);
+            ctx.reg_alloc.DefineValue(code, inst, result);
+            if (!arg0_zero) {
+                ctx.host_flags_set_here = true;
+            }
         } else {
-            Xbyak::Reg const result = ctx.reg_alloc.UseScratchGpr(code, args[0]).changeBit(bitsize);
+            Xbyak::Reg const op1 = ctx.reg_alloc.UseGpr(code, args[0]).changeBit(bitsize);
             Xbyak::Reg const op2 = ctx.reg_alloc.UseGpr(code, args[1]).changeBit(bitsize);
-            code.lea(result, code.ptr[result + op2]);
+            Xbyak::Reg const result = ctx.reg_alloc.ScratchGpr(code).changeBit(bitsize);
+            code.lea(result, code.ptr[op1 + op2]);
             ctx.reg_alloc.DefineValue(code, inst, result);
+            if (!arg0_zero && !arg1_zero) {
+                ctx.host_flags_set_here = true;
+            }
         }
         return;
     }
@@ -946,8 +1136,8 @@ static void EmitAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, size_t 
     const Xbyak::Reg8 carry = DoCarry(code, ctx.reg_alloc, carry_in, carry_inst);
     const Xbyak::Reg8 overflow = overflow_inst ? ctx.reg_alloc.ScratchGpr(code).cvt8() : Xbyak::Reg8{-1};
 
-    if (args[1].IsImmediate() && args[1].GetType() == IR::Type::U32) {
-        const u64 op_arg = args[1].GetImmediateU64();
+    if (args[1].IsImmediate() && (bitsize == 32 || args[1].FitsInImmediateS32())) {
+        const u32 op_arg = bitsize == 32 ? args[1].GetImmediateU32() : u32(args[1].GetImmediateS32());
         if (carry_in.IsImmediate()) {
             if (carry_in.GetImmediateU1()) {
                 // In range for a valid LEA materialisation
@@ -1040,16 +1230,16 @@ static void EmitSub(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bit
     bool invert_output_carry = true;
 
     if (is_cmp) {
-        if (args[1].IsImmediate() && args[1].GetType() == IR::Type::U32) {
-            const u32 op_arg = args[1].GetImmediateU32();
+        if (args[1].IsImmediate() && (bitsize == 32 || args[1].FitsInImmediateS32())) {
+            const u32 op_arg = bitsize == 32 ? args[1].GetImmediateU32() : u32(args[1].GetImmediateS32());
             code.cmp(result, op_arg);
         } else {
             OpArg op_arg = ctx.reg_alloc.UseOpArg(code, args[1]);
             op_arg.setBit(bitsize);
             code.cmp(result, *op_arg);
         }
-    } else if (args[1].IsImmediate() && args[1].GetType() == IR::Type::U32) {
-        const u32 op_arg = args[1].GetImmediateU32();
+    } else if (args[1].IsImmediate() && (bitsize == 32 || args[1].FitsInImmediateS32())) {
+        const u32 op_arg = bitsize == 32 ? args[1].GetImmediateU32() : u32(args[1].GetImmediateS32());
         if (carry_in.IsImmediate()) {
             if (carry_in.GetImmediateU1()) {
                 code.sub(result, op_arg);
@@ -1271,6 +1461,14 @@ void EmitX64::EmitAnd32(EmitContext& ctx, IR::Inst* inst) {
 
 void EmitX64::EmitAnd64(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+
+    if (args[1].IsImmediate() && args[1].GetImmediateU64() == 0x0000'0000'FFFF'FFFFULL) {
+        const Xbyak::Reg32 src = ctx.reg_alloc.UseGpr(code, args[0]).cvt32();
+        const Xbyak::Reg64 dst = ctx.reg_alloc.ScratchGpr(code);
+        code.mov(dst.cvt32(), src);
+        ctx.reg_alloc.DefineValue(code, inst, dst);
+        return;
+    }
 
     const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, args[0]);
 
@@ -1495,6 +1693,15 @@ void EmitX64::EmitSignExtendWordToLong(EmitContext& ctx, IR::Inst* inst) {
 
 void EmitX64::EmitZeroExtendByteToWord(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    const auto arg0 = inst->GetArg(0);
+    if (!arg0.IsImmediate() && args[0].IsInGpr(ctx.reg_alloc)) {
+        const auto op = arg0.GetInst()->GetOpcode();
+        if (op == IR::Opcode::A64ReadMemory8 || op == IR::Opcode::ZeroExtendByteToWord ||
+            op == IR::Opcode::ZeroExtendByteToLong) {
+            ctx.reg_alloc.DefineValue(code, inst, args[0]);
+            return;
+        }
+    }
     const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, args[0]);
     code.movzx(result.cvt32(), result.cvt8());
     ctx.reg_alloc.DefineValue(code, inst, result);
@@ -1502,6 +1709,16 @@ void EmitX64::EmitZeroExtendByteToWord(EmitContext& ctx, IR::Inst* inst) {
 
 void EmitX64::EmitZeroExtendHalfToWord(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    const auto arg0 = inst->GetArg(0);
+    if (!arg0.IsImmediate() && args[0].IsInGpr(ctx.reg_alloc)) {
+        const auto op = arg0.GetInst()->GetOpcode();
+        if (op == IR::Opcode::A64ReadMemory8 || op == IR::Opcode::A64ReadMemory16 ||
+            op == IR::Opcode::ZeroExtendByteToWord || op == IR::Opcode::ZeroExtendByteToLong ||
+            op == IR::Opcode::ZeroExtendHalfToWord || op == IR::Opcode::ZeroExtendHalfToLong) {
+            ctx.reg_alloc.DefineValue(code, inst, args[0]);
+            return;
+        }
+    }
     const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, args[0]);
     code.movzx(result.cvt32(), result.cvt16());
     ctx.reg_alloc.DefineValue(code, inst, result);
@@ -1519,6 +1736,60 @@ void EmitX64::EmitZeroExtendHalfToLong(EmitContext& ctx, IR::Inst* inst) {
 
 void EmitX64::EmitZeroExtendWordToLong(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    if (args[0].IsInXmm(ctx.reg_alloc)) {
+        const auto arg0 = inst->GetArg(0);
+        if (!arg0.IsImmediate() && (arg0.GetInst()->GetOpcode() == IR::Opcode::A64ReadMemory32 ||
+                                    ctx.IsXmmUpper32Zero(arg0.GetInst()))) {
+            // Bits 32..127 are already guaranteed zero inside XMM.
+            ctx.reg_alloc.DefineValue(code, inst, args[0]);
+            ctx.MarkXmmUpper32Zero(inst);
+            return;
+        }
+        if (code.HasHostFeature(HostFeature::AVX)) {
+            const Xbyak::Xmm src = ctx.reg_alloc.UseXmm(code, args[0]);
+            const Xbyak::Xmm dst = ctx.reg_alloc.ScratchXmm(code);
+            code.vinsertps(dst, src, src, 0b00'00'1110);
+            ctx.reg_alloc.DefineValue(code, inst, dst);
+            ctx.MarkXmmUpper32Zero(inst);
+            return;
+        }
+        if (code.HasHostFeature(HostFeature::SSE41)) {
+            const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
+            code.insertps(result, result, 0b00'00'1110);
+            ctx.reg_alloc.DefineValue(code, inst, result);
+            ctx.MarkXmmUpper32Zero(inst);
+            return;
+        }
+    }
+    const auto arg0 = inst->GetArg(0);
+    if (!arg0.IsImmediate() && args[0].IsInGpr(ctx.reg_alloc)) {
+        // Guaranteed 32-bit zero-extended GPR producers (never A64GetW: pinned GetW may hold dirty upper bits;
+        // must be in a live GPR, never a 32-bit stack spill slot whose upper 32 bits are unwritten).
+        switch (arg0.GetInst()->GetOpcode()) {
+        case IR::Opcode::A64ReadMemory8:
+        case IR::Opcode::A64ReadMemory16:
+        case IR::Opcode::A64ReadMemory32:
+        case IR::Opcode::Add32:
+        case IR::Opcode::Sub32:
+        case IR::Opcode::And32:
+        case IR::Opcode::AndNot32:
+        case IR::Opcode::Or32:
+        case IR::Opcode::Eor32:
+        case IR::Opcode::Not32:
+        case IR::Opcode::Mul32:
+        case IR::Opcode::ZeroExtendByteToWord:
+        case IR::Opcode::ZeroExtendHalfToWord:
+        case IR::Opcode::ZeroExtendByteToLong:
+        case IR::Opcode::ZeroExtendHalfToLong:
+        case IR::Opcode::ZeroExtendWordToLong:
+        case IR::Opcode::SignExtendByteToWord:
+        case IR::Opcode::SignExtendHalfToWord:
+            ctx.reg_alloc.DefineValue(code, inst, args[0]);
+            return;
+        default:
+            break;
+        }
+    }
     const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, args[0]);
     code.mov(result.cvt32(), result.cvt32());  // x64 zeros upper 32 bits on a 32-bit move
     ctx.reg_alloc.DefineValue(code, inst, result);
@@ -1529,12 +1800,41 @@ void EmitX64::EmitZeroExtendLongToQuad(EmitContext& ctx, IR::Inst* inst) {
     if (args[0].IsInGpr(ctx.reg_alloc)) {
         const Xbyak::Reg64 source = ctx.reg_alloc.UseGpr(code, args[0]);
         const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
-        code.movq(result, source);
+        if (code.HasHostFeature(HostFeature::AVX)) {
+            code.vmovq(result, source);
+        } else {
+            code.movq(result, source);
+        }
         ctx.reg_alloc.DefineValue(code, inst, result);
+        ctx.MarkXmmUpper64Zero(inst);
     } else {
-        const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
-        code.movq(result, result);
-        ctx.reg_alloc.DefineValue(code, inst, result);
+        const auto arg0 = inst->GetArg(0);
+        if (args[0].IsInXmm(ctx.reg_alloc) && !arg0.IsImmediate()) {
+            const auto src_op = arg0.GetInst()->GetOpcode();
+            if (src_op == IR::Opcode::ZeroExtendWordToLong || src_op == IR::Opcode::A64ReadMemory64 ||
+                ctx.IsXmmUpper64Zero(arg0.GetInst())) {
+                // Already zero-extended in bits 64..127 inside XMM.
+                ctx.reg_alloc.DefineValue(code, inst, args[0]);
+                if (ctx.IsXmmUpper32Zero(arg0.GetInst())) {
+                    ctx.MarkXmmUpper32Zero(inst);
+                } else {
+                    ctx.MarkXmmUpper64Zero(inst);
+                }
+                return;
+            }
+        }
+        if (code.HasHostFeature(HostFeature::AVX)) {
+            const Xbyak::Xmm src = ctx.reg_alloc.UseXmm(code, args[0]);
+            const Xbyak::Xmm result = ctx.reg_alloc.ScratchXmm(code);
+            code.vmovq(result, src);
+            ctx.reg_alloc.DefineValue(code, inst, result);
+            ctx.MarkXmmUpper64Zero(inst);
+        } else {
+            const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(code, args[0]);
+            code.movq(result, result);
+            ctx.reg_alloc.DefineValue(code, inst, result);
+            ctx.MarkXmmUpper64Zero(inst);
+        }
     }
 }
 

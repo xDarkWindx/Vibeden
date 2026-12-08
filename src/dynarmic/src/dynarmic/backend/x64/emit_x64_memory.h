@@ -162,11 +162,16 @@ template<>
         code.jnz(abort, code.T_NEAR);
     }
 
-    if (ctx.conf.page_table_log2_stride > 3) {
-        code.shl(tmp, int(ctx.conf.page_table_log2_stride));
-        code.mov(page, qword[r14 + tmp.cvt64()]);
-    } else {
-        code.mov(page, qword[r14 + tmp.cvt64() * int(1 << ctx.conf.page_table_log2_stride)]);
+    {
+        const Xbyak::Reg64 pt = ctx.reg_alloc.ScratchGpr(code);
+        code.MovCoreRef(pt, CoreRef::PageTable, std::bit_cast<u64>(ctx.conf.page_table));
+        if (ctx.conf.page_table_log2_stride > 3) {
+            code.shl(tmp, int(ctx.conf.page_table_log2_stride));
+            code.mov(page, qword[pt + tmp.cvt64()]);
+        } else {
+            code.mov(page, qword[pt + tmp.cvt64() * int(1 << ctx.conf.page_table_log2_stride)]);
+        }
+        ctx.reg_alloc.Release(pt);
     }
 
     // check for marked bit, use as unmapped if marked

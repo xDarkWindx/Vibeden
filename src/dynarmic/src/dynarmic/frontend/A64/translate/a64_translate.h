@@ -9,6 +9,8 @@
 
 #include <functional>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "common/common_types.h"
 
@@ -41,6 +43,11 @@ struct TranslationOptions {
 
     bool enable_pauth_returns = false;
     u32 address_space_bits = 64;
+
+    /// Optional output list of contiguous guest code intervals [start_pc, end_pc) covered by
+    /// this translated block (enables superblock B-following and tiny leaf BL inlining when set).
+    std::vector<std::pair<u64, u64>>* code_ranges = nullptr;
+    bool enable_superblock = true;
 };
 
 /**

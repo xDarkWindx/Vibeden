@@ -41,6 +41,12 @@ struct A64EmitContext final : public EmitContext {
     }
 
     const A64::UserConfig& conf;
+    IR::Inst* fused_check_bit_pred = nullptr;
+    IR::Inst* fused_check_bit_set = nullptr;
+    IR::Inst* terminal_set_pc_inst = nullptr;
+    IR::Inst* terminal_set_nzcv_inst = nullptr;
+    bool terminal_pc_in_r9 = false;
+    bool terminal_nzcv_in_eax = false;
 };
 
 class A64EmitX64 final : public EmitX64 {
@@ -52,7 +58,8 @@ public:
     /// @note block is modified.
     /// Fritchii: `chained` (FRITCHII_JIT_CHAIN=1) emits it right at the current position,
     /// unaligned, as the block before it links to it there.
-    BlockDescriptor Emit(IR::Block& block, bool chained = false) noexcept;
+    /// `code_ranges` lists every contiguous guest PC interval [lo, hi) covered by a superblock.
+    BlockDescriptor Emit(IR::Block& block, bool chained = false, const std::vector<std::pair<u64, u64>>* code_ranges = nullptr) noexcept;
 
     void ClearCache() override;
 
@@ -140,6 +147,8 @@ public:
     std::vector<FastmemPatchInfo> fastmem_patch_info;  // sorted by rip
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> read_fallbacks;
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;
+    ::Common::unordered_map<std::tuple<size_t, int, int>, void (*)()> read_xmm_fallbacks;
+    ::Common::unordered_map<std::tuple<size_t, int, int>, void (*)()> write_xmm_fallbacks;
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> exclusive_write_fallbacks;
     ::Common::unordered_set<DoNotFastmemMarker> do_not_fastmem;
     boost::container::stable_vector<Xbyak::Label> shared_labels;
@@ -243,8 +252,9 @@ public:
         const int idx = pin_host_index[index];
         return idx < 0 ? std::nullopt : std::optional<Xbyak::Reg64>{Xbyak::Reg64(idx)};
     }
-    /// A free slot, or nullptr when all are taken (the site then uses the shared handler).
+    /// A free slot (or `count` contiguous slots), or nullptr when all are taken.
     FastDispatchEntry* AllocateIndirectSlot();
+    FastDispatchEntry* AllocateIndirectSlots(size_t count);
     /// A slot's byte offset in the slot array (under 4 MiB).
     u32 IndirectSlotOffset(const FastDispatchEntry* slot) const {
         return u32(size_t(slot - indirect_slots.get()) * sizeof(FastDispatchEntry));
@@ -261,9 +271,10 @@ public:
     }
     /// Every slot back to the empty entry; `release`: the sites are gone too (ClearCache).
     void ClearIndirectSlots(bool release);
-    /// rbx = the location descriptor of the guest pc and fpcr (rdi, rcx clobbered), as the
-    /// shared handlers compute it.
-    void EmitCalculateLocationDescriptor();
+    /// r9 = the location descriptor of the guest pc and fpcr (rcx, edx clobbered), as the
+    /// shared handlers compute it. When known_fpcr is set (block did not write FPCR), uses it directly.
+    /// When pc_in_r9 is true, r9 already holds the target PC written by the terminal A64SetPC.
+    void EmitCalculateLocationDescriptor(std::optional<u32> known_fpcr = std::nullopt, bool pc_in_r9 = false);
     /// The dry counters' line, at most every 10 s (from Jit::Run, on the owner thread).
     void LogIndirectCounters();
     /// The same for any core's counters (FRITCHII_JIT_SHARED: each core has its own).
@@ -295,9 +306,13 @@ public:
     u64 pin_mismatches_logged = 0;
     s64 pin_log_ns = 0;
     /// Set by Emit around its EmitTerminal call (FRITCHII_JIT_FLAG_BRANCH): the If terminal's
-    /// guest NZCV / the CheckBit terminal's ZF are in the host flags at the terminal.
+    /// guest NZCV / the CheckBit terminal's flags are in the host flags at the terminal.
     bool terminal_nzcv_in_host_flags = false;
-    bool terminal_check_bit_in_host_zf = false;
+    bool terminal_flags_are_ucomis = false;
+    bool terminal_pc_in_r9 = false;
+    bool terminal_nzcv_in_eax = false;
+    std::optional<u32> terminal_known_fpcr;
+    EmitContext::CheckBitHostFlag terminal_check_bit_host_flag = EmitContext::CheckBitHostFlag::None;
     static constexpr size_t indirect_slot_capacity = size_t{1} << 18; // 4 MiB per JIT
     std::unique_ptr<FastDispatchEntry[]> indirect_slots;
     /// Atomic for FRITCHII_JIT_SHARED, where other cores read it to empty their own slots.
@@ -348,6 +363,8 @@ public:
     void EmitFritchiiLink(const IR::LocationDescriptor& target, IR::LocationDescriptor initial_location, bool checked_by_default);
     /// The block being emitted ends here (its fall-through successor).
     IR::LocationDescriptor current_end_location{0};
+    /// Highest guest instruction PC covered by the block being emitted (for backward halt checks).
+    u64 current_max_pc = 0;
     /// The last compact slot emitted and where it ends: the block to chain, when it is the last
     /// thing in the block.
     std::optional<IR::LocationDescriptor> chain_target;

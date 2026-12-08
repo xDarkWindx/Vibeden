@@ -97,32 +97,173 @@ struct EmitContext {
     // and keeps the rest current, see there). What the host flags hold at the current point of
     // the emitted code, so a block's conditional terminal can branch on them directly.
     bool track_host_flags = false;
-    /// The NZCV value (a GetNZCVFromOp) whose lahf + seto snapshot is still the host SF, ZF, CF
-    /// and OF; nullptr = none.
+    /// The NZCV value (a GetNZCVFromOp or FPCompare32/64) whose snapshot is still in host flags.
     IR::Inst* host_flags_nzcv = nullptr;
     /// The guest NZCV is host_flags_nzcv (an A64SetNZCV of it ran since the flags got it).
     bool guest_nzcv_in_host_flags = false;
-    /// Host ZF = (check bit == 0): A64SetCheckBit tested the byte it stored.
-    bool check_bit_in_host_zf = false;
+    /// True when host flags hold raw x86 ucomis/comis (ZF, PF, CF) rather than lahf+seto NZCV.
+    bool host_flags_are_ucomis = false;
+    /// Host flag encoding for the CheckBit terminal.
+    enum class CheckBitHostFlag : u8 {
+        None = 0,
+        NonZeroIsTrue = 1,  ///< ZF == 0 means check_bit is true (test byte, byte or test reg, 1<<b)
+        ZeroIsTrue = 2,     ///< ZF == 1 means check_bit is true (fused IsZero: test reg, reg)
+        CarryIsTrue = 3,    ///< CF == 1 means check_bit is true (fused TestBit >= 32: bt reg, b)
+    };
+    CheckBitHostFlag check_bit_host_flag = CheckBitHostFlag::None;
     /// Set by an emitter whose code left the host flags as recorded above.
     bool host_flags_set_here = false;
+
+    /// Folded signed 32-bit displacements for fastmem memory instructions (base + disp32).
+    boost::container::small_vector<std::pair<const IR::Inst*, s32>, 8> folded_mem_disp;
+    [[nodiscard]] s32 GetFoldedMemDisp(const IR::Inst* inst) const noexcept {
+        for (const auto& [k, v] : folded_mem_disp) {
+            if (k == inst) {
+                return v;
+            }
+        }
+        return 0;
+    }
+
+    /// Folded shift amounts (1, 2, or 3) for Add64(base, LSL(idx, shift), 0) -> lea [base + idx*(1<<shift)].
+    boost::container::small_vector<std::pair<const IR::Inst*, u8>, 8> folded_lea_scale;
+    [[nodiscard]] u8 GetFoldedLeaScale(const IR::Inst* inst) const noexcept {
+        for (const auto& [k, v] : folded_lea_scale) {
+            if (k == inst) {
+                return v;
+            }
+        }
+        return 0;
+    }
+
+    /// VectorGetElement32/64 (index > 0) instructions whose consumers are all XMM-friendly.
+    boost::container::small_vector<const IR::Inst*, 8> prefer_xmm_get_elem;
+    [[nodiscard]] bool PreferXmmGetElem(const IR::Inst* inst) const noexcept {
+        for (const auto* k : prefer_xmm_get_elem) {
+            if (k == inst) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// FPCompare32/64 instructions whose NZCV output is consumed solely via host ucomis flags
+    /// and overwritten before block exit (skipping 9-insn NZCV bitmask packing and cpsr_nzcv store).
+    boost::container::small_vector<const IR::Inst*, 4> flags_only_fp_compare;
+    boost::container::small_vector<const IR::Inst*, 4> skip_set_nzcv;
+    [[nodiscard]] bool IsFlagsOnlyFPCompare(const IR::Inst* inst) const noexcept {
+        for (const auto* k : flags_only_fp_compare) {
+            if (k == inst) {
+                return true;
+            }
+        }
+        return false;
+    }
+    [[nodiscard]] bool ShouldSkipSetNZCV(const IR::Inst* inst) const noexcept {
+        for (const auto* k : skip_set_nzcv) {
+            if (k == inst) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Instructions whose XMM value is guaranteed to have bits 32..127 (or 64..127) cleared to zero.
+    boost::container::small_vector<const IR::Inst*, 16> xmm_upper32_zero;
+    boost::container::small_vector<const IR::Inst*, 16> xmm_upper64_zero;
+    void MarkXmmUpper32Zero(const IR::Inst* inst) noexcept {
+        xmm_upper32_zero.push_back(inst);
+    }
+    void MarkXmmUpper64Zero(const IR::Inst* inst) noexcept {
+        xmm_upper64_zero.push_back(inst);
+    }
+    [[nodiscard]] bool IsXmmUpper32Zero(const IR::Inst* inst) const noexcept {
+        for (const auto* k : xmm_upper32_zero) {
+            if (k == inst) {
+                return true;
+            }
+        }
+        return false;
+    }
+    [[nodiscard]] bool IsXmmUpper64Zero(const IR::Inst* inst) const noexcept {
+        if (IsXmmUpper32Zero(inst)) {
+            return true;
+        }
+        for (const auto* k : xmm_upper64_zero) {
+            if (k == inst) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// A64GetQ instructions whose consumers only ever read lane 0 as 32-bit or 64-bit scalar.
+    boost::container::small_vector<const IR::Inst*, 8> scalar32_getq;
+    boost::container::small_vector<const IR::Inst*, 8> scalar64_getq;
+    [[nodiscard]] bool IsScalar32GetQ(const IR::Inst* inst) const noexcept {
+        for (const auto* k : scalar32_getq) {
+            if (k == inst) {
+                return true;
+            }
+        }
+        return false;
+    }
+    [[nodiscard]] bool IsScalar64GetQ(const IR::Inst* inst) const noexcept {
+        for (const auto* k : scalar64_getq) {
+            if (k == inst) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Direct-to-pin fastmem loads: maps A64ReadMemory{8,16,32,64} -> pinned host Reg64, and marks
+    /// the immediately following A64SetX/A64SetW as skipped (its value is already in the pin).
+    boost::container::small_vector<std::pair<const IR::Inst*, int>, 8> direct_pin_loads;
+    boost::container::small_vector<const IR::Inst*, 8> skip_direct_pin_sets;
+    [[nodiscard]] int GetDirectPinLoadRegIdx(const IR::Inst* inst) const noexcept {
+        for (const auto& [k, v] : direct_pin_loads) {
+            if (k == inst) {
+                return v;
+            }
+        }
+        return -1;
+    }
+    [[nodiscard]] bool ShouldSkipDirectPinSet(const IR::Inst* inst) const noexcept {
+        for (const auto* k : skip_direct_pin_sets) {
+            if (k == inst) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     void HostFlagsHoldNZCV(IR::Inst* nzcv) noexcept {
         host_flags_nzcv = nzcv;
         guest_nzcv_in_host_flags = false;
-        check_bit_in_host_zf = false;
+        host_flags_are_ucomis = false;
+        check_bit_host_flag = CheckBitHostFlag::None;
         host_flags_set_here = true;
     }
-    void HostFlagsHoldCheckBit() noexcept {
+    void HostFlagsHoldFPCompare(IR::Inst* nzcv) noexcept {
+        host_flags_nzcv = nzcv;
+        guest_nzcv_in_host_flags = false;
+        host_flags_are_ucomis = true;
+        check_bit_host_flag = CheckBitHostFlag::None;
+        host_flags_set_here = true;
+    }
+    void HostFlagsHoldCheckBit(CheckBitHostFlag kind = CheckBitHostFlag::NonZeroIsTrue) noexcept {
         host_flags_nzcv = nullptr;
         guest_nzcv_in_host_flags = false;
-        check_bit_in_host_zf = true;
+        host_flags_are_ucomis = false;
+        check_bit_host_flag = kind;
         host_flags_set_here = true;
     }
     void HostFlagsUnknown() noexcept {
         host_flags_nzcv = nullptr;
         guest_nzcv_in_host_flags = false;
-        check_bit_in_host_zf = false;
+        host_flags_are_ucomis = false;
+        check_bit_host_flag = CheckBitHostFlag::None;
     }
 };
 
@@ -161,9 +302,13 @@ public:
     virtual std::string LocationDescriptorToFriendlyName(const IR::LocationDescriptor&) const = 0;
     void EmitAddCycles(size_t cycles);
     Xbyak::Label EmitCond(IR::Cond cond);
+    /// Branch on packed NZCV flags already held in eax (skips [r15 + cpsr_nzcv] reload).
+    Xbyak::Label EmitCondFromEax(IR::Cond cond);
     /// Fritchii (FRITCHII_JIT_FLAG_BRANCH): EmitCond's jump without its reload, for when the host
     /// SF, ZF, CF and OF are the ones whose lahf + seto snapshot is the guest NZCV.
     Xbyak::Label EmitCondFromHostFlags(IR::Cond cond);
+    /// Branch directly on x86 ucomis/comis (ZF, PF, CF) host flags produced by FPCompare32/64.
+    Xbyak::Label EmitCondFromUcomisFlags(IR::Cond cond);
     /// The jump to `pass` for `cond`, the flags in EmitCond's reloaded form.
     void EmitCondJump(IR::Cond cond, Xbyak::Label& pass);
     BlockDescriptor RegisterBlock(const IR::LocationDescriptor& location_descriptor, CodePtr entrypoint, size_t size);

@@ -50,6 +50,9 @@ public:
     inline bool IsLastUse() const {
         return is_being_used_count == 0 && current_references == 1 && size_t(accumulated_uses) + 1 == size_t(total_uses);
     }
+    inline bool HasFutureUses() const {
+        return size_t(accumulated_uses) + size_t(current_references) < size_t(total_uses);
+    }
     inline void ReadLock() noexcept {
         ASSERT(size_t(is_being_used_count) + 1 < (std::numeric_limits<decltype(is_being_used_count)>::max)());
         ASSERT(!bool(is_scratch));
@@ -146,7 +149,7 @@ class RegAlloc final {
 public:
     using ArgumentInfo = std::array<Argument, IR::max_arg_count>;
     RegAlloc() noexcept = default;
-    void Reset(std::bitset<32> new_gpr_order, std::bitset<32> new_xmm_order) noexcept;
+    void Reset(std::bitset<32> new_gpr_order, std::bitset<32> new_xmm_order, std::bitset<32> new_pinned_gprs = {}) noexcept;
 
     ArgumentInfo GetArgumentInfo(const IR::Inst* inst) noexcept;
     void RegisterPseudoOperation(const IR::Inst* inst) noexcept;
@@ -178,6 +181,8 @@ public:
 
     void DefineValue(BlockOfCode& code, IR::Inst* inst, const Xbyak::Reg& reg) noexcept;
     void DefineValue(BlockOfCode& code, IR::Inst* inst, Argument& arg) noexcept;
+    void DefinePinnedValue(IR::Inst* inst, const Xbyak::Reg64& reg) noexcept;
+    void PreparePinnedWrite(BlockOfCode& code, const Xbyak::Reg64& reg) noexcept;
 
     void Release(const Xbyak::Reg& reg) noexcept;
 
@@ -299,12 +304,14 @@ private:
     alignas(64) std::array<HostLocInfo, NonSpillHostLocCount + SpillCount> hostloc_info;
     std::bitset<32> gpr_order;
     std::bitset<32> xmm_order;
+    std::bitset<32> pinned_gprs;
     size_t reserved_stack_space = 0;
     u64 dirty_lo = 0;
     u64 dirty_hi = 0;
     u64 occupied_lo = 0;
     u64 occupied_hi = 0;
     mutable u32 touched_regs = 0;
+    bool in_host_call = false;
 };
 
 }  // namespace Dynarmic::Backend::X64

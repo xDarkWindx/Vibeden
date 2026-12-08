@@ -197,6 +197,60 @@ void A64EmitX64::GenFastmemFallbacks() {
                 code.ret();
                 PerfMapRegister(exclusive_write_fallbacks[std::make_tuple(ordered, 128, vaddr_idx, value_idx)], code.getCurr(), "a64_exclusive_write_fallback_128");
 
+                if (!ordered) {
+                    for (const size_t xbits : {size_t{32}, size_t{64}}) {
+                        const auto& read_cb = read_callbacks[xbits == 32 ? 2 : 3].second;
+                        code.align();
+                        read_xmm_fallbacks[std::make_tuple(xbits, vaddr_idx, value_idx)] = code.getCurr<void (*)()>();
+                        ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(value_idx));
+                        if (vaddr_idx != code.ABI_PARAM2.getIdx()) {
+                            code.mov(code.ABI_PARAM2, Xbyak::Reg64{vaddr_idx});
+                        }
+                        code.mov(code.ABI_PARAM3, xbits / CHAR_BIT);
+                        read_cb.EmitCall(code);
+                        if (xbits == 32) {
+                            if (code.HasHostFeature(HostFeature::AVX)) {
+                                code.vmovd(Xbyak::Xmm{value_idx}, code.ABI_RETURN.cvt32());
+                            } else {
+                                code.movd(Xbyak::Xmm{value_idx}, code.ABI_RETURN.cvt32());
+                            }
+                        } else {
+                            if (code.HasHostFeature(HostFeature::AVX)) {
+                                code.vmovq(Xbyak::Xmm{value_idx}, code.ABI_RETURN);
+                            } else {
+                                code.movq(Xbyak::Xmm{value_idx}, code.ABI_RETURN);
+                            }
+                        }
+                        ABI_PopCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(value_idx));
+                        code.ret();
+
+                        const auto& write_cb = write_callbacks[xbits == 32 ? 2 : 3].second;
+                        code.align();
+                        write_xmm_fallbacks[std::make_tuple(xbits, vaddr_idx, value_idx)] = code.getCurr<void (*)()>();
+                        ABI_PushCallerSaveRegistersAndAdjustStack(code);
+                        if (vaddr_idx != code.ABI_PARAM2.getIdx()) {
+                            code.mov(code.ABI_PARAM2, Xbyak::Reg64{vaddr_idx});
+                        }
+                        if (xbits == 32) {
+                            if (code.HasHostFeature(HostFeature::AVX)) {
+                                code.vmovd(code.ABI_PARAM3.cvt32(), Xbyak::Xmm{value_idx});
+                            } else {
+                                code.movd(code.ABI_PARAM3.cvt32(), Xbyak::Xmm{value_idx});
+                            }
+                        } else {
+                            if (code.HasHostFeature(HostFeature::AVX)) {
+                                code.vmovq(code.ABI_PARAM3, Xbyak::Xmm{value_idx});
+                            } else {
+                                code.movq(code.ABI_PARAM3, Xbyak::Xmm{value_idx});
+                            }
+                        }
+                        code.mov(code.ABI_PARAM4, xbits / CHAR_BIT);
+                        write_cb.EmitCall(code);
+                        ABI_PopCallerSaveRegistersAndAdjustStack(code);
+                        code.ret();
+                    }
+                }
+
                 if (value_idx == 4 || value_idx == 15) {
                     continue;
                 }
@@ -283,7 +337,9 @@ void A64EmitX64::GenFastmemFallbacks() {
 }
 
 #define Axx A64
+#define AXX_HAS_XMM_FASTMEM
 #include "dynarmic/backend/x64/emit_x64_memory.cpp.inc"
+#undef AXX_HAS_XMM_FASTMEM
 #undef Axx
 
 void A64EmitX64::EmitA64ReadMemory8(A64EmitContext& ctx, IR::Inst* inst) {
