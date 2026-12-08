@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // EDEN_JIT_OFF (boot): a comma list of JIT optimizations to turn off, to bisect a miscompile in one
-// build (Ocarina's 2002-6005 panic after Continue, 2026-12-08). Empty or unset: all on. "all" turns
-// every listed one off. Names: superblock, irfold, bitfield, memdisp, leascale, xmmhints, fusecb,
+// build (Ocarina's 2002-6005 panic after Continue, 2026-12-08). Unset or empty: the default list,
+// "xmmfastmem" (PC AMD 2026-12-08: off loads Ocarina, memdisp or directpin off do not; the defect in
+// it is not found yet). "none" turns nothing off; "all" turns every listed one off. Names: superblock, irfold, bitfield, memdisp, leascale, xmmhints, fusecb,
 // fpflags, fpucomis, termregs, selfloop, directpin, regmove, xmmfastmem, addlea, inlinersb,
 // upperzero. An unknown name is logged as an error and ignored (nothing else turns off).
 // Off means the code path before the optimization (the commits c502c8d, f334540); what stays on
@@ -51,10 +52,14 @@ inline constexpr std::string_view names[] = {
 };
 static_assert(std::size(names) == static_cast<size_t>(JitOpt::Count));
 
+/// What stays off when EDEN_JIT_OFF is unset: optimizations with a reproduced defect still open.
+inline constexpr const char* kDefaultOff = "xmmfastmem";
+
 inline unsigned Parse() {
     const char* text = std::getenv("EDEN_JIT_OFF");
+    const bool by_default = text == nullptr || *text == '\0';
     unsigned mask = 0;
-    std::string_view rest{text != nullptr ? text : ""};
+    std::string_view rest{by_default ? kDefaultOff : text};
     while (!rest.empty()) {
         const size_t comma = rest.find(',');
         std::string_view item = rest.substr(0, comma);
@@ -66,6 +71,9 @@ inline unsigned Parse() {
             item.remove_suffix(1);
         }
         if (item.empty()) {
+            continue;
+        }
+        if (item == "none") {
             continue;
         }
         if (item == "all") {
@@ -89,7 +97,8 @@ inline unsigned Parse() {
             off += (off.empty() ? "" : ",") + std::string{names[i]};
         }
     }
-    LOG_INFO(Core_ARM, "EDEN_JIT_OFF: off {}", off.empty() ? "none" : off);
+    LOG_INFO(Core_ARM, "EDEN_JIT_OFF: off {} (origin: {})", off.empty() ? "none" : off,
+             by_default ? "default" : "EDEN_JIT_OFF");
     return mask;
 }
 
