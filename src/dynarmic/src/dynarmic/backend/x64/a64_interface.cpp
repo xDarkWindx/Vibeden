@@ -34,6 +34,7 @@
 #include "dynarmic/backend/x64/jitstate_info.h"
 #include "dynarmic/backend/x64/shared_code.h"
 #include "dynarmic/common/atomic.h"
+#include "dynarmic/common/jit_opt_off.h"
 #include "dynarmic/frontend/A64/translate/a64_translate.h"
 #include "dynarmic/interface/A64/a64.h"
 #include "dynarmic/ir/basic_block.h"
@@ -857,7 +858,8 @@ private:
                             .wall_clock_cntpct = conf.wall_clock_cntpct,
                             .enable_pauth_returns = conf.enable_pauth_returns,
                             .address_space_bits = conf.page_table_address_space_bits,
-                            .code_ranges = &block_code_ranges});
+                            .code_ranges = &block_code_ranges,
+                            .enable_superblock = !JitOptOff(JitOpt::Superblock)});
             Optimization::Optimize(ir_block, conf, polyfill_options);
         } catch (const std::exception& error) {
             LOG_CRITICAL(Core_ARM, "JIT translate of {:#x} (core {}) threw: {}",
@@ -906,7 +908,8 @@ private:
                                 .wall_clock_cntpct = conf.wall_clock_cntpct,
                                 .enable_pauth_returns = conf.enable_pauth_returns,
                                 .address_space_bits = conf.page_table_address_space_bits,
-                                .code_ranges = &block_code_ranges});
+                                .code_ranges = &block_code_ranges,
+                            .enable_superblock = !JitOptOff(JitOpt::Superblock)});
                 Optimization::Optimize(ir_block, conf, polyfill_options);
             } catch (const std::exception& error) {
                 LOG_CRITICAL(Core_ARM, "JIT translate of chained {:#x} (core {}) threw: {}",

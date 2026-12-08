@@ -25,6 +25,7 @@
 #include <boost/container/stable_vector.hpp>
 #include <boost/container/small_vector.hpp>
 
+#include "dynarmic/common/jit_opt_off.h"
 #include "dynarmic/backend/x64/xbyak.h"
 #include "dynarmic/mcl/bit.hpp"
 #include "dynarmic/backend/exception_handler.h"
@@ -193,6 +194,9 @@ struct EmitContext {
         xmm_upper64_zero.push_back(inst);
     }
     [[nodiscard]] bool IsXmmUpper32Zero(const IR::Inst* inst) const noexcept {
+        if (JitOptOff(JitOpt::UpperZero)) {
+            return false;
+        }
         for (const auto* k : xmm_upper32_zero) {
             if (k == inst) {
                 return true;
@@ -201,6 +205,9 @@ struct EmitContext {
         return false;
     }
     [[nodiscard]] bool IsXmmUpper64Zero(const IR::Inst* inst) const noexcept {
+        if (JitOptOff(JitOpt::UpperZero)) {
+            return false;
+        }
         if (IsXmmUpper32Zero(inst)) {
             return true;
         }

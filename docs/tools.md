@@ -144,6 +144,9 @@ Se o ambiente real (Windows/MSVC/jogo) estiver disponível, prefira validação 
   - `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=N` / `_SYNC_WINDOW_MIB=N` — janela de storage nativo (padrão 8 MiB; `0` = exato).
   - `EDEN_NX2_MACRO_REFRESH=1`, `EDEN_NX2_RESETFIX=0`, `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`, `EDEN_NX2_AV1_DECODER=gav1|ffmpeg`,
     `EDEN_MME_JIT=0`, `EDEN_NATIVE_FRONTEND=lower|ampere|auto|compare`, `EDEN_NO_HEAP_REUSE=1`.
+  - `EDEN_JIT_OFF=nome,...|all` — desliga otimizações do JIT para bissecção num build (`dynarmic/common/jit_opt_off.h`:
+    `superblock`, `irfold`, `bitfield`, `memdisp`, `leascale`, `xmmhints`, `fusecb`, `fpflags`, `fpucomis`, `termregs`,
+    `selfloop`, `directpin`, `regmove`, `xmmfastmem`, `addlea`, `inlinersb`, `upperzero`); log `EDEN_JIT_OFF: off ...`.
 - **Diagnóstico (desligado por padrão):**
   - `EDEN_BACK_THREAD_STATS=1|2|3[,grupos]` — estatísticas da trás + CSV de quadros (`video_core/back_stats_selection.h`).
   - `EDEN_NX2_DEBUG_SERVER=<host>:<porta>`, `EDEN_NX2_DEBUG_DIR=<pasta>` — servidor de depuração.

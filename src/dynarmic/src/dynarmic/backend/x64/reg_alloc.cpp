@@ -12,6 +12,7 @@
 #include <utility>
 
 #include <fmt/ostream.h>
+#include "dynarmic/common/jit_opt_off.h"
 #include "dynarmic/backend/x64/hostloc.h"
 #include "common/assert.h"
 #include <bit>
@@ -343,7 +344,7 @@ HostLoc RegAlloc::UseScratchImpl(BlockOfCode& code, IR::Value use_value, std::bi
             return current_location;
         }
         // Not last use: prefer copying into an empty register in desired_locations instead of spilling current_location!
-        if (desired_locations.count() > 1) {
+        if (desired_locations.count() > 1 && !JitOptOff(JitOpt::RegMove)) {
             for (size_t i = 0; i < desired_locations.size(); ++i) {
                 const HostLoc cand = HostLoc(i);
                 if (desired_locations.test(i) && cand != current_location &&
@@ -619,7 +620,7 @@ void RegAlloc::Exchange(BlockOfCode& code, HostLoc a, HostLoc b) noexcept {
 void RegAlloc::MoveOutOfTheWay(BlockOfCode& code, HostLoc reg) noexcept {
     ASSERT(!LocInfo(reg).IsLocked());
     if (!LocInfo(reg).IsEmpty()) {
-        if (!in_host_call && (HostLocIsGPR(reg) || HostLocIsXMM(reg))) {
+        if (!in_host_call && (HostLocIsGPR(reg) || HostLocIsXMM(reg)) && !JitOptOff(JitOpt::RegMove)) {
             const auto& order = HostLocIsGPR(reg) ? gpr_order : xmm_order;
             for (size_t i = 0; i < order.size(); ++i) {
                 const HostLoc cand = HostLoc(i);

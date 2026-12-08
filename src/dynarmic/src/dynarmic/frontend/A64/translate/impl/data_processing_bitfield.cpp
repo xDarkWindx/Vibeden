@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: 0BSD
  */
 
+#include "dynarmic/common/jit_opt_off.h"
 #include "dynarmic/frontend/A64/translate/impl/impl.h"
 
 namespace Dynarmic::A64 {
@@ -25,6 +26,14 @@ bool TranslatorVisitor::SBFM(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, 
 
     const size_t datasize = sf ? 64 : 32;
     const auto src = X(datasize, Rn);
+    if (JitOptOff(JitOpt::Bitfield)) {
+        auto bot_exact = ir.And(ir.RotateRight(src, ir.Imm8(R)), I(datasize, masks->wmask));
+        auto top_exact = ir.ReplicateBit(src, S);
+        top_exact = ir.And(top_exact, I(datasize, ~masks->tmask));
+        bot_exact = ir.And(bot_exact, I(datasize, masks->tmask));
+        X(datasize, Rd, ir.Or(top_exact, bot_exact));
+        return true;
+    }
     const u64 full_mask = sf ? ~u64(0) : u64(0xFFFF'FFFFu);
     const u64 bot_mask = (masks->wmask & masks->tmask) & full_mask;
 
@@ -60,6 +69,11 @@ bool TranslatorVisitor::BFM(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, R
     const size_t datasize = sf ? 64 : 32;
     const auto dst = X(datasize, Rd);
     const auto src = X(datasize, Rn);
+    if (JitOptOff(JitOpt::Bitfield)) {
+        const auto bot = ir.Or(ir.And(dst, I(datasize, ~masks->wmask)), ir.And(ir.RotateRight(src, ir.Imm8(R)), I(datasize, masks->wmask)));
+        X(datasize, Rd, ir.Or(ir.And(dst, I(datasize, ~masks->tmask)), ir.And(bot, I(datasize, masks->tmask))));
+        return true;
+    }
     const u64 full_mask = sf ? ~u64(0) : u64(0xFFFF'FFFFu);
     // Exact Boolean identity: (dst & ~tmask) | (((dst & ~wmask) | (ror(src, R) & wmask)) & tmask)
     // == (dst & ~(wmask & tmask)) | (ror(src, R) & (wmask & tmask)).
@@ -101,6 +115,11 @@ bool TranslatorVisitor::UBFM(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, 
 
     const size_t datasize = sf ? 64 : 32;
     const auto src = X(datasize, Rn);
+    if (JitOptOff(JitOpt::Bitfield)) {
+        const auto bot = ir.And(ir.RotateRight(src, ir.Imm8(R)), I(datasize, masks->wmask));
+        X(datasize, Rd, ir.And(bot, I(datasize, masks->tmask)));
+        return true;
+    }
     const u64 full_mask = sf ? ~u64(0) : u64(0xFFFF'FFFFu);
     const u64 mask = (masks->wmask & masks->tmask) & full_mask;
 

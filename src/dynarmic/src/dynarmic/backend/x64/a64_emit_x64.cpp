@@ -38,6 +38,7 @@
 #include "dynarmic/backend/x64/perf_map.h"
 #include "dynarmic/backend/x64/shared_code.h"
 #include "dynarmic/backend/x64/stack_layout.h"
+#include "dynarmic/common/jit_opt_off.h"
 #include "dynarmic/frontend/A64/a64_location_descriptor.h"
 #include "dynarmic/frontend/A64/a64_types.h"
 #include "dynarmic/ir/acc_type.h"
@@ -772,7 +773,8 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
 
     // Pre-pass 1: fold Add64(base, imm32, 0) / Sub64(base, imm32, 1) directly into fastmem
     // addressing [r13 + base + disp32] when 64-bit fastmem is active.
-    if (conf.fastmem_pointer && exception_handler.SupportsFastmem() && conf.fastmem_address_space_bits == 64) {
+    if (conf.fastmem_pointer && exception_handler.SupportsFastmem() && conf.fastmem_address_space_bits == 64 &&
+        !JitOptOff(JitOpt::MemDisp)) {
         for (auto& inst : block.instructions) {
             const auto op = inst.GetOpcode();
             const bool is_read = op == IR::Opcode::A64ReadMemory8 || op == IR::Opcode::A64ReadMemory16 ||
@@ -830,6 +832,9 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
 
     // Pre-pass 1b: fold Add64(base, LogicalShiftLeft64(idx, 1/2/3), 0) -> scaled LEA [base + idx*(1<<s)].
     for (auto& inst : block.instructions) {
+        if (JitOptOff(JitOpt::LeaScale)) {
+            break;
+        }
         if (inst.GetOpcode() != IR::Opcode::Add64 || inst.HasAssociatedPseudoOperation()) {
             continue;
         }
@@ -979,6 +984,10 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
                 }
             }
         }
+        if (JitOptOff(JitOpt::XmmHints)) {
+            get_elem_candidates.clear();
+            getq_candidates.clear();
+        }
         for (const auto& [cand, ok] : get_elem_candidates) {
             if (ok) {
                 ctx.prefer_xmm_get_elem.push_back(cand);
@@ -996,7 +1005,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
     // Pre-pass 2: fuse IsZero32/64 or TestBit directly into A64SetCheckBit -> CheckBit terminal
     // so CBZ/CBNZ/TBZ/TBNZ emit a single `test` or `bt` with no sete/movzx/stack store.
     const bool has_sse41 = code.HasHostFeature(HostFeature::SSE41);
-    if (flag_branch_mode >= 2 && !conf.enable_cycle_counting &&
+    if (flag_branch_mode >= 2 && !conf.enable_cycle_counting && !JitOptOff(JitOpt::FuseCheckBit) &&
         std::holds_alternative<IR::Term::CheckBit>(block.terminal)) {
         IR::Inst* last_set_cb = nullptr;
         bool flags_ok_after_cb = true;
@@ -1046,7 +1055,8 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
     // (preserving host flags) and cpsr_nzcv is overwritten later in the same block with no
     // intervening NZCV reads or block-exiting ops, emit only ucomiss/ucomisd (skipping the
     // 9-insn NZCV bit-packing and [r15+cpsr_nzcv] store).
-    if (track_host_flags && !conf.very_verbose_debugging_output && !conf.check_halt_on_memory_access) {
+    if (track_host_flags && !conf.very_verbose_debugging_output && !conf.check_halt_on_memory_access &&
+        !JitOptOff(JitOpt::FpFlagsOnly)) {
         for (auto it = block.instructions.begin(); it != block.instructions.end(); ++it) {
             if (it->GetOpcode() != IR::Opcode::A64SetNZCV || it->GetArg(0).IsImmediate()) {
                 continue;
@@ -1115,7 +1125,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
     // Pre-pass 2c: keep the target PC of a terminal A64SetPC live in r9 for FastDispatchHint /
     // PopRSBHint, and keep packed NZCV of a terminal A64SetNZCV live in eax for If terminals
     // (avoiding [r15 + pc] and [r15 + cpsr_nzcv] store-to-load forwarding stalls).
-    if (!conf.enable_cycle_counting && !ctx.IsSingleStep()) {
+    if (!conf.enable_cycle_counting && !ctx.IsSingleStep() && !JitOptOff(JitOpt::TermRegs)) {
         IR::Inst* last_non_void = nullptr;
         for (auto& inst : block.instructions) {
             if (inst.GetOpcode() != IR::Opcode::Void) {
@@ -1152,7 +1162,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
     IR::Cond self_loop_if_cond = IR::Cond::AL;
     const IR::Term::LeafTerminal* self_loop_exit_leaf = nullptr;
 
-    if (omit_frame_pointer && !conf.enable_cycle_counting &&
+    if (omit_frame_pointer && !conf.enable_cycle_counting && !JitOptOff(JitOpt::SelfLoop) &&
         !ctx.IsSingleStep() && !conf.very_verbose_debugging_output &&
         !pin_stats && !pin_verify && !conf.check_halt_on_memory_access) {
         const IR::LocationDescriptor self_loc = block.Location();
@@ -1408,7 +1418,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
     // Pre-pass 3b: direct-to-pin fastmem loads (runs after Pre-pass 3 so loop-promoted regs also benefit).
     // Fuses A64ReadMemory{8,16,32,64} -> [optional ZeroExtend] -> A64SetX/A64SetW(pinned) directly into
     // `mov pin, [r13 + vaddr + disp]` (eliminating scratch reg + copy on hot loads and virtual calls).
-    if (!pin_verify && !pin_stats && !conf.check_halt_on_memory_access &&
+    if (!pin_verify && !pin_stats && !conf.check_halt_on_memory_access && !JitOptOff(JitOpt::DirectPin) &&
         !conf.very_verbose_debugging_output && conf.fastmem_pointer && exception_handler.SupportsFastmem()) {
         const auto next_non_void = [&](auto it) {
             ++it;
@@ -2457,7 +2467,7 @@ void A64EmitX64::EmitA64SetS(A64EmitContext& ctx, IR::Inst* inst) {
 
     const Xbyak::Xmm to_store = ctx.reg_alloc.UseXmm(code, args[1]);
     const auto arg1 = inst->GetArg(1);
-    if (!arg1.IsImmediate()) {
+    if (!arg1.IsImmediate() && !JitOptOff(JitOpt::UpperZero)) {
         const IR::Inst* src = arg1.GetInst();
         const auto op = src->GetOpcode();
         if (op == IR::Opcode::A64GetS || op == IR::Opcode::ZeroVector || ctx.IsXmmUpper32Zero(src)) {
@@ -2482,7 +2492,7 @@ void A64EmitX64::EmitA64SetD(A64EmitContext& ctx, IR::Inst* inst) {
     const auto addr = xword[code.ABI_JIT_PTR + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
 
     const auto arg1 = inst->GetArg(1);
-    if (!arg1.IsImmediate()) {
+    if (!arg1.IsImmediate() && !JitOptOff(JitOpt::UpperZero)) {
         const IR::Inst* src = arg1.GetInst();
         const auto op = src->GetOpcode();
         if (op == IR::Opcode::VectorZeroUpper || op == IR::Opcode::ZeroExtendLongToQuad ||
@@ -2852,7 +2862,7 @@ bool EmitTerminalImpl(A64EmitX64& e, IR::Term::PopRSBHint, IR::LocationDescripto
                 e.code.jmp(e.terminal_handler_pop_rsb_dry);
                 return true;
             }
-        } else if (e.indirect_cache_mode != 1) {
+        } else if (e.indirect_cache_mode != 1 && !JitOptOff(JitOpt::InlineRsb)) {
             // Per-site inline RSB pop: gives each RET its own indirect jump RIP for hardware BTB/ITTAGE
             // prediction, and reuses PC already in r9 + compile-time known FPCR.
             e.EmitCalculateLocationDescriptor(e.terminal_known_fpcr, e.terminal_pc_in_r9);

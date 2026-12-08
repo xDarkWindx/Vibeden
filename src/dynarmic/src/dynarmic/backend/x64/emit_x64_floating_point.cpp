@@ -13,6 +13,7 @@
 #include "common/assert.h"
 #include "common/common_types.h"
 #include "dynarmic/mcl/integer_of_size.hpp"
+#include "dynarmic/common/jit_opt_off.h"
 #include "dynarmic/backend/x64/xbyak.h"
 
 #include "dynarmic/backend/x64/abi.h"
@@ -1473,7 +1474,7 @@ static Xbyak::Reg64 SetFpscrNzcvFromFlags(BlockOfCode& code, EmitContext& ctx, b
     //   2       0110     0100000100000000 = 0x4100
     //   3       0011     0000000100000001 = 0x0101
 
-    if (ctx.track_host_flags && code.HasHostFeature(HostFeature::FastBMI2)) {
+    if (ctx.track_host_flags && code.HasHostFeature(HostFeature::FastBMI2) && !JitOptOff(JitOpt::FpUcomis)) {
         // Flag-preserving BMI2 path: avoids fixed RCX, avoids microcoded rcl, and preserves
         // ucomis/comis ZF/PF/CF for subsequent FCSEL and B.cond.
         const Xbyak::Reg64 nzcv = ctx.reg_alloc.ScratchGpr(code);

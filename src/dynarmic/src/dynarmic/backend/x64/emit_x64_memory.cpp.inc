@@ -179,7 +179,8 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
 
 #ifdef AXX_HAS_XMM_FASTMEM
     if constexpr (bitsize == 32 || bitsize == 64) {
-        if (!ordered && fastmem_marker && args[2].GetImmediateAccType() == IR::AccType::VEC) {
+        if (!ordered && fastmem_marker && args[2].GetImmediateAccType() == IR::AccType::VEC &&
+            !JitOptOff(JitOpt::XmmFastmem)) {
             const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(code, args[1]);
             const Xbyak::Xmm value = ctx.reg_alloc.ScratchXmm(code);
             const auto wrapped_fn = read_xmm_fallbacks[std::make_tuple(bitsize, vaddr.getIdx(), value.getIdx())];
@@ -360,7 +361,7 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
 
 #ifdef AXX_HAS_XMM_FASTMEM
     if constexpr (bitsize == 32 || bitsize == 64) {
-        if (!ordered && fastmem_marker && !args[2].IsImmediate() &&
+        if (!ordered && fastmem_marker && !args[2].IsImmediate() && !JitOptOff(JitOpt::XmmFastmem) &&
             (args[3].GetImmediateAccType() == IR::AccType::VEC || args[2].IsInXmm(ctx.reg_alloc))) {
             const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(code, args[1]);
             const Xbyak::Xmm value = ctx.reg_alloc.UseXmm(code, args[2]);

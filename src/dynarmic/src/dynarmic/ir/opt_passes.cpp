@@ -13,6 +13,7 @@
 
 #include "common/container/unordered_map.h"
 #include "boost/container/small_vector.hpp"
+#include "dynarmic/common/jit_opt_off.h"
 #include "dynarmic/frontend/A32/a32_ir_emitter.h"
 #include "dynarmic/frontend/A32/a32_location_descriptor.h"
 #include "dynarmic/frontend/A32/a32_types.h"
@@ -544,7 +545,7 @@ static void A64GetSetElimination(IR::Block& block) {
                 ir.SetInsertionPointBefore(&*get_inst);
                 get_inst->ReplaceUsesWith(ir.LeastSignificantWord(IR::U64{info.register_value}));
             }
-        } else if (!info.register_value.IsEmpty()
+        } else if (!info.register_value.IsEmpty() && !JitOptOff(JitOpt::IrFold)
             && info.set_instruction_present
             && tracking_type == TrackingType::X
             && info.tracking_type == TrackingType::W) {
@@ -556,14 +557,14 @@ static void A64GetSetElimination(IR::Block& block) {
                 ir.SetInsertionPointBefore(&*get_inst);
                 get_inst->ReplaceUsesWith(ir.ZeroExtendWordToLong(IR::U32{info.register_value}));
             }
-        } else if (!info.register_value.IsEmpty()
+        } else if (!info.register_value.IsEmpty() && !JitOptOff(JitOpt::IrFold)
             && tracking_type == TrackingType::D
             && info.tracking_type == TrackingType::Q) {
             // SetQ/GetQ -> GetD reads the lower 64 bits with upper 64 bits zeroed.
             A64::IREmitter ir{block};
             ir.SetInsertionPointBefore(&*get_inst);
             get_inst->ReplaceUsesWith(ir.VectorZeroUpper(IR::U128{info.register_value}));
-        } else if (!info.register_value.IsEmpty()
+        } else if (!info.register_value.IsEmpty() && !JitOptOff(JitOpt::IrFold)
             && info.set_instruction_present
             && tracking_type == TrackingType::Q
             && info.tracking_type == TrackingType::D) {
@@ -740,7 +741,7 @@ static void FoldAdd(IR::Inst& inst, bool is_32_bit) {
             return;
         }
         const auto sub_op = is_32_bit ? Op::Sub32 : Op::Sub64;
-        if (lhs_inst->GetOpcode() == sub_op && carry.IsZero() &&
+        if (lhs_inst->GetOpcode() == sub_op && carry.IsZero() && !JitOptOff(JitOpt::IrFold) &&
             lhs_inst->GetArg(1).IsImmediate() && lhs_inst->GetArg(2).IsImmediate() && lhs_inst->GetArg(2).GetU1()) {
             const u64 combined = rhs.GetImmediateAsU64() - lhs_inst->GetArg(1).GetImmediateAsU64();
             if (combined == 0) {
@@ -780,7 +781,8 @@ static void FoldAND(IR::Inst& inst, bool is_32_bit) {
             ReplaceUsesWith(inst, is_32_bit, 0);
         } else if (rhs.HasAllBitsSet()) {
             inst.ReplaceUsesWith(lhs);
-        } else if (!lhs.IsImmediate() && !rhs.IsImmediate() && lhs.GetInstRecursive() == rhs.GetInstRecursive()) {
+        } else if (!lhs.IsImmediate() && !rhs.IsImmediate() && lhs.GetInstRecursive() == rhs.GetInstRecursive() &&
+                   !JitOptOff(JitOpt::IrFold)) {
             inst.ReplaceUsesWith(lhs);
         }
     }
@@ -872,7 +874,8 @@ static void FoldEOR(IR::Inst& inst, bool is_32_bit) {
         const auto rhs = inst.GetArg(1);
         if (rhs.IsZero()) {
             inst.ReplaceUsesWith(lhs);
-        } else if (!lhs.IsImmediate() && !rhs.IsImmediate() && lhs.GetInstRecursive() == rhs.GetInstRecursive()) {
+        } else if (!lhs.IsImmediate() && !rhs.IsImmediate() && lhs.GetInstRecursive() == rhs.GetInstRecursive() &&
+                   !JitOptOff(JitOpt::IrFold)) {
             ReplaceUsesWith(inst, is_32_bit, 0);
         }
     }
@@ -971,7 +974,8 @@ static void FoldOR(IR::Inst& inst, bool is_32_bit) {
         const auto rhs = inst.GetArg(1);
         if (rhs.IsZero()) {
             inst.ReplaceUsesWith(lhs);
-        } else if (!lhs.IsImmediate() && !rhs.IsImmediate() && lhs.GetInstRecursive() == rhs.GetInstRecursive()) {
+        } else if (!lhs.IsImmediate() && !rhs.IsImmediate() && lhs.GetInstRecursive() == rhs.GetInstRecursive() &&
+                   !JitOptOff(JitOpt::IrFold)) {
             inst.ReplaceUsesWith(lhs);
         }
     }
@@ -1034,7 +1038,7 @@ static void FoldSub(IR::Inst& inst, bool is_32_bit) {
     const auto rhs = inst.GetArg(1);
     const auto carry = inst.GetArg(2);
 
-    if (rhs.IsZero() && carry.IsImmediate() && carry.GetU1()) {
+    if (rhs.IsZero() && carry.IsImmediate() && carry.GetU1() && !JitOptOff(JitOpt::IrFold)) {
         inst.ReplaceUsesWith(lhs);
         return;
     }
@@ -1244,6 +1248,9 @@ static void ConstantPropagation(IR::Block& block) {
             break;
         case Op::VectorOr:
         case Op::VectorAnd: {
+            if (JitOptOff(JitOpt::IrFold)) {
+                break;
+            }
             const auto lhs = inst.GetArg(0);
             const auto rhs = inst.GetArg(1);
             if (!lhs.IsImmediate() && !rhs.IsImmediate() && lhs.GetInstRecursive() == rhs.GetInstRecursive()) {
@@ -1252,6 +1259,9 @@ static void ConstantPropagation(IR::Block& block) {
             break;
         }
         case Op::VectorZeroUpper: {
+            if (JitOptOff(JitOpt::IrFold)) {
+                break;
+            }
             const auto arg = inst.GetArg(0);
             if (!arg.IsImmediate()) {
                 const auto src_op = arg.GetInstRecursive()->GetOpcode();

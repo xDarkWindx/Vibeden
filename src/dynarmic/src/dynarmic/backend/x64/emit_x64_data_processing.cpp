@@ -12,6 +12,7 @@
 #include "common/assert.h"
 #include "common/common_types.h"
 
+#include "dynarmic/common/jit_opt_off.h"
 #include "dynarmic/backend/x64/block_of_code.h"
 #include "dynarmic/backend/x64/emit_x64.h"
 #include "dynarmic/ir/basic_block.h"
@@ -1097,10 +1098,12 @@ static void EmitAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, size_t 
     auto& carry_in = args[2];
 
     // Consider using LEA (non-destructive 3-operand so base registers stay live without copying/spilling).
-    if (!carry_inst && !overflow_inst && !nzcv_inst && carry_in.IsImmediate() && !carry_in.GetImmediateU1()) {
+    // A scaled fold (pre-pass 1b) needs the lea whatever EDEN_JIT_OFF=addlea says.
+    const u8 lea_scale = ctx.GetFoldedLeaScale(inst);
+    if (!carry_inst && !overflow_inst && !nzcv_inst && carry_in.IsImmediate() && !carry_in.GetImmediateU1() &&
+        (lea_scale != 0 || !JitOptOff(JitOpt::AddLea))) {
         const bool arg0_zero = args[0].IsImmediate() && args[0].GetImmediateU64() == 0;
         const bool arg1_zero = args[1].IsImmediate() && args[1].GetImmediateU64() == 0;
-        const u8 lea_scale = ctx.GetFoldedLeaScale(inst);
         if (lea_scale != 0) {
             Xbyak::Reg64 const op1 = ctx.reg_alloc.UseGpr(code, args[0]);
             Xbyak::Reg64 const op2 = ctx.reg_alloc.UseGpr(code, args[1]);
@@ -1738,8 +1741,8 @@ void EmitX64::EmitZeroExtendWordToLong(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     if (args[0].IsInXmm(ctx.reg_alloc)) {
         const auto arg0 = inst->GetArg(0);
-        if (!arg0.IsImmediate() && (arg0.GetInst()->GetOpcode() == IR::Opcode::A64ReadMemory32 ||
-                                    ctx.IsXmmUpper32Zero(arg0.GetInst()))) {
+        if (!arg0.IsImmediate() && !JitOptOff(JitOpt::UpperZero) &&
+            (arg0.GetInst()->GetOpcode() == IR::Opcode::A64ReadMemory32 || ctx.IsXmmUpper32Zero(arg0.GetInst()))) {
             // Bits 32..127 are already guaranteed zero inside XMM.
             ctx.reg_alloc.DefineValue(code, inst, args[0]);
             ctx.MarkXmmUpper32Zero(inst);
@@ -1809,7 +1812,7 @@ void EmitX64::EmitZeroExtendLongToQuad(EmitContext& ctx, IR::Inst* inst) {
         ctx.MarkXmmUpper64Zero(inst);
     } else {
         const auto arg0 = inst->GetArg(0);
-        if (args[0].IsInXmm(ctx.reg_alloc) && !arg0.IsImmediate()) {
+        if (args[0].IsInXmm(ctx.reg_alloc) && !arg0.IsImmediate() && !JitOptOff(JitOpt::UpperZero)) {
             const auto src_op = arg0.GetInst()->GetOpcode();
             if (src_op == IR::Opcode::ZeroExtendWordToLong || src_op == IR::Opcode::A64ReadMemory64 ||
                 ctx.IsXmmUpper64Zero(arg0.GetInst())) {

@@ -15,6 +15,7 @@ add_library(dynarmic STATIC
     common/always_false.h
     common/cast_util.h
     common/fritchii_cheap_barriers.h
+    common/jit_opt_off.h
     common/crypto/aes.cpp
     common/crypto/aes.h
     common/crypto/crc32.cpp
