@@ -156,6 +156,10 @@ public:
     inline bool IsValueLive(const IR::Inst* inst) const noexcept {
         return !!ValueLocation(inst);
     }
+    /// Where a value is now, without using it (EDEN_JIT_VERIFY_UPPERZERO reads an aliased value).
+    [[nodiscard]] std::optional<HostLoc> LocationOf(const IR::Inst* inst) const noexcept {
+        return ValueLocation(inst);
+    }
     inline Xbyak::Reg64 UseGpr(BlockOfCode& code, Argument& arg) noexcept {
         ASSERT(!arg.allocated);
         arg.allocated = true;

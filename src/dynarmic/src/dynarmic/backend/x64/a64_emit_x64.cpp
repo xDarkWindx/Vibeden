@@ -2471,6 +2471,7 @@ void A64EmitX64::EmitA64SetS(A64EmitContext& ctx, IR::Inst* inst) {
         const IR::Inst* src = arg1.GetInst();
         const auto op = src->GetOpcode();
         if (op == IR::Opcode::A64GetS || op == IR::Opcode::ZeroVector || ctx.IsXmmUpper32Zero(src)) {
+            EmitVerifyUpperZero(ctx, to_store, 32, 1, src);
             code.movaps(addr, to_store);
             return;
         }
@@ -2499,6 +2500,7 @@ void A64EmitX64::EmitA64SetD(A64EmitContext& ctx, IR::Inst* inst) {
             op == IR::Opcode::ZeroVector || op == IR::Opcode::A64GetS || op == IR::Opcode::A64GetD ||
             ctx.IsXmmUpper64Zero(src)) {
             const Xbyak::Xmm to_store = ctx.reg_alloc.UseXmm(code, args[1]);
+            EmitVerifyUpperZero(ctx, to_store, 64, 2, src);
             code.movaps(addr, to_store);
             return;
         }

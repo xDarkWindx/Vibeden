@@ -1744,6 +1744,9 @@ void EmitX64::EmitZeroExtendWordToLong(EmitContext& ctx, IR::Inst* inst) {
         if (!arg0.IsImmediate() && !JitOptOff(JitOpt::UpperZero) &&
             (arg0.GetInst()->GetOpcode() == IR::Opcode::A64ReadMemory32 || ctx.IsXmmUpper32Zero(arg0.GetInst()))) {
             // Bits 32..127 are already guaranteed zero inside XMM.
+            if (const auto loc = ctx.reg_alloc.LocationOf(arg0.GetInst()); loc && HostLocIsXMM(*loc)) {
+                EmitVerifyUpperZero(ctx, HostLocToXmm(*loc), 32, 3, arg0.GetInst());
+            }
             ctx.reg_alloc.DefineValue(code, inst, args[0]);
             ctx.MarkXmmUpper32Zero(inst);
             return;
@@ -1817,6 +1820,9 @@ void EmitX64::EmitZeroExtendLongToQuad(EmitContext& ctx, IR::Inst* inst) {
             if (src_op == IR::Opcode::ZeroExtendWordToLong || src_op == IR::Opcode::A64ReadMemory64 ||
                 ctx.IsXmmUpper64Zero(arg0.GetInst())) {
                 // Already zero-extended in bits 64..127 inside XMM.
+                if (const auto loc = ctx.reg_alloc.LocationOf(arg0.GetInst()); loc && HostLocIsXMM(*loc)) {
+                    EmitVerifyUpperZero(ctx, HostLocToXmm(*loc), 64, 4, arg0.GetInst());
+                }
                 ctx.reg_alloc.DefineValue(code, inst, args[0]);
                 if (ctx.IsXmmUpper32Zero(arg0.GetInst())) {
                     ctx.MarkXmmUpper32Zero(inst);

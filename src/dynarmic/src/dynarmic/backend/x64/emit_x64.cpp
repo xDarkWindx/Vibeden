@@ -8,8 +8,12 @@
 
 #include "dynarmic/backend/x64/emit_x64.h"
 
+#include <algorithm>
 #include <atomic>
 #include <iterator>
+#include <mutex>
+#include <string>
+#include <vector>
 #include "dynarmic/common/crypto/qarma.h"
 
 #include "common/assert.h"
@@ -20,7 +24,9 @@
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
 
+#include "dynarmic/backend/x64/abi.h"
 #include "dynarmic/backend/x64/block_of_code.h"
+#include "dynarmic/common/jit_opt_off.h"
 #include "dynarmic/backend/x64/nzcv_util.h"
 #include "dynarmic/backend/x64/perf_map.h"
 #include "dynarmic/backend/x64/shared_code.h"
@@ -307,6 +313,95 @@ void EmitX64::EmitNZCVFromPackedFlags(EmitContext& ctx, IR::Inst* inst) {
         code.and_(nzcv, NZCV::x64_mask);
         ctx.reg_alloc.DefineValue(code, inst, nzcv);
     }
+}
+
+namespace {
+
+/// EDEN_JIT_VERIFY_UPPERZERO's report, called from generated code (caller-saved registers saved
+/// around it). packed: site in bits 0..15, then up to three producer opcodes + 1 (0 = none), the
+/// trusted value first and then its first argument's producer, outward.
+void ReportUpperZeroMiss(u64 location, u64 packed) {
+    static std::atomic<u64> misses{0};
+    static std::mutex mutex;
+    static std::vector<std::pair<u64, u64>> seen;
+    const u64 total = misses.fetch_add(1, std::memory_order_relaxed) + 1;
+    bool first = false;
+    {
+        std::scoped_lock lock{mutex};
+        const auto key = std::make_pair(location, packed);
+        if (seen.size() < 256 && std::find(seen.begin(), seen.end(), key) == seen.end()) {
+            seen.push_back(key);
+            first = true;
+        }
+    }
+    if (!first && (total & (total - 1)) != 0) {
+        return;
+    }
+    static constexpr const char* sites[] = {"?", "SetS store", "SetD store", "ZeroExtendWordToLong alias",
+                                            "ZeroExtendLongToQuad alias"};
+    const u16 site = u16(packed & 0xFFFF);
+    std::string chain;
+    for (unsigned level = 1; level <= 3; ++level) {
+        const u16 field = u16(packed >> (16 * level));
+        if (field == 0) {
+            break;
+        }
+        chain += (chain.empty() ? "" : " <- ") + std::string{IR::GetNameOf(IR::Opcode(field - 1))};
+    }
+    // The A64 location's low 56 bits are the guest pc of the block (A64::LocationDescriptor).
+    LOG_ERROR(Core_ARM,
+              "EDEN_JIT_VERIFY_UPPERZERO: miss #{} at {} (block pc {:#x}, location {:#018x}); trusted value "
+              "from {}{}",
+              total, site < std::size(sites) ? sites[site] : sites[0], location & ((u64{1} << 56) - 1), location,
+              chain.empty() ? "?" : chain, first ? "" : " (repeat)");
+}
+
+}  // namespace
+
+void EmitX64::EmitVerifyUpperZero(EmitContext& ctx, Xbyak::Xmm value, unsigned low_bits, u16 site, const IR::Inst* producer) {
+    if (!VerifyUpperZero() || !code.HasHostFeature(HostFeature::SSE41)) {
+        return;
+    }
+    u64 packed = site;
+    const IR::Inst* p = producer;
+    for (unsigned level = 1; level <= 3 && p != nullptr; ++level) {
+        packed |= u64(u16(u16(p->GetOpcode()) + 1)) << (16 * level);
+        if (p->NumArgs() == 0 || p->GetArg(0).IsImmediate()) {
+            break;
+        }
+        p = p->GetArg(0).GetInst();
+    }
+    const u64 location = ctx.block.Location().Value();
+    Xbyak::Label* const fail = ctx.GenSharedLabel();
+    Xbyak::Label* const back = ctx.GenSharedLabel();
+    // Flags and xmm0 as they were (the site may sit between a flag producer and its branch; xmm0 can
+    // hold a fallback's result). The stack is then 8 mod 16, as at a function's entry.
+    code.pushfq();
+    code.lea(rsp, ptr[rsp - 16]);
+    code.movdqu(xword[rsp], xmm0);
+    if (code.HasHostFeature(HostFeature::AVX)) {
+        code.vpsrldq(xmm0, value, int(low_bits / 8));
+    } else {
+        if (value.getIdx() != 0) {
+            code.movaps(xmm0, value);
+        }
+        code.psrldq(xmm0, int(low_bits / 8));
+    }
+    code.ptest(xmm0, xmm0);
+    code.jnz(*fail, code.T_NEAR);
+    code.L(*back);
+    code.movdqu(xmm0, xword[rsp]);
+    code.lea(rsp, ptr[rsp + 16]);
+    code.popfq();
+    ctx.deferred_emits.emplace_back([this, fail, back, location, packed] {
+        code.L(*fail);
+        ABI_PushCallerSaveRegistersAndAdjustStack(code);
+        code.mov(code.ABI_PARAM1, location);
+        code.mov(code.ABI_PARAM2, packed);
+        code.CallFunction(&ReportUpperZeroMiss);
+        ABI_PopCallerSaveRegistersAndAdjustStack(code);
+        code.jmp(*back, code.T_NEAR);
+    });
 }
 
 void EmitX64::EmitAddCycles(size_t cycles) {

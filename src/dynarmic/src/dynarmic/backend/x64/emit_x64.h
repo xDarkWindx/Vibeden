@@ -323,6 +323,10 @@ public:
     // Helpers
     virtual std::string LocationDescriptorToFriendlyName(const IR::LocationDescriptor&) const = 0;
     void EmitAddCycles(size_t cycles);
+    /// EDEN_JIT_VERIFY_UPPERZERO: checks that the bits of `value` above `low_bits` (32 or 64) are zero
+    /// and reports a miss (site: 1 SetS, 2 SetD, 3 ZeroExtendWordToLong alias, 4 ZeroExtendLongToQuad
+    /// alias; producer: the trusted value). Emits nothing when the switch is off. Keeps flags and xmm0.
+    void EmitVerifyUpperZero(EmitContext& ctx, Xbyak::Xmm value, unsigned low_bits, u16 site, const IR::Inst* producer);
     Xbyak::Label EmitCond(IR::Cond cond);
     /// Branch on packed NZCV flags already held in eax (skips [r15 + cpsr_nzcv] reload).
     Xbyak::Label EmitCondFromEax(IR::Cond cond);

@@ -156,6 +156,9 @@ Se o ambiente real (Windows/MSVC/jogo) estiver disponível, prefira validação 
   - `EDEN_GPU_TIME=1` — tempo de dispositivo por envio (timestamps): `[GpuTime]` (ocupação, buracos, dentro/fora de
     render pass) e `[GpuTimeArea]` (top 10 áreas) a cada 2 s. Interferência: 2 timestamps por render pass + 2 por
     envio; acima de ~2.500 envios/s descarta envios (contados) e subestima (`vk_scheduler.cpp`).
+  - `EDEN_JIT_VERIFY_UPPERZERO=1` — confere em execução os bits altos que o JIT confia estarem zerados (`SetS`/`SetD`,
+    aliases de `ZeroExtend`); loga `EDEN_JIT_VERIFY_UPPERZERO: miss` com pc do bloco, ponto e produtor, sem mudar o
+    resultado. Interferência: `pushfq`, cópia de `xmm0`, shift e `ptest` por ponto de confiança.
   - `EDEN_RP_BREAKS=1` — quem encerra render passes: top 16 pilhas a cada 4 s em `[RpBreaks]` (endereço do marcador
     para simbolizar contra o exe). Interferência: `RtlCaptureStackBackTrace` + trava por fim de passo.
 - **Experimentos descartáveis ativos hoje (`AGENTS.md` 4.1, desligados por padrão):**

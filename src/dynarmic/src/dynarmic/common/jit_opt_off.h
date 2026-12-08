@@ -104,6 +104,23 @@ inline unsigned Parse() {
 
 }  // namespace JitOptOffDetail
 
+/// EDEN_JIT_VERIFY_UPPERZERO=1 (boot, diagnostic, off by default): every place that trusts an XMM
+/// value to have zero bits above its width (SetS/SetD stores, ZeroExtend aliases) first checks it at
+/// run time and reports a miss (block location, site, producer chain) without changing the result.
+/// Interference: pushfq, an xmm0 save, a shift and ptest at each such site; only with it on.
+inline bool VerifyUpperZero() {
+    static const bool on = [] {
+        const char* text = std::getenv("EDEN_JIT_VERIFY_UPPERZERO");
+        const bool value = text != nullptr && *text != '\0' && *text != '0';
+        if (value) {
+            LOG_INFO(Core_ARM, "EDEN_JIT_VERIFY_UPPERZERO=1: XMM upper-zero trust checked at run time "
+                               "(interference: pushfq, xmm0 save, shift and ptest per trusting site)");
+        }
+        return value;
+    }();
+    return on;
+}
+
 /// The optimization is turned off by EDEN_JIT_OFF (read once per process).
 inline bool JitOptOff(JitOpt opt) {
     static const unsigned mask = JitOptOffDetail::Parse();
