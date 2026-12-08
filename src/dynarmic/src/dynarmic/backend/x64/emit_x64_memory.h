@@ -129,7 +129,10 @@ template<>
     const size_t unused_top_bits = 64 - ctx.conf.page_table_address_space_bits;
 
     const Xbyak::Reg64 page = ctx.reg_alloc.ScratchGpr(code);
-    const Xbyak::Reg64 tmp = ctx.conf.absolute_offset_page_table && ctx.conf.page_table_pointer_mask == 0 ? page : ctx.reg_alloc.ScratchGpr(code);
+    const bool share_tmp_with_page = ctx.conf.absolute_offset_page_table && ctx.conf.page_table_pointer_mask == 0;
+    const Xbyak::Reg64 tmp = share_tmp_with_page ? page : ctx.reg_alloc.ScratchGpr(code);
+    // Allocate scratch before EmitDetectMisalignedVAddr / bounds branches so spills never land on a conditional path.
+    const Xbyak::Reg64 pt = share_tmp_with_page ? ctx.reg_alloc.ScratchGpr(code) : page;
 
     EmitDetectMisalignedVAddr(code, ctx, bitsize, abort, vaddr, tmp);
 
@@ -139,11 +142,9 @@ template<>
     } else if (ctx.conf.silently_mirror_page_table) {
         if (valid_page_index_bits >= 32) {
             if (code.HasHostFeature(HostFeature::BMI2)) {
-                const Xbyak::Reg64 bit_count = ctx.reg_alloc.ScratchGpr(code);
-                code.mov(bit_count, unused_top_bits);
-                code.bzhi(tmp, vaddr, bit_count);
+                code.mov(pt, unused_top_bits);
+                code.bzhi(tmp, vaddr, pt);
                 code.shr(tmp, int(page_table_const_bits));
-                ctx.reg_alloc.Release(bit_count);
             } else {
                 code.mov(tmp, vaddr);
                 code.shl(tmp, int(unused_top_bits));
@@ -163,7 +164,6 @@ template<>
     }
 
     {
-        const Xbyak::Reg64 pt = ctx.reg_alloc.ScratchGpr(code);
         code.MovCoreRef(pt, CoreRef::PageTable, std::bit_cast<u64>(ctx.conf.page_table));
         if (ctx.conf.page_table_log2_stride > 3) {
             code.shl(tmp, int(ctx.conf.page_table_log2_stride));
@@ -171,7 +171,9 @@ template<>
         } else {
             code.mov(page, qword[pt + tmp.cvt64() * int(1 << ctx.conf.page_table_log2_stride)]);
         }
-        ctx.reg_alloc.Release(pt);
+        if (share_tmp_with_page) {
+            ctx.reg_alloc.Release(pt);
+        }
     }
 
     // check for marked bit, use as unmapped if marked

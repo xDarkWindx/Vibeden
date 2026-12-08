@@ -2258,6 +2258,8 @@ void EmitX64::EmitFPFixedU64ToSingle(EmitContext& ctx, IR::Inst* inst) {
         code.vcvtusi2ss(result, result, from);
     } else {
         const Xbyak::Reg64 from = ctx.reg_alloc.UseScratchGpr(code, args[0]);
+        // Allocate tmp before the conditional branch so any spill executes on both paths.
+        const Xbyak::Reg64 tmp = ctx.reg_alloc.ScratchGpr(code);
         code.pxor(result, result);
 
         Xbyak::Label negative;
@@ -2270,7 +2272,6 @@ void EmitX64::EmitFPFixedU64ToSingle(EmitContext& ctx, IR::Inst* inst) {
         code.jmp(end);
 
         code.L(negative);
-        const Xbyak::Reg64 tmp = ctx.reg_alloc.ScratchGpr(code);
         code.mov(tmp, from);
         code.shr(tmp, 1);
         code.and_(from.cvt32(), 1);
