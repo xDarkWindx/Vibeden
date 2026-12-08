@@ -1741,7 +1741,7 @@ void EmitX64::EmitZeroExtendWordToLong(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     if (args[0].IsInXmm(ctx.reg_alloc)) {
         const auto arg0 = inst->GetArg(0);
-        if (!arg0.IsImmediate() && !JitOptOff(JitOpt::UpperZero) &&
+        if (!arg0.IsImmediate() && !JitOptOff(JitOpt::UpperZero) && !JitOptOff(JitOpt::UzAlias) &&
             (arg0.GetInst()->GetOpcode() == IR::Opcode::A64ReadMemory32 || ctx.IsXmmUpper32Zero(arg0.GetInst()))) {
             // Bits 32..127 are already guaranteed zero inside XMM.
             if (const auto loc = ctx.reg_alloc.LocationOf(arg0.GetInst()); loc && HostLocIsXMM(*loc)) {
@@ -1815,7 +1815,8 @@ void EmitX64::EmitZeroExtendLongToQuad(EmitContext& ctx, IR::Inst* inst) {
         ctx.MarkXmmUpper64Zero(inst);
     } else {
         const auto arg0 = inst->GetArg(0);
-        if (args[0].IsInXmm(ctx.reg_alloc) && !arg0.IsImmediate() && !JitOptOff(JitOpt::UpperZero)) {
+        if (args[0].IsInXmm(ctx.reg_alloc) && !arg0.IsImmediate() && !JitOptOff(JitOpt::UpperZero) &&
+            !JitOptOff(JitOpt::UzAlias)) {
             const auto src_op = arg0.GetInst()->GetOpcode();
             if (src_op == IR::Opcode::ZeroExtendWordToLong || src_op == IR::Opcode::A64ReadMemory64 ||
                 ctx.IsXmmUpper64Zero(arg0.GetInst())) {

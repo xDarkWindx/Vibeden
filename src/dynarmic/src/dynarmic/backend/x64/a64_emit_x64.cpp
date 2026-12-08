@@ -2467,7 +2467,7 @@ void A64EmitX64::EmitA64SetS(A64EmitContext& ctx, IR::Inst* inst) {
 
     const Xbyak::Xmm to_store = ctx.reg_alloc.UseXmm(code, args[1]);
     const auto arg1 = inst->GetArg(1);
-    if (!arg1.IsImmediate() && !JitOptOff(JitOpt::UpperZero)) {
+    if (!arg1.IsImmediate() && !JitOptOff(JitOpt::UpperZero) && !JitOptOff(JitOpt::UzStore)) {
         const IR::Inst* src = arg1.GetInst();
         const auto op = src->GetOpcode();
         if (op == IR::Opcode::A64GetS || op == IR::Opcode::ZeroVector || ctx.IsXmmUpper32Zero(src)) {
@@ -2493,7 +2493,7 @@ void A64EmitX64::EmitA64SetD(A64EmitContext& ctx, IR::Inst* inst) {
     const auto addr = xword[code.ABI_JIT_PTR + offsetof(A64JitState, vec) + sizeof(u64) * 2 * static_cast<size_t>(vec)];
 
     const auto arg1 = inst->GetArg(1);
-    if (!arg1.IsImmediate() && !JitOptOff(JitOpt::UpperZero)) {
+    if (!arg1.IsImmediate() && !JitOptOff(JitOpt::UpperZero) && !JitOptOff(JitOpt::UzStore)) {
         const IR::Inst* src = arg1.GetInst();
         const auto op = src->GetOpcode();
         if (op == IR::Opcode::VectorZeroUpper || op == IR::Opcode::ZeroExtendLongToQuad ||

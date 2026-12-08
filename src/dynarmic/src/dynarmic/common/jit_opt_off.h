@@ -5,7 +5,7 @@
 // "xmmfastmem" (PC AMD 2026-12-08: off loads Ocarina, memdisp or directpin off do not; the defect in
 // it is not found yet). "none" turns nothing off; "all" turns every listed one off. Names: superblock, irfold, bitfield, memdisp, leascale, xmmhints, fusecb,
 // fpflags, fpucomis, termregs, selfloop, directpin, regmove, xmmfastmem, addlea, inlinersb,
-// upperzero. An unknown name is logged as an error and ignored (nothing else turns off).
+// upperzero (and its two consumers alone: uzstore, uzalias). An unknown name is logged as an error and ignored (nothing else turns off).
 // Off means the code path before the optimization (the commits c502c8d, f334540); what stays on
 // regardless: the five pinned registers (EDEN_JIT_PIN_REGS), RSB size 32, the 4-entry indirect
 // slots (EDEN_JIT_INDIRECT_CACHE), AVX 3-operand forms.
@@ -39,7 +39,9 @@ enum class JitOpt : unsigned {
     XmmFastmem,  ///< 32/64-bit fastmem loads and stores through XMM
     AddLea,      ///< Add32/64 without flags as a non-destructive lea
     InlineRsb,   ///< per-site inline RSB pop (else the shared handler)
-    UpperZero,   ///< XMM upper-zero tracking that skips zeroing moves
+    UpperZero,   ///< XMM upper-zero tracking that skips zeroing moves (all of what follows)
+    UzStore,     ///< only the SetS/SetD stores of a whole XMM trusted to be zero above
+    UzAlias,     ///< only the ZeroExtendWordToLong/LongToQuad aliases onto the same XMM
     Count,
 };
 
@@ -49,6 +51,7 @@ inline constexpr std::string_view names[] = {
     "superblock", "irfold",   "bitfield", "memdisp",   "leascale",   "xmmhints",
     "fusecb",     "fpflags",  "fpucomis", "termregs",  "selfloop",   "directpin",
     "regmove",    "xmmfastmem", "addlea", "inlinersb", "upperzero",
+    "uzstore",    "uzalias",
 };
 static_assert(std::size(names) == static_cast<size_t>(JitOpt::Count));
 
