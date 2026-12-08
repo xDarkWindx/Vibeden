@@ -21,6 +21,14 @@ if (DEFINED GIT_RELEASE)
 else()
     string(SUBSTRING ${GIT_COMMIT} 0 10 BUILD_VERSION)
     set(BUILD_VERSION "${BUILD_VERSION}-${GIT_REFSPEC}")
+    # Vibeden (AGENTS.md 5.6): a build of uncommitted changes says so, else its log names a commit whose code it does
+    # not hold (PC AMD 2026-12-08: "01eafaa0e7" with the JIT of f334540 inside). Tracked files only; the state is the
+    # one at configure time (vibeden.ps1 build configures every time).
+    run_git_command(GIT_DIRTY status --porcelain --untracked-files=no)
+    if (GIT_DIRTY AND NOT GIT_DIRTY MATCHES "NOTFOUND")
+        set(BUILD_VERSION "${BUILD_VERSION}-dirty")
+        message(STATUS "[GenerateSCMRev] uncommitted changes: version ${BUILD_VERSION}")
+    endif()
     set(IS_DEV_BUILD true)
 endif()
 
