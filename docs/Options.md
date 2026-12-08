@@ -41,6 +41,9 @@ These options control dependencies.
 - `ENABLE_LTO` (OFF) Enable link-time optimization
   - Not recommended on Windows
   - UNIX may be better off appending `-flto=thin` to compiler args
+- `VIBEDEN_LTO_TARGETS` (`video_core`) MSVC Release: targets built with link-time code generation (`/GL` + `/LTCG`)
+  instead of the whole tree; `core` hits an MSVC internal compiler error at link. Empty turns it off.
+- `VIBEDEN_JCC_ERRATUM` (OFF) MSVC: `/QIntel-jcc-erratum` padding, for Intel hosts only (the targets are Zen 3)
 - `USE_FASTER_LINKER` (OFF) Check if a faster linker is available
   - Not recommended outside of Linux
 - `YUZU_INSTALL_UDEV_RULES` (OFF) Install udev rules to enable hidraw access

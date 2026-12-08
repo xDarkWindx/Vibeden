@@ -144,9 +144,17 @@ if (MSVC AND NOT CXX_CLANG)
         )
     endif()
 
-    if (ARCHITECTURE_x86_64)
+    # The JCC erratum padding is for Intel Skylake-era cores; the targets are AMD Zen 3 (AGENTS.md 1). Off with the
+    # video_core LTO below it measured best on PC AMD (2026-12-07); ON restores the padding for an Intel host.
+    option(VIBEDEN_JCC_ERRATUM "Pad jumps for the Intel JCC erratum (/QIntel-jcc-erratum)" OFF)
+    if (ARCHITECTURE_x86_64 AND VIBEDEN_JCC_ERRATUM)
         add_compile_options(/QIntel-jcc-erratum)
     endif()
+
+    # Link-time code generation (/GL + /LTCG) for the targets listed, in Release. video_core: PC AMD 2026-12-07, back
+    # 6.00 -> 5.74 us/draw (Ocarina), 4.61 -> 4.35 (FE). Not the whole tree: core trips an MSVC LTCG internal compiler
+    # error (C1001 at link, <memory>). Empty turns it off (a faster incremental link while iterating).
+    set(VIBEDEN_LTO_TARGETS "video_core" CACHE STRING "Targets built with link-time code generation in Release (MSVC)")
 
     set(CMAKE_EXE_LINKER_FLAGS_DEBUG   "/DEBUG /MANIFEST:NO" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_RELEASE "/DEBUG /MANIFEST:NO /INCREMENTAL:NO /OPT:REF,ICF" CACHE STRING "" FORCE)
@@ -326,3 +334,13 @@ if (ANDROID)
 endif()
 
 include(GenerateDepHashes)
+
+# VIBEDEN_LTO_TARGETS (set with the MSVC flags above): only those targets, only in Release.
+if (MSVC AND NOT CXX_CLANG AND NOT ENABLE_LTO)
+    foreach (lto_target IN LISTS VIBEDEN_LTO_TARGETS)
+        if (NOT TARGET ${lto_target})
+            message(FATAL_ERROR "VIBEDEN_LTO_TARGETS: no target named ${lto_target}")
+        endif()
+        set_property(TARGET ${lto_target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+    endforeach()
+endif()
