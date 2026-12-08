@@ -418,7 +418,7 @@ class RouteTest(unittest.TestCase):
         done = subprocess.run([sys.executable, "-I", os.path.join(HERE, "run_route.py"),
                                OCARINA_ROUTE, "--check"], capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(json.loads(done.stdout)["steps"], 12)
+        self.assertEqual(json.loads(done.stdout)["steps"], 13)
 
 
 if __name__ == "__main__":

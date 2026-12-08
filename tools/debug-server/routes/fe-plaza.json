@@ -20,8 +20,8 @@
   {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 8}, {"frames": 5}]},
    "note": "Yes; no stick input from here on"},
   {"sleep_s": 5, "note": "menu fade before the load (0 FPS)"},
-  {"call": "wait_stable", "params": {"min_ms": 22, "max_ms": 60, "hold_s": 5, "timeout_s": 120},
-   "note": "the plaza runs near 34-36 ms, strictly above the 16.7 ms 60 FPS menu"},
+  {"call": "wait_stable", "params": {"min_ms": 18, "max_ms": 60, "hold_s": 5, "timeout_s": 120},
+   "note": "the plaza runs near 20-36 ms (PC AMD with the render thread 20 ms), above the 16.7 ms 60 FPS menu"},
   {"call": "screenshot", "params": {"height": 720, "save": true}, "expect": "the plaza, the lord standing, the minimap at the top right"},
   {"sleep_s": 30, "note": "the measuring window: 30 s still after the load is stable, then quit"},
   {"call": "quit", "note": "stop game, then close the main window so vibeden.ps1 run saves the log"}
