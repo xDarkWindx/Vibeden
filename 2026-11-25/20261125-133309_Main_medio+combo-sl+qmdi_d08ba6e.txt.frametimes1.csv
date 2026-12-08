@@ -1,3 +1,0 @@
-# frametimes: commit=d08ba6e26f70fdaae357b9603af26b045096f55e key=EDEN_BACK_THREAD_STATS window_us=4000000 max_samples=4194304 sessao=1
-t_ms,frametime_ms
-# fim linhas=0 descartados=0 cauda_sem_amostra_ms=0.000 sem_formato=0 janela_oculta=0
