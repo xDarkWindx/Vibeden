@@ -394,6 +394,9 @@ const char* SharedCodeRefusal(const UserConfig& conf) {
     if (conf.processor_id >= SharedCode::max_cores) {
         return "the core number is too large";
     }
+    if (conf.code_cache_size < (u32{8} << 20)) {
+        return "the code cache is too small";
+    }
     if (conf.HasOptimization(OptimizationFlag::BlockLinking) &&
         ((A64EmitX64::ChainBits() & 5) == 0 || !A64EmitX64::FarCodeEnabled() || conf.code_cache_size < (u32{64} << 20))) {
         return "it needs compact links (FRITCHII_JIT_CHAIN=4 or 1 with FRITCHII_JIT_FAR_CODE=1), the only links that "
@@ -1236,7 +1239,10 @@ private:
             return block->entrypoint;
         }
         const size_t remaining = block_of_code.SpaceRemaining();
-        if (remaining < shared_clear_reserve) {
+        // Clamp reserve to half the smallest region so a 64 MiB cache with FAR_CODE=1
+        // (24 MiB far region < 32 MiB) does not trigger a clear on every compile.
+        const size_t clear_reserve = (std::min)(shared_clear_reserve, block_of_code.SmallestRegionSize() / 2);
+        if (remaining < clear_reserve) {
             // Nearly full: every core stops for a clear soon; compiles go on in the reserve.
             if (!shared->clear_pending.load(std::memory_order_relaxed)) {
                 RequestSharedClear();

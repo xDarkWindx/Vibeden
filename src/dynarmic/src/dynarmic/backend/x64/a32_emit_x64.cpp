@@ -83,6 +83,9 @@ FP::FPCR A32EmitContext::FPCR(bool fpcr_controlled) const {
 
 A32EmitX64::A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_interface)
         : EmitX64(code), conf(std::move(conf)), jit_interface(jit_interface) {
+    if (this->conf.very_verbose_debugging_output) {
+        code.SetOpenBranchGuard(true);
+    }
     GenFastmemFallbacks();
     GenTerminalHandlers();
     code.PreludeComplete();
@@ -142,6 +145,7 @@ A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
 #undef A64OPC
     };
 
+    code.ResetInstBranchGuard();
     for (auto& inst : block.instructions) {
         auto const opcode = inst.GetOpcode();
         // Call the relevant Emit* member function.
@@ -164,6 +168,7 @@ a32_branch:
         (this->*a32_handlers[size_t(opcode) - size_t(IR::Opcode::A32SetCheckBit)])(ctx, &inst);
 finish_this_inst:
         ctx.reg_alloc.EndOfAllocScope();
+        code.ResetInstBranchGuard();
 #ifndef NDEBUG
         if (conf.very_verbose_debugging_output)
             EmitVerboseDebuggingOutput(reg_alloc);

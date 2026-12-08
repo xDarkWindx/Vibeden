@@ -154,8 +154,7 @@ Se o ambiente real (Windows/MSVC/jogo) estiver disponível, prefira validação 
   - `EDEN_JIT_OFF=nome,...|all` — desliga otimizações do JIT para bissecção num build (`dynarmic/common/jit_opt_off.h`:
     `superblock`, `irfold`, `bitfield`, `memdisp`, `leascale`, `xmmhints`, `fusecb`, `fpflags`, `fpucomis`, `termregs`,
     `selfloop`, `directpin`, `regmove`, `xmmfastmem`, `addlea`, `inlinersb`, `upperzero` ou só um consumidor dela: `uzstore`,
-    `uzalias`); log `EDEN_JIT_OFF: off ...`.
-    Sem a variável: `xmmfastmem` desligado (Ocarina dá PANIC 2002-6005 com ele, defeito aberto); `none` liga tudo.
+    `uzalias`); log `EDEN_JIT_OFF: off ...` (sem a variável ou `none`: todas ligadas).
 - **Diagnóstico (desligado por padrão):**
   - `EDEN_BACK_THREAD_STATS=1|2|3[,grupos]` — estatísticas da trás + CSV de quadros (`video_core/back_stats_selection.h`).
   - `EDEN_NX2_DEBUG_SERVER=<host>:<porta>`, `EDEN_NX2_DEBUG_DIR=<pasta>` — servidor de depuração.

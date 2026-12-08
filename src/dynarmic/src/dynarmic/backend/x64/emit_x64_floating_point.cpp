@@ -746,7 +746,11 @@ static void EmitFPMulAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, bo
                     code.lea(code.ABI_PARAM5, code.ptr[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_fpsr_exc]);
                     code.CallFunction(fallback_fn);
 #endif
-                    code.movq(result, code.ABI_RETURN);
+                    if constexpr (fsize == 32) {
+                        code.movd(result, code.ABI_RETURN.cvt32());
+                    } else {
+                        code.movq(result, code.ABI_RETURN);
+                    }
                     ABI_PopCallerSaveRegistersAndAdjustStackExcept(code, HostLocXmmIdx(result.getIdx()));
                     code.add(rsp, 8);
                     code.jmp(*end);
@@ -2258,6 +2262,8 @@ void EmitX64::EmitFPFixedU64ToSingle(EmitContext& ctx, IR::Inst* inst) {
         code.vcvtusi2ss(result, result, from);
     } else {
         const Xbyak::Reg64 from = ctx.reg_alloc.UseScratchGpr(code, args[0]);
+        // Allocate tmp before the conditional branch so any spill executes on both paths.
+        const Xbyak::Reg64 tmp = ctx.reg_alloc.ScratchGpr(code);
         code.pxor(result, result);
 
         Xbyak::Label negative;
@@ -2270,7 +2276,6 @@ void EmitX64::EmitFPFixedU64ToSingle(EmitContext& ctx, IR::Inst* inst) {
         code.jmp(end);
 
         code.L(negative);
-        const Xbyak::Reg64 tmp = ctx.reg_alloc.ScratchGpr(code);
         code.mov(tmp, from);
         code.shr(tmp, 1);
         code.and_(from.cvt32(), 1);

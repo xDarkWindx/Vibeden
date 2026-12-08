@@ -293,6 +293,9 @@ void RegAlloc::Release(const Xbyak::Reg& reg) noexcept {
 }
 
 HostLoc RegAlloc::UseImpl(BlockOfCode& code, IR::Value use_value, std::bitset<32> desired_locations) noexcept {
+    if (code.HasOpenInstBranch()) [[unlikely]] {
+        UNREACHABLE_MSG("RegAlloc::UseImpl called while an instruction branch is open");
+    }
     if (use_value.IsImmediate()) {
         return LoadImmediate(code, use_value, ScratchImpl(code, desired_locations));
     }
@@ -329,6 +332,9 @@ HostLoc RegAlloc::UseImpl(BlockOfCode& code, IR::Value use_value, std::bitset<32
 }
 
 HostLoc RegAlloc::UseScratchImpl(BlockOfCode& code, IR::Value use_value, std::bitset<32> desired_locations) noexcept {
+    if (code.HasOpenInstBranch()) [[unlikely]] {
+        UNREACHABLE_MSG("RegAlloc::UseScratchImpl called while an instruction branch is open");
+    }
     if (use_value.IsImmediate()) {
         return LoadImmediate(code, use_value, ScratchImpl(code, desired_locations));
     }
@@ -373,6 +379,9 @@ HostLoc RegAlloc::UseScratchImpl(BlockOfCode& code, IR::Value use_value, std::bi
 }
 
 HostLoc RegAlloc::ScratchImpl(BlockOfCode& code, std::bitset<32> desired_locations) noexcept {
+    if (code.HasOpenInstBranch()) [[unlikely]] {
+        UNREACHABLE_MSG("RegAlloc::ScratchImpl called while an instruction branch is open");
+    }
     const HostLoc location = SelectARegister(desired_locations);
     MoveOutOfTheWay(code, location);
     LocInfo(location).WriteLock();
@@ -576,6 +585,9 @@ void RegAlloc::DefineValueImpl(BlockOfCode& code, IR::Inst* def_inst, const IR::
 }
 
 void RegAlloc::Move(BlockOfCode& code, HostLoc to, HostLoc from) noexcept {
+    if (code.HasOpenInstBranch()) [[unlikely]] {
+        UNREACHABLE_MSG("RegAlloc::Move called while an instruction branch is open");
+    }
     const size_t bit_width = LocInfo(from).GetMaxBitWidth();
     ASSERT(LocInfo(to).IsEmpty() && !LocInfo(from).IsLocked());
     ASSERT(bit_width <= HostLocBitWidth(to));
@@ -595,6 +607,9 @@ void RegAlloc::CopyToScratch(BlockOfCode& code, size_t bit_width, HostLoc to, Ho
 }
 
 void RegAlloc::Exchange(BlockOfCode& code, HostLoc a, HostLoc b) noexcept {
+    if (code.HasOpenInstBranch()) [[unlikely]] {
+        UNREACHABLE_MSG("RegAlloc::Exchange called while an instruction branch is open");
+    }
     ASSERT(!LocInfo(a).IsLocked() && !LocInfo(b).IsLocked());
     ASSERT(LocInfo(a).GetMaxBitWidth() <= HostLocBitWidth(b));
     ASSERT(LocInfo(b).GetMaxBitWidth() <= HostLocBitWidth(a));

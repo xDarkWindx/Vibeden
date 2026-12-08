@@ -218,6 +218,8 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
                     code.call(fault_wrapped_fn);
                     code.pop(tmp);
                     code.ret();
+                    code.L(*abort);
+                    code.call(fault_cb);
                     AddFastmemPatch(location, code.getCurr(), fault_cb, *fastmem_marker, conf.recompile_on_fastmem_failure);
                 } else {
                     code.L(*abort);
@@ -283,6 +285,8 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
                 code.call(fault_wrapped_fn);
                 code.pop(tmp);
                 code.ret();
+                code.L(*abort);
+                code.call(fault_cb);
                 AddFastmemPatch(location, code.getCurr(), fault_cb, *fastmem_marker, conf.recompile_on_fastmem_failure);
             } else {
                 code.L(*abort);
@@ -400,6 +404,8 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
                     code.call(fault_wrapped_fn);
                     code.pop(tmp);
                     code.ret();
+                    code.L(*abort);
+                    code.call(fault_cb);
                     AddFastmemPatch(location, code.getCurr(), fault_cb, *fastmem_marker, conf.recompile_on_fastmem_failure);
                 } else {
                     code.L(*abort);
@@ -454,6 +460,8 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
                 code.call(fault_wrapped_fn);
                 code.pop(tmp);
                 code.ret();
+                code.L(*abort);
+                code.call(fault_cb);
                 AddFastmemPatch(location, code.getCurr(), fault_cb, *fastmem_marker, conf.recompile_on_fastmem_failure);
             } else {
                 code.L(*abort);

@@ -1143,13 +1143,15 @@ static void EmitAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, size_t 
         const u32 op_arg = bitsize == 32 ? args[1].GetImmediateU32() : u32(args[1].GetImmediateS32());
         if (carry_in.IsImmediate()) {
             if (carry_in.GetImmediateU1()) {
-                // In range for a valid LEA materialisation
-                auto const in_range = s32(op_arg) >= -0x7ffffffe && s32(op_arg) <= 0x7ffffffe;
-                if (in_range && (carry_inst || nzcv_inst || overflow_inst)) {
+                // Use LEA only when no flags are requested and s32(op_arg) + 1 fits in disp32.
+                const s64 disp = s64(s32(op_arg)) + 1;
+                const bool can_lea = !carry_inst && !nzcv_inst && !overflow_inst &&
+                                     disp >= -0x80000000LL && disp <= 0x7fffffffLL;
+                if (can_lea) {
+                    code.lea(result, code.ptr[result + s32(disp)]);
+                } else {
                     code.stc();
                     code.adc(result, op_arg);
-                } else {
-                    code.lea(result, code.ptr[result + op_arg + 1]);
                 }
             } else {
                 code.add(result, op_arg);

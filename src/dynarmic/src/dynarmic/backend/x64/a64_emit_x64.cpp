@@ -551,8 +551,9 @@ bool PreservesHostFlags(const IR::Inst& inst, bool has_sse41) {
     case IR::Opcode::A64GetD:
     case IR::Opcode::A64GetQ:
         return true;
-    case IR::Opcode::GetNZCVFromOp:     // no code when its op made it; its own code sets the record
-        return true;
+    // Note: GetNZCVFromOp is intentionally NOT listed here; a standalone GetNZCVFromOp
+    // emits `test` and clobbers EFLAGS (when already materialized by its parent op,
+    // EmitGetNZCVFromOp sets ctx.host_flags_set_here = true so live flags survive).
     case IR::Opcode::A64SetNZCV:        // a store; it updates the record itself
         return !inst.GetArg(0).IsImmediate();
     case IR::Opcode::A64SetW:           // stores to the state block
@@ -699,6 +700,9 @@ A64EmitX64::A64EmitX64(BlockOfCode& code, A64::UserConfig conf, A64::Jit* jit_in
     }
     pin_verify = code.Pins().verify;
     pin_shadow = code.Pins().shadow;  // FRITCHII_JIT_VERIFY=2
+    if (pin_verify || conf.very_verbose_debugging_output || EnvSwitch("FRITCHII_JIT_VERIFY") != 0) {
+        code.SetOpenBranchGuard(true);
+    }
     if (pin_shadow) {
         for (const PinnedRegister& pin : code.Pins().regs) {
             pin_shadow_offset[size_t(pin.poison & 31)] = pin.shadow_offset;  // low half = register
@@ -1191,7 +1195,9 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
         }
 
         if (candidate_terminal) {
-            const bool has_fma = code.HasHostFeature(HostFeature::FMA);
+            // EmitFPMulAdd requires both FMA and AVX to stay off the HostCall fallback path,
+            // which would clobber caller-saved promoted loop registers (r10/r11).
+            const bool has_fma = code.HasHostFeature(HostFeature::FMA | HostFeature::AVX);
             std::array<u16, 32> gpr_reads{};
             std::array<u16, 32> gpr_writes{};
             size_t inst_count = 0;
@@ -1534,6 +1540,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
 #undef A64OPC
     };
 
+    code.ResetInstBranchGuard();
     for (auto& inst : block.instructions) {
         auto const opcode = inst.GetOpcode();
         ctx.host_flags_set_here = false;
@@ -1580,6 +1587,7 @@ a64_branch:
         (this->*a64_handlers[size_t(opcode) - std::size(opcode_handlers)])(ctx, &inst);
 finish_this_inst:
         ctx.reg_alloc.EndOfAllocScope();
+        code.ResetInstBranchGuard();
         // Fritchii (FRITCHII_JIT_FLAG_BRANCH): an instruction that neither recorded the flags it
         // left nor is known to leave them alone ends what the record says.
         if (track_host_flags && !ctx.host_flags_set_here && !PreservesHostFlags(inst, has_sse41)) {
