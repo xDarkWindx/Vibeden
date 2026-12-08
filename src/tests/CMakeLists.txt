@@ -51,6 +51,7 @@ add_executable(tests
     core/nup_container.cpp
     core/native_gpu_characteristics.cpp
     core/graphics_supervisor.cpp
+    core/dynarmic_x64_codegen.cpp
     core/internal_network/network.cpp
     video_core/native_semaphore.cpp
     video_core/command_list_diag.cpp
@@ -163,6 +164,9 @@ add_executable(tests
 create_target_directory_groups(tests)
 
 target_link_libraries(tests PRIVATE common core input_common video_core)
+if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITECTURE_loongarch64)
+    target_link_libraries(tests PRIVATE dynarmic::dynarmic)
+endif()
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain Threads::Threads)
 # core/nup_container.cpp hashes the containers it builds.
 target_link_libraries(tests PRIVATE OpenSSL::Crypto)

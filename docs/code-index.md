@@ -157,6 +157,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/core/address_arbiter_contract.cpp` | testes do K1 (`[k1-kernel]`, opt-in) |
 | `src/tests/core/address_arbiter_kernel.cpp` | Explicit opt-in: initializes guest kernel memory and real timers, without loading a game. |
 | `src/tests/core/address_arbiter_wrappers.cpp` | ifdef K1_WRAPPER_EXTRACT |
+| `src/tests/core/dynarmic_x64_codegen.cpp` | regressões de codegen x64 do Dynarmic (spills com desvio aberto em `EmitVAddrLookup`/`UCVTF`, `EmitAdd` `carry_in=1`, `FPMulAdd32` FZ, `PreservesHostFlags`, fastmem `disp != 0`, `SelfLoop` FMA, `SharedCode` 64 MiB; `[core][dynarmic]`) |
 | `src/tests/core/native_video_codec_name.cpp` | testes do nome do codec no `Configure` do decodificador nativo (`native-video-name-harness`) |
 | `src/tests/core/nx2_sysmix_ring.cpp` | O1c (docs/ocarina-plan.md): the pure parts of the Switch 2 sound mixer and virtual device services. The service objects |
 
