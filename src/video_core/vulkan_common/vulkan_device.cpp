@@ -741,8 +741,24 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         RemoveExtensionFeature(extensions.descriptor_buffer, features.descriptor_buffer,
                                VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
     }
-    const char* const occl_flag_env = std::getenv("EDEN_OCCL_FLAG");
-    const bool occl_flag_wants_bda = (occl_flag_env == nullptr || occl_flag_env[0] != '0');
+    // EDEN_OCCL_FLAG (0 off, 1 on, 2 verify, 3 colour-off draws only), read once here for the query and pipeline
+    // caches. Unset: off on AMD's proprietary driver, on elsewhere. PC AMD 2026-12-08: the flag variants are never
+    // written to the pipeline file, so each run compiles 200-580 of them again at ~28 ms each on this driver (its own
+    // cache does not make them cheap); the Ocarina scene entry fell to 9-11 FPS for ~8 s and the FE plaza tail
+    // doubled, while the host queries cost no frame time there (Ocarina 59.3 -> 59.9 FPS, FE equal).
+    if (const char* const occl_flag_env = std::getenv("EDEN_OCCL_FLAG");
+        occl_flag_env != nullptr && occl_flag_env[0] != '\0') {
+        const int parsed = std::atoi(occl_flag_env);
+        occl_flag_mode = (parsed >= 0 && parsed <= 3) ? parsed : 1;
+        LOG_INFO(Render_Vulkan, "[OcclFlag] EDEN_OCCL_FLAG={} -> mode {}{}", occl_flag_env, occl_flag_mode,
+                 (parsed >= 0 && parsed <= 3) ? "" : " (not 0-3: the default on)");
+    } else {
+        occl_flag_mode = properties.driver.driverID == VK_DRIVER_ID_AMD_PROPRIETARY ? 0 : 1;
+        LOG_INFO(Render_Vulkan, "[OcclFlag] mode {} by the driver's default ({}; EDEN_OCCL_FLAG=0/1 overrides)",
+                 occl_flag_mode,
+                 occl_flag_mode == 0 ? "off on AMD's proprietary driver: per-run variant compiles" : "on");
+    }
+    const bool occl_flag_wants_bda = occl_flag_mode != 0;
     if (!extensions.descriptor_buffer && occl_flag_wants_bda &&
         instance_version >= VK_API_VERSION_1_2 &&
         features.buffer_device_address.bufferDeviceAddress != 0) {

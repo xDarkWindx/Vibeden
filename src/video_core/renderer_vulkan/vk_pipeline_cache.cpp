@@ -788,18 +788,6 @@ int OcclLeanMode() noexcept {
     return mode;
 }
 
-int OcclFlagPipelineMode() noexcept {
-    static const int mode = [] {
-        const char* val = std::getenv("EDEN_OCCL_FLAG");
-        if (val == nullptr || val[0] == '\0') {
-            return 1; // Default ON (outside GPU High): full BDA flag pipelines (host + colour + discard-no-writes).
-        }
-        const int parsed = std::atoi(val);
-        return (parsed >= 0 && parsed <= 3) ? parsed : 1;
-    }();
-    return mode;
-}
-
 bool OcclFlagRegsAllowed(const Maxwell& regs) noexcept {
     if (regs.anti_alias_alpha_control.alpha_to_coverage != 0 ||
         regs.anti_alias_alpha_control.alpha_to_one != 0) {
@@ -1148,7 +1136,7 @@ GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const 
     if (full == nullptr) {
         return nullptr;
     }
-    const int flag_mode = OcclFlagPipelineMode();
+    const int flag_mode = device.OcclFlagMode();
     const bool zpass = regs.zpass_pixel_count_enable != 0;
     const auto maybe_log_occl = [&]() {
         const u64 total_flag = occl_flag_draws + occl_flag_colour_draws + occl_flag_discard_draws +

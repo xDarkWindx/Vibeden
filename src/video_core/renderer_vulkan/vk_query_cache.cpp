@@ -299,11 +299,8 @@ public:
             LOG_INFO(Render_Vulkan, "[QuerySegments] values enabled, backend={}, driver={}, precise={}; extra snapshot download per checkpoint",
                      cpu_only ? "cpu" : "gpu", static_cast<u32>(driver), Settings::IsGPULevelHigh());
         }
-        int requested_flag_mode = 1;
-        if (const char* env = std::getenv("EDEN_OCCL_FLAG"); env != nullptr && env[0] != '\0') {
-            const int parsed = std::atoi(env);
-            requested_flag_mode = (parsed == 0 || parsed == 2) ? parsed : 1;
-        }
+        // Mode 3 only narrows the pipeline side (colour-off draws): the queries run as mode 1.
+        const int requested_flag_mode = device.OcclFlagMode() == 3 ? 1 : device.OcclFlagMode();
         if (!cpu_only && device.IsOcclFlagDeviceAddressEnabled()) {
             constexpr size_t total_slots = MaxBanks * SamplesQueryBank::BANK_SIZE + 1;
             constexpr VkDeviceSize total_bytes = total_slots * sizeof(u64);
