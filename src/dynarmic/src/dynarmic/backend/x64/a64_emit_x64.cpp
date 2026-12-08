@@ -1012,9 +1012,10 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
             IR::Inst* const pred = last_set_cb->GetArg(0).GetInst();
             const auto pop = pred->GetOpcode();
             const bool fuseable_pred =
-                pred->UseCount() == 1 && !pred->GetArg(0).IsImmediate() &&
+                pred->UseCount() == 1 &&
                 (pop == IR::Opcode::IsZero32 || pop == IR::Opcode::IsZero64 ||
-                 (pop == IR::Opcode::TestBit && pred->GetArg(1).IsImmediate()));
+                 (pop == IR::Opcode::TestBit && pred->GetArg(1).IsImmediate())) &&
+                !pred->GetArg(0).IsImmediate();
             if (fuseable_pred) {
                 // Verify no flag-clobbering instruction sits between pred and last_set_cb.
                 bool in_between = false;
@@ -1461,14 +1462,13 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block, bool chained, con
                 continue;
             }
             const auto n1op = n1->GetOpcode();
-            const bool is_matching_zext =
-                !n1->GetArg(0).IsImmediate() && n1->GetArg(0).GetInst() == &*it &&
-                ((op == IR::Opcode::A64ReadMemory8 &&
-                  (n1op == IR::Opcode::ZeroExtendByteToWord || n1op == IR::Opcode::ZeroExtendByteToLong)) ||
-                 (op == IR::Opcode::A64ReadMemory16 &&
-                  (n1op == IR::Opcode::ZeroExtendHalfToWord || n1op == IR::Opcode::ZeroExtendHalfToLong)) ||
-                 (op == IR::Opcode::A64ReadMemory32 && n1op == IR::Opcode::ZeroExtendWordToLong));
-            if (is_matching_zext) {
+            const bool is_matching_zext_op =
+                (op == IR::Opcode::A64ReadMemory8 &&
+                 (n1op == IR::Opcode::ZeroExtendByteToWord || n1op == IR::Opcode::ZeroExtendByteToLong)) ||
+                (op == IR::Opcode::A64ReadMemory16 &&
+                 (n1op == IR::Opcode::ZeroExtendHalfToWord || n1op == IR::Opcode::ZeroExtendHalfToLong)) ||
+                (op == IR::Opcode::A64ReadMemory32 && n1op == IR::Opcode::ZeroExtendWordToLong);
+            if (is_matching_zext_op && !n1->GetArg(0).IsImmediate() && n1->GetArg(0).GetInst() == &*it) {
                 auto n2 = next_non_void(n1);
                 if (n2 != block.instructions.end()) {
                     const bool is_long = n1op == IR::Opcode::ZeroExtendByteToLong ||

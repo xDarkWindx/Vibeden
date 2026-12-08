@@ -114,6 +114,21 @@ struct EmitContext {
     /// Set by an emitter whose code left the host flags as recorded above.
     bool host_flags_set_here = false;
 
+    /// Per-block snapshot of ShouldFastmem decisions so pre-passes and emission always agree
+    /// even when another core publishes a shared fastmem mark concurrently.
+    boost::container::small_vector<std::pair<const IR::Inst*, bool>, 16> fastmem_decisions;
+    [[nodiscard]] std::optional<bool> GetCachedFastmemDecision(const IR::Inst* inst) const noexcept {
+        for (const auto& [k, v] : fastmem_decisions) {
+            if (k == inst) {
+                return v;
+            }
+        }
+        return std::nullopt;
+    }
+    void CacheFastmemDecision(const IR::Inst* inst, bool allow) {
+        fastmem_decisions.emplace_back(inst, allow);
+    }
+
     /// Folded signed 32-bit displacements for fastmem memory instructions (base + disp32).
     boost::container::small_vector<std::pair<const IR::Inst*, s32>, 8> folded_mem_disp;
     [[nodiscard]] s32 GetFoldedMemDisp(const IR::Inst* inst) const noexcept {
