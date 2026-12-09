@@ -3000,8 +3000,10 @@ ImageId TextureCache<P>::FindImage(const ImageInfo& info, GPUVAddr gpu_addr,
     if (channel_state->sparse_page_table != nullptr && !channel_state->sparse_page_table->empty()) {
         ForEachSparseImageInRegion(channel_state->gpu_memory.GetID(), gpu_addr, size_bytes, lambda);
     }
-    if ((!image_id || flexible_formats) &&
-        (size_bytes < 16_MiB || gpu_memory->IsContinuousRange(gpu_addr, size_bytes))) {
+    const bool use_sparse_table_only =
+        *cpu_addr < ~(1ULL << 40) && size_bytes >= 16_MiB &&
+        !gpu_memory->IsContinuousRange(gpu_addr, size_bytes);
+    if ((!image_id || flexible_formats) && !use_sparse_table_only) {
         ForEachImageInRegion(*cpu_addr, size_bytes, lambda);
     }
     if (image_ids.size() <= 1) [[likely]] {
@@ -3912,7 +3914,10 @@ ImageId TextureCache<P>::FindDMAImage(const ImageInfo& info, GPUVAddr gpu_addr) 
     if (channel_state->sparse_page_table != nullptr && !channel_state->sparse_page_table->empty()) {
         ForEachSparseImageInRegion(channel_state->gpu_memory.GetID(), gpu_addr, size_bytes, lambda);
     }
-    if (!image_id && (size_bytes < 16_MiB || gpu_memory->IsContinuousRange(gpu_addr, size_bytes))) {
+    const bool use_sparse_table_only =
+        *cpu_addr < ~(1ULL << 40) && size_bytes >= 16_MiB &&
+        !gpu_memory->IsContinuousRange(gpu_addr, size_bytes);
+    if (!image_id && !use_sparse_table_only) {
         ForEachImageInRegion(*cpu_addr, size_bytes, lambda);
     }
     if (image_ids.size() <= 1) [[likely]] {
