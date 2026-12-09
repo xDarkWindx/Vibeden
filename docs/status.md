@@ -4,7 +4,7 @@ Painel único de estado. **Sobrescreva no lugar**; concluiu → tira. O históri
 Tarefas abertas entre sessões que precisem de desenho/parecer ficam em `docs/tasks/<item>.md` (apagar com `git rm` ao
 fechar).
 
-Atualizado: 2026-12-09 · `main` em `3bc71689`
+Atualizado: 2026-12-09 · `main` em `f29acd0c` (promovido a pedido, por fast-forward)
 
 ---
 
@@ -39,7 +39,7 @@ médias somadas e desserialização.
   - Otimizações de caminho quente (`WrittenWords` + `ViewFeed::FillStages`, `UniformPool` 32 B + drenagem 1×/draw + preservação em `SyncOperation`/WFI/compute, `CaptureHandles` rápido + `ExactFlushComparedBytes=256`, `GetGuestCounterTicks` sem divisão 64-bit, `HeldWriteMirror` inlined sem `LOCK OR` + `GPUDirtyMemoryManager` `alignas(64)`).
   - Resultados limpos no `medio`: **Ocarina** `28,1 ms` mediana / `28,4 ms` média (`35,2 FPS`, `>40 ms 0/min`, `1% low 27,0 FPS`, `9,9 us/draw`); **FE** `30,6 ms` mediana / `31,0 ms` média (`32,2 FPS`, `>50 ms 0/min`, `1% low 23,3 FPS`, `6,5 us/draw`).
 - **PC da sala deve sem-regressão (RTX 5060 Ti, 5700X):** `render_thread=on` no AMD (`b8cd8bf5`, `6e07e0be`), luz do FE (`45e54ea2`) e o build com LTCG no `video_core` sem padding JCC (`71414012`; PC AMD: FE 47,3 → 49,7 FPS, back 4,61 → 4,39 µs/draw). PC AMD (2026-12-08, HEAD `1af6c4fc`): Ocarina com mod de resolução 59,0–59,5 FPS em 7 de 8 rodadas seguidas (teto do jogo 60, mediana 16,6 ms); rodadas de 54–57 apareceram antes com builds experimentais: julgar por ≥ 2 rodadas. FE ~50 FPS preso na thread principal do jogo (81% código JIT; espera os workers 4,4 ms/quadro, ~1,2 ms disso latência de wake ~11 µs). `EDEN_OCCL_FLAG` desligado por padrão só no driver AMD proprietário: as variantes de pipeline do flag não vão ao arquivo e recompilam a cada partida (200–580, ~28 ms cada no AMD); Ocarina 59,3 → 59,9 FPS com a entrada da cena sem cair a 9 FPS, FE igual (49,6) com `1% low` 11 → 22–23. **Sala deve:** A/B `EDEN_OCCL_FLAG=0` contra `1` na RTX (lá segue ligado). **Bananza (2026-12-09, sala):** a quebra na carga (`Unmapped Read32 @ 0xc8`, salto para `0x0`) aparecia com `Core.memory_layout_mode=Memory_8Gb`, única configuração diferente do log bom de `ca64ea3`; com `Memory_12Gb` chega à caverna em `a047b0b1` com JIT novo e políticas padrão. Essa partida boa foi com `-DVIBEDEN_LTO_TARGETS=` (sem LTCG): falta 1 partida da sala com LTCG religado (MSVC 19.51; o PC AMD compila com 14.52).
-- **A/B devidos antes do `main`:** Bananza e Pokopia na nova base; P1 (`exact_query_flush` / `payload_query_on_engine`), P2 (`e2_samples_budget=e2-2`), W1 (`wfi_guest_sync=carry`), B1 (`posted_blit=on`), `inline_upload_defer=caches`, `feedback_barrier=written`.
+- **A/B devidos (o `main` em `f29acd0c` foi promovido a pedido sem eles):** Bananza e Pokopia na nova base; P1 (`exact_query_flush` / `payload_query_on_engine`), P2 (`e2_samples_budget=e2-2`), W1 (`wfi_guest_sync=carry`), B1 (`posted_blit=on`), `inline_upload_defer=caches`, `feedback_barrier=written`.
 - **Temas Qt (`932cc2f`):** conferência visual/funcional (Estúdio, Sala, Vitrine, Launcher, EmuAmp, overlay, temas externos, `--scrape-metadata`) + A/B de suspensão e overlay contra build anterior (orçamento ≤ 3%).
 
 ---
