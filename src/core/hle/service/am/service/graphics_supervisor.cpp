@@ -1746,6 +1746,7 @@ IGraphicsSupervisor::IGraphicsSupervisor(Core::System& system, Kernel::KProcess*
         {1001, &IGraphicsSupervisor::InitializeVideoService, "InitializeVideoEncoder"},
         {1002, &IGraphicsSupervisor::OpenVideoEncoderContext, "OpenVideoEncoderContext"},
         {902, &IGraphicsSupervisor::OpenVideoDecoderContext, "OpenVideoDecoderContext902"},
+        {905, &IGraphicsSupervisor::OpenVideoDecoderContext, "OpenVideoDecoderContext905"},
         {906, &IGraphicsSupervisor::OpenVideoDecoderContext, "OpenVideoDecoderContext"},
         {901, &IGraphicsSupervisor::InitializeVideoService, "InitializeVideoDecoder"},
         {903, &IGraphicsSupervisor::FinalizeVideoService, "FinalizeVideoDecoder"},
@@ -1854,20 +1855,24 @@ void IGraphicsSupervisor::Initialize(HLERequestContext& ctx) {
 }
 
 void IGraphicsSupervisor::OpenVideoDecoderContext(HLERequestContext& ctx) {
-    if (ctx.GetCommand() == 902) {
-        // Argument-less decoder open, the counterpart of OpenVideoEncoderContext (SDKs that do
-        // not send the library version request of command 906).
+    if (ctx.GetCommand() == 902 || ctx.GetCommand() == 905) {
+        // Argument-less (902) or 1-flag (905) decoder open (SDKs that do not send the library
+        // version request of command 906; ported from zortos293/lichii nx2_gsv.h).
         const auto* packet = ctx.CommandBuffer();
         Kernel::KClientSession* client{};
         Result result = Kernel::ResultInvalidCombination;
-        if (packet[0] == 0x396 && packet[1] == 0) {
+        const bool valid_902 = ctx.GetCommand() == 902 && packet[0] == 0x396 && packet[1] == 0;
+        const bool valid_905 =
+            ctx.GetCommand() == 905 && packet[0] == 0x399 && packet[1] == 1 && packet[2] <= 1;
+        if (valid_902 || valid_905) {
             result = Kernel::ResultInvalidState;
             if (m_video_decoder_initialized) {
                 result = CreateGraphicsSession(system, ctx,
                     m_video_service->CreateContext(NativeVideoKind::Decoder), &client);
             }
         }
-        LOG_DEBUG(Service_AM, "native video context open (902) result={:#x}", result.raw);
+        LOG_INFO(Service_AM, "native video context open ({}) result={:#x}", ctx.GetCommand(),
+                 result.raw);
         IPC::ResponseBuilder rb{ctx, 2, 0, 1};
         rb.Push(result.raw);
         ctx.AddMoveObject(client);
@@ -1880,13 +1885,19 @@ void IGraphicsSupervisor::OpenVideoDecoderContext(HLERequestContext& ctx) {
     if (request) {
         result = Kernel::ResultInvalidState;
         if (m_video_decoder_initialized) {
-            result = Kernel::ResultNotImplemented;
-            if (!request->remote_memory && request->library_version == 0x300030000ULL) {
-                result = CreateGraphicsSession(system, ctx, m_video_service->CreateContext(NativeVideoKind::Decoder), &client);
+            result = Kernel::ResultInvalidArgument;
+            if (request->library_version != 0) {
+                result = CreateGraphicsSession(
+                    system, ctx, m_video_service->CreateContext(NativeVideoKind::Decoder), &client);
             }
         }
+        LOG_INFO(Service_AM,
+                 "native video context open (906) remote={} library_version={:#x} result={:#x}",
+                 request->remote_memory, request->library_version, result.raw);
+    } else {
+        LOG_WARNING(Service_AM, "native video context open (906) invalid request words=[{:#x},{:#x},{:#x}]",
+                    ctx.CommandBuffer()[0], ctx.CommandBuffer()[1], ctx.CommandBuffer()[2]);
     }
-    LOG_DEBUG(Service_AM, "native video context open result={:#x}", result.raw);
     IPC::ResponseBuilder rb{ctx, 2, 0, 1};
     rb.Push(result.raw);
     ctx.AddMoveObject(client);
