@@ -6,9 +6,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <span>
 
 #include <boost/container/small_vector.hpp>
@@ -57,7 +59,9 @@ public:
     [[nodiscard]] bool Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                                  Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
                                  BufferCache& buffer_cache, TextureCache& texture_cache,
-                                 VideoCommon::RenderView::ComputeSidesMode sides);
+                                 VideoCommon::RenderView::ComputeSidesMode sides,
+                                 TextureCacheRuntime* texture_runtime = nullptr,
+                                 std::optional<ByteAddressedShadow>* byte_addressed_shadow = nullptr);
 
     bool IsBound() const noexcept {
         return static_cast<bool>(pipeline);
@@ -67,6 +71,12 @@ public:
     /// views, so the pipeline stays in the joint order).
     [[nodiscard]] bool HasTexelBuffers() const noexcept {
         return !info.texture_buffer_descriptors.empty() || !info.image_buffer_descriptors.empty();
+    }
+
+    /// Byte-addressed 32-bit storage images may require a synchronous R16 shadow copy around the dispatch.
+    [[nodiscard]] bool HasByteAddressedImages() const noexcept {
+        return std::ranges::any_of(info.image_descriptors,
+                                   &Shader::ImageDescriptor::is_byte_addressed);
     }
 
     /// Whether the asynchronous build finished (relaxed: a census reads it; Configure's wait does not depend on it).
@@ -142,6 +152,10 @@ private:
                             SidesScratch& scratch);
     void BindTexelBuffers(BufferCache& buffer_cache, TextureCache& texture_cache, SidesScratch& scratch);
     void UpdateBufferSide(BufferCache& buffer_cache, SidesScratch& scratch);
+    void PrepareByteAddressedShadow(Tegra::Engines::KeplerCompute& kepler_compute,
+                                    Tegra::MemoryManager& gpu_memory, TextureCache& texture_cache,
+                                    TextureCacheRuntime* texture_runtime, SidesScratch& scratch,
+                                    std::optional<ByteAddressedShadow>* byte_addressed_shadow);
     void PushTextureSide(TextureCache& texture_cache, SidesScratch& scratch);
     /// The end of Configure, after the sides: the wait for the build, the descriptor buffer and the bind, recorded.
     [[nodiscard]] bool RecordBind(Scheduler& scheduler, const RescalingPushConstant& rescaling,

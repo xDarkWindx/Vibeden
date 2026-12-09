@@ -272,7 +272,8 @@ public:
     ImageView& operator=(ImageView&&) = default;
 
     [[nodiscard]] GLuint StorageView(Shader::TextureType texture_type,
-                                     Shader::ImageFormat image_format);
+                                     Shader::ImageFormat image_format,
+                                     bool is_byte_addressed = false);
 
     [[nodiscard]] GLuint Handle(Shader::TextureType handle_type) const noexcept {
         return views[static_cast<size_t>(handle_type)];

@@ -271,6 +271,7 @@ struct ImageDescriptor {
     bool is_written;
     bool is_read;
     bool is_integer;
+    bool is_byte_addressed{};
     u32 cbuf_index;
     u32 cbuf_offset;
     u32 count;
@@ -333,6 +334,7 @@ struct Info {
     bool uses_subgroup_invocation_id{};
     bool uses_subgroup_shuffles{};
     bool uses_quad_shuffles{};
+    bool requires_coherent_image_memory{};
     std::array<bool, 30> uses_patches{};
 
     std::array<Interpolation, 32> interpolation{};

@@ -24,6 +24,7 @@
 #include "common/settings.h"
 
 #include "video_core/lot_census.h"
+#include "shader_recompiler/exception.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 
@@ -2596,6 +2597,9 @@ void TextureCacheRuntime::TickFrame() {
     std::erase_if(pending_resolve_shadows, [this](const auto& pending) {
         return scheduler.IsFree(pending.first);
     });
+    std::erase_if(pending_byte_addressed_shadows, [this](const PendingByteAddressedShadow& pending) {
+        return scheduler.IsFree(pending.tick);
+    });
     if (ImagePoolEnabled()) {
         std::vector<std::pair<vk::Image, u64>> to_destroy;
         bool log_stats = false;
@@ -3616,7 +3620,25 @@ VkImageView ImageView::ColorView() {
 }
 
 VkImageView ImageView::StorageView(Shader::TextureType texture_type,
-                                   Shader::ImageFormat image_format) {
+                                   Shader::ImageFormat image_format, bool is_byte_addressed) {
+    if (is_byte_addressed) {
+        if (texture_type != Shader::TextureType::Color2D ||
+            image_format != Shader::ImageFormat::R32_UINT ||
+            !Shader::IsByteAddressed32BitColorFormat(static_cast<Shader::TexturePixelFormat>(format)) ||
+            (type != VideoCommon::ImageViewType::e2D && type != VideoCommon::ImageViewType::Rect) ||
+            samples != VK_SAMPLE_COUNT_1_BIT || range.extent.layers != 1 || range.extent.levels != 1 ||
+            size.depth != 1 || size.width == 0 || size.height == 0 || !image_handle) {
+            throw Shader::RuntimeError("Unsupported byte-addressed B32 image binding: format {} type {} "
+                                       "samples {} layers {} levels {} size {}x{}x{}",
+                                       format, type, samples, range.extent.layers,
+                                       range.extent.levels, size.width, size.height, size.depth);
+        }
+        if (!byte_addressed_r32_view) {
+            byte_addressed_r32_view =
+                MakeView(VK_FORMAT_R32_UINT, VK_IMAGE_ASPECT_COLOR_BIT, texture_type);
+        }
+        return *byte_addressed_r32_view;
+    }
     if (image_handle) {
         if (image_format == Shader::ImageFormat::Typeless) {
             if (!typeless_storage_view) {
@@ -4168,6 +4190,200 @@ void TextureCacheRuntime::TransitionImageLayout(Image& image) {
                                    vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, barrier);
         });
     }
+}
+
+// Ported from zortos293/lichii nx2 (vk_texture_cache.cpp): packs a 16-bit R16_FLOAT image into a
+// half-width R32_UINT shadow for byte-addressed 32-bit surface stores (SUST.D.BA.2D).
+ByteAddressedShadow TextureCacheRuntime::CreateByteAddressedShadow(const ImageView& view) {
+    const auto* image{view.BackingImage()};
+    const auto extent{Shader::PackedByteAddressedExtent(view.size.width, view.size.height)};
+    if (!image || !extent || view.format != PixelFormat::R16_FLOAT ||
+        (view.type != VideoCommon::ImageViewType::e2D &&
+         view.type != VideoCommon::ImageViewType::Rect) ||
+        view.Samples() != VK_SAMPLE_COUNT_1_BIT || view.range.base.level != 0 ||
+        view.range.base.layer != 0 || view.range.extent.layers != 1 ||
+        view.range.extent.levels != 1 || view.size.depth != 1 || view.IsRescaled() ||
+        image->info.is_sparse || image->info.type != ImageType::e2D ||
+        True(image->flags & ImageFlagBits::Sparse) || image->host_level_offset != 0 ||
+        image->info.resources.levels != 1 || image->info.resources.layers != 1 ||
+        image->info.size != view.size || image->info.format != PixelFormat::R16_FLOAT ||
+        view.ImageHandle() != image->Handle() ||
+        (image->UsageFlags() &
+         (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) !=
+            (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        !device.IsFormatSupported(VK_FORMAT_R16_SFLOAT,
+                                  VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
+                                      VK_FORMAT_FEATURE_TRANSFER_DST_BIT,
+                                  FormatType::Optimal) ||
+        !device.IsFormatSupported(VK_FORMAT_R32_UINT,
+                                  VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT |
+                                      VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
+                                      VK_FORMAT_FEATURE_TRANSFER_DST_BIT,
+                                  FormatType::Optimal)) {
+        throw Shader::RuntimeError("Unsupported packed R16 byte-addressed image binding");
+    }
+    PendingByteAddressedShadow pending{
+        .tick = (std::numeric_limits<u64>::max)(),
+        .image = memory_allocator.CreateImage(VkImageCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .imageType = VK_IMAGE_TYPE_2D,
+            .format = VK_FORMAT_R32_UINT,
+            .extent = {extent->width, extent->height, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                     VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .queueFamilyIndexCount = 0,
+            .pQueueFamilyIndices = nullptr,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        }),
+        .view = {},
+        .bridge = memory_allocator.CreateBuffer(
+            VkBufferCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .size = u64{view.size.width} * view.size.height * 2,
+                .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                .queueFamilyIndexCount = 0,
+                .pQueueFamilyIndices = nullptr,
+            },
+            MemoryUsage::DeviceLocal),
+    };
+    pending.view = device.GetLogical().CreateImageView(VkImageViewCreateInfo{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .image = *pending.image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = VK_FORMAT_R32_UINT,
+        .components = {},
+        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+    });
+    const ByteAddressedShadow result{
+        .original = image->Handle(),
+        .packed = *pending.image,
+        .view = *pending.view,
+        .bridge = *pending.bridge,
+        .extent = *extent,
+    };
+    pending_byte_addressed_shadows.push_back(std::move(pending));
+    return result;
+}
+
+void TextureCacheRuntime::RetireByteAddressedShadow(const ByteAddressedShadow& shadow) {
+    for (auto& pending : pending_byte_addressed_shadows) {
+        if (*pending.image == shadow.packed) {
+            pending.tick = scheduler.CurrentTick();
+            return;
+        }
+    }
+}
+
+void TextureCacheRuntime::CopyByteAddressedShadow(vk::CommandBuffer cmdbuf,
+                                                  const ByteAddressedShadow& shadow, bool unpack) {
+    const VkImage src{unpack ? shadow.packed : shadow.original};
+    const VkImage dst{unpack ? shadow.original : shadow.packed};
+    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    const std::array pre{
+        VkImageMemoryBarrier{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = src,
+            .subresourceRange = range,
+        },
+        VkImageMemoryBarrier{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = unpack ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT : 0U,
+            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .oldLayout = unpack ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = dst,
+            .subresourceRange = range,
+        },
+    };
+    const VkBufferMemoryBarrier bridge_reuse{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+        .pNext = nullptr,
+        .srcAccessMask = unpack ? VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT : 0U,
+        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = shadow.bridge,
+        .offset = 0,
+        .size = VK_WHOLE_SIZE,
+    };
+    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           0, {}, bridge_reuse, pre);
+    const VkBufferImageCopy src_copy{
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .imageOffset = {0, 0, 0},
+        .imageExtent = {shadow.extent.width * (unpack ? 1U : 2U), shadow.extent.height, 1},
+    };
+    const VkBufferImageCopy dst_copy{
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .imageOffset = {0, 0, 0},
+        .imageExtent = {shadow.extent.width * (unpack ? 2U : 1U), shadow.extent.height, 1},
+    };
+    cmdbuf.CopyImageToBuffer(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shadow.bridge, src_copy);
+    const VkMemoryBarrier bridge_barrier{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .pNext = nullptr,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+    };
+    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           0, bridge_barrier);
+    cmdbuf.CopyBufferToImage(shadow.bridge, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dst_copy);
+    const std::array post{
+        VkImageMemoryBarrier{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+            .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = src,
+            .subresourceRange = range,
+        },
+        VkImageMemoryBarrier{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = dst,
+            .subresourceRange = range,
+        },
+    };
+    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                           0, {}, {}, post);
 }
 
 } // namespace Vulkan

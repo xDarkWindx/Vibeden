@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <span>
 #include <thread>
@@ -17,6 +18,7 @@
 #include "common/container/unordered_set.h"
 #include "video_core/texture_cache/texture_cache_base.h"
 
+#include "shader_recompiler/byte_addressed_image.h"
 #include "shader_recompiler/shader_info.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/renderer_vulkan/vk_render_pass_cache.h"
@@ -46,6 +48,14 @@ class Framebuffer;
 class RenderPassCache;
 class StagingBufferPool;
 class Scheduler;
+
+struct ByteAddressedShadow {
+    VkImage original = VK_NULL_HANDLE;
+    VkImage packed = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkBuffer bridge = VK_NULL_HANDLE;
+    Shader::PackedImageExtent extent{};
+};
 
 class TextureCacheRuntime {
 public:
@@ -217,6 +227,13 @@ public:
 
     void EraseResolveShadow(VkImage msaa_image);
 
+    [[nodiscard]] ByteAddressedShadow CreateByteAddressedShadow(const ImageView& view);
+
+    void RetireByteAddressedShadow(const ByteAddressedShadow& shadow);
+
+    static void CopyByteAddressedShadow(vk::CommandBuffer cmdbuf,
+                                        const ByteAddressedShadow& shadow, bool unpack);
+
     std::span<const VkFormat> ViewFormats(PixelFormat format) {
         return view_formats[static_cast<std::size_t>(format)];
     }
@@ -310,6 +327,14 @@ public:
     u64 allocator_stats_interval{~u64{0}};
     ::Common::unordered_map<VkImage, ResolveShadow> resolve_shadows;
     std::vector<std::pair<u64, ResolveShadow>> pending_resolve_shadows;
+
+    struct PendingByteAddressedShadow {
+        u64 tick{};
+        vk::Image image;
+        vk::ImageView view;
+        vk::Buffer bridge;
+    };
+    std::deque<PendingByteAddressedShadow> pending_byte_addressed_shadows;
 
     struct PooledImageEntry {
         PooledImageKey key;
@@ -610,7 +635,12 @@ public:
     [[nodiscard]] VkImageView ColorView();
 
     [[nodiscard]] VkImageView StorageView(Shader::TextureType texture_type,
-                                          Shader::ImageFormat image_format);
+                                          Shader::ImageFormat image_format,
+                                          bool is_byte_addressed = false);
+
+    [[nodiscard]] const Image* BackingImage() const noexcept {
+        return slot_images && image_id ? &(*slot_images)[image_id] : nullptr;
+    }
 
     [[nodiscard]] bool IsRescaled() const noexcept;
 
@@ -678,6 +708,7 @@ private:
 
     std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> image_views;
     std::optional<StorageViews> storage_views;
+    vk::ImageView byte_addressed_r32_view;
     vk::ImageView typeless_storage_view;
     vk::ImageView depth_view;
     vk::ImageView stencil_view;

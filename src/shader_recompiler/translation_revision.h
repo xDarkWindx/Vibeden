@@ -65,7 +65,15 @@
 //     a GPU hang in an Ocarina compute program, docs/findings.md); the f16x2 loops store a U32 word.
 //   Translation 11 (records unchanged): dynamic texture arrays combined with a separate fixed secondary sampler word
 //     are tracked and bound with an unindexed secondary word; conditional Phis are resolved before buffer-handle checks.
+//   Record 11 / Translation 13 (Vulkan 50, OpenGL 28): Ampere lowering adds general 0xb60 TEX (ARRAY_2D LB+DC,
+//     ARRAY_CUBE, mixed banks, FP16), 0x361 2D.LL/LB/LZ, 0xb66 TLD 2D/1D.LL, USHF wrap/predication/U64,
+//     SHF.R.W.U32.HI, full-mask WARPSYNC, LEA neg-cbuf/uniform carry-out/LEA.HI.X, LDS uniform+scaled, LDGSTS
+//     promoted copy, LDG.E.128.STRONG.SM, STG.E.128, F2I.F16.NTZ, HSETP2 A abs/neg, FSEL.UR (0xc08), Shadow::Borrow
+//     on IMNMX.UR/ISETP.cbuf/LEA.UR/SEL/IMAD.cbuf, and Phi aligned dynamic cbuf texture array offsets.
+//   Record 12 / Translation 14 (Vulkan 51, OpenGL 29): Ampere lowering adds FRND.F16 (0x307), F2FP.UR (0xc3e),
+//     SUST.D.BA.2D (0xb9d), and ExtendedScratch6 TEX metadata; Maxwell/IR/SPIR-V add byte-addressed B32 compute
+//     surface stores with coherent image barriers and packed R16 shadow backing.
 namespace Shader {
-inline constexpr u32 RECORD_REVISION = 9;
-inline constexpr u32 TRANSLATION_REVISION = 11;
+inline constexpr u32 RECORD_REVISION = 12;
+inline constexpr u32 TRANSLATION_REVISION = 14;
 } // namespace Shader

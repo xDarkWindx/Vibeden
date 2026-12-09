@@ -265,6 +265,7 @@ struct HostPolicies {
         // Inventory 7.9.46 and 7.9.50 (M17 phase 2, stage B): the compute storage buffers the buffer cache binds, 128 on
         // Vulkan; the translator budgets the phase 2 candidates in it and counts what does not fit.
         .max_compute_storage_buffers = policies.max_compute_storage_buffers,
+        .support_byte_addressed_r16 = true,
     };
     host_info.ApplyDescriptorLimitPolicy();
     return host_info;

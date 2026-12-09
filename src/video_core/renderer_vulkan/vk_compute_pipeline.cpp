@@ -6,12 +6,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <limits>
 #include <span>
 #include <vector>
 
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
+#include "shader_recompiler/exception.h"
 #include "video_core/texture_cache/cbuf_array_read.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
@@ -35,6 +37,42 @@ namespace Vulkan {
 using Shader::ImageBufferDescriptor;
 using Shader::Backend::SPIRV::RESCALING_LAYOUT_WORDS_OFFSET;
 using Tegra::Texture::TexturePair;
+
+namespace {
+struct ByteAddressedRange {
+    VAddr address;
+    u64 size;
+
+    [[nodiscard]] constexpr bool Overlaps(const ByteAddressedRange& other) const noexcept {
+        return address < other.address + other.size && other.address < address + size;
+    }
+};
+
+std::vector<ByteAddressedRange> ByteAddressedMappedRanges(Tegra::MemoryManager& memory,
+                                                          GPUVAddr address, u64 size) {
+    if (size == 0 || address > (std::numeric_limits<u64>::max)() - size ||
+        !memory.IsWithinGPUAddressRange(address + size - 1)) {
+        throw Shader::RuntimeError("Unknown packed surface access range {:#x}+{:#x}", address,
+                                   size);
+    }
+    std::vector<ByteAddressedRange> ranges;
+    while (size != 0) {
+        const u64 count{(std::min)(size, u64{0x1000} - (address & 0xfff))};
+        const auto mapped{memory.GpuToCpuAddress(address)};
+        if (!mapped || *mapped > (std::numeric_limits<u64>::max)() - count) {
+            throw Shader::RuntimeError("Unmapped packed surface access range at {:#x}", address);
+        }
+        if (!ranges.empty() && ranges.back().address + ranges.back().size == *mapped) {
+            ranges.back().size += count;
+        } else {
+            ranges.push_back({*mapped, count});
+        }
+        address += count;
+        size -= count;
+    }
+    return ranges;
+}
+} // namespace
 
 ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk::PipelineCache& pipeline_cache_,
                                  DescriptorPool& descriptor_pool,
@@ -179,6 +217,7 @@ struct ComputePipeline::SidesScratch {
     RescalingPushConstant rescaling;
     /// DC2: the compute TIC and TSC, read from the engine before the steps; the texture side takes them from here.
     VideoCommon::RenderView::ComputeTables tables;
+    std::optional<std::pair<const VideoCommon::ImageViewInOut*, VkImageView>> shadow_override;
     bool sides_on{};
 };
 
@@ -340,12 +379,89 @@ void ComputePipeline::UpdateBufferSide(BufferCache& buffer_cache, SidesScratch& 
     }
 }
 
+// Prepare a packed half-width R32_UINT shadow when a byte-addressed 32-bit surface store targets an
+// R16_FLOAT image (ported from zortos293/lichii nx2 vk_compute_pipeline.cpp).
+void ComputePipeline::PrepareByteAddressedShadow(
+    Tegra::Engines::KeplerCompute& kepler_compute, Tegra::MemoryManager& gpu_memory,
+    TextureCache& texture_cache, TextureCacheRuntime* texture_runtime, SidesScratch& scratch,
+    std::optional<ByteAddressedShadow>* byte_addressed_shadow) {
+    if (!HasByteAddressedImages()) {
+        return;
+    }
+    const auto& views = scratch.views;
+    std::optional<size_t> shadow_index;
+    size_t image_index{Shader::NumDescriptors(info.texture_buffer_descriptors) +
+                       Shader::NumDescriptors(info.image_buffer_descriptors) +
+                       Shader::NumDescriptors(info.texture_descriptors)};
+    for (const auto& desc : info.image_descriptors) {
+        for (u32 i = 0; i < desc.count; ++i, ++image_index) {
+            const auto& view{texture_cache.GetImageView(views[image_index].id)};
+            if (!desc.is_byte_addressed || view.format != PixelFormat::R16_FLOAT) {
+                continue;
+            }
+            if (shadow_index || !texture_runtime || !byte_addressed_shadow ||
+                !kepler_compute.IsNativeMode() || kepler_compute.GetIndirectComputeAddress() ||
+                desc.count != 1 || desc.is_read || !desc.is_written ||
+                desc.type != Shader::TextureType::Color2D ||
+                desc.format != Shader::ImageFormat::R32_UINT || info.uses_global_memory) {
+                throw Shader::RuntimeError(
+                    "Unsupported packed R16 surface dispatch or unbounded global access");
+            }
+            shadow_index = image_index;
+        }
+    }
+    if (!shadow_index) {
+        return;
+    }
+    const auto& qmd = kepler_compute.launch_description;
+    if (!kepler_compute.GetIndirectListSlot()) {
+        const auto max_dim{device.GetMaxComputeWorkGroupCount()};
+        if (qmd.grid_dim_x == 0 || qmd.grid_dim_y == 0 || qmd.grid_dim_z == 0 ||
+            qmd.grid_dim_x > max_dim[0] || qmd.grid_dim_y > max_dim[1] ||
+            qmd.grid_dim_z > max_dim[2]) {
+            throw Shader::RuntimeError("Invalid packed R16 surface dispatch dimensions");
+        }
+    }
+    const auto& target_view{texture_cache.GetImageView(views[*shadow_index].id)};
+    const auto* target{target_view.BackingImage()};
+    if (!target) {
+        throw Shader::RuntimeError("Unknown packed R16 surface backing");
+    }
+    const auto target_ranges{
+        ByteAddressedMappedRanges(gpu_memory, target->gpu_addr, target->guest_size_bytes)};
+    for (size_t i = 0; i < views.size(); ++i) {
+        if (i == *shadow_index) {
+            continue;
+        }
+        const auto& view{texture_cache.GetImageView(views[i].id)};
+        if (view.IsBuffer()) {
+            continue;
+        }
+        const auto* image{view.BackingImage()};
+        if (!image) {
+            throw Shader::RuntimeError("Unknown packed R16 surface peer image at binding {}", i);
+        }
+        for (const auto& a : target_ranges) {
+            for (const auto& b :
+                 ByteAddressedMappedRanges(gpu_memory, image->gpu_addr, image->guest_size_bytes)) {
+                if (a.Overlaps(b)) {
+                    throw Shader::RuntimeError("Aliased packed R16 surface peer image at binding {}",
+                                               i);
+                }
+            }
+        }
+    }
+    *byte_addressed_shadow = texture_runtime->CreateByteAddressedShadow(target_view);
+    scratch.shadow_override = std::make_pair(&views[*shadow_index], (*byte_addressed_shadow)->view);
+}
+
 // Texture side, last part: the texture and image descriptors, after the buffer descriptors in the queue.
 void ComputePipeline::PushTextureSide(TextureCache& texture_cache, SidesScratch& scratch) {
     const VideoCommon::SamplerId* samplers_it{scratch.samplers.data()};
     const VideoCommon::ImageViewInOut* views_it{scratch.views.data()};
     const VideoCommon::BackStats::SideScope push_side{scratch.sides_on, VideoCommon::DrawSides::Side::Texture};
-    PushImageDescriptors(texture_cache, guest_descriptor_queue, info, scratch.rescaling, samplers_it, views_it);
+    PushImageDescriptors(texture_cache, guest_descriptor_queue, info, scratch.rescaling,
+                         samplers_it, views_it, nullptr, scratch.shadow_override);
 }
 
 // docs/critical-path-study.md 10.153 DC3 (posted_dispatch=on): Configure in two halves on two threads, in the split order
@@ -359,7 +475,7 @@ void ComputePipeline::CaptureForPost(const Tegra::Engines::KeplerCompute& kepler
 }
 
 void ComputePipeline::ConfigureBufferHalf(Scheduler& scheduler, BufferCache& buffer_cache, PostedHalf& half) {
-    ASSERT(!HasTexelBuffers());
+    ASSERT(!HasTexelBuffers() && !HasByteAddressedImages());
     guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
     half.draw_start = guest_descriptor_queue.DrawStart();
     half.descriptor_data = guest_descriptor_queue.UpdateData();
@@ -391,7 +507,9 @@ bool ComputePipeline::ConfigureTextureHalf(Scheduler& scheduler, TextureCache& t
 bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                                 Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
                                 BufferCache& buffer_cache, TextureCache& texture_cache,
-                                VideoCommon::RenderView::ComputeSidesMode sides) {
+                                VideoCommon::RenderView::ComputeSidesMode sides,
+                                TextureCacheRuntime* texture_runtime,
+                                std::optional<ByteAddressedShadow>* byte_addressed_shadow) {
     // docs/draw-path-plan.md 24 (PD-0), statistics only: the sides of the dispatch, as in GraphicsPipeline::ConfigureImpl.
     SidesScratch scratch;
     scratch.sides_on = VideoCommon::BackStats::SidesProbes();
@@ -401,9 +519,9 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
     }
     // docs/critical-path-study.md 10.141 DC1: the parts in the order the plan gives (joint: the order of before; split: the
-    // buffer side whole before the texture side). A split plan never has texel buffers: their binds read the views.
+    // buffer side whole before the texture side). A split plan never has texel buffers or byte-addressed images.
     namespace RV = VideoCommon::RenderView;
-    ASSERT(sides != RV::ComputeSidesMode::Split || !HasTexelBuffers());
+    ASSERT(sides != RV::ComputeSidesMode::Split || (!HasTexelBuffers() && !HasByteAddressedImages()));
     // docs/critical-path-study.md 10.141 DC2: the tables are read here, on the thread that owns the engine, so that the
     // texture side reads no compute engine state (DC3 carries them to the render thread).
     scratch.tables = RV::ReadComputeTables(kepler_compute);
@@ -423,6 +541,8 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         case RV::ComputeStep::ResolveTextures:
             ResolveTextureSide(kepler_compute.launch_description.linked_tsc != 0, scratch.handle_words, texture_cache,
                                scratch);
+            PrepareByteAddressedShadow(kepler_compute, gpu_memory, texture_cache, texture_runtime,
+                                       scratch, byte_addressed_shadow);
             break;
         case RV::ComputeStep::BindTexelBuffers:
             BindTexelBuffers(buffer_cache, texture_cache, scratch);

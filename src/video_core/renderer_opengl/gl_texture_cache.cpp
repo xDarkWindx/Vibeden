@@ -14,6 +14,7 @@
 #include "common/bit_util.h"
 #include "common/literals.h"
 #include "common/settings.h"
+#include "shader_recompiler/exception.h"
 #include "video_core/renderer_opengl/gl_device.h"
 #include "video_core/renderer_opengl/gl_shader_manager.h"
 #include "video_core/renderer_opengl/gl_state_tracker.h"
@@ -1213,7 +1214,11 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::NullImageV
 
 ImageView::~ImageView() = default;
 
-GLuint ImageView::StorageView(Shader::TextureType texture_type, Shader::ImageFormat image_format) {
+GLuint ImageView::StorageView(Shader::TextureType texture_type, Shader::ImageFormat image_format,
+                              bool is_byte_addressed) {
+    if (is_byte_addressed) {
+        throw Shader::RuntimeError("Byte-addressed B32 image binding is not supported on OpenGL");
+    }
     if (image_format == Shader::ImageFormat::Typeless)
         return Handle(texture_type);
     const bool is_signed = image_format == Shader::ImageFormat::R8_SINT

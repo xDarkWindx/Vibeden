@@ -32,6 +32,7 @@ add_library(shader_recompiler STATIC
     backend/spirv/emit_spirv_warp.cpp
     backend/spirv/spirv_emit_context.cpp
     backend/spirv/spirv_emit_context.h
+    byte_addressed_image.h
     degradation.h
     environment.h
     exception.h

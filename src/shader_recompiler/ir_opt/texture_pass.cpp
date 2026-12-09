@@ -17,6 +17,7 @@
 #include "common/log_budget.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "shader_recompiler/byte_addressed_image.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/breadth_first_search.h"
@@ -94,15 +95,79 @@ constexpr u32 DESCRIPTOR_SIZE = 8;
 constexpr u32 DESCRIPTOR_SIZE_SHIFT = u32(std::countr_zero(DESCRIPTOR_SIZE));
 constexpr u32 DESCRIPTOR_MAX_COUNT = 1024;
 
+std::optional<u32> AlignedDynamicOffsetShift(const IR::Value& root) {
+    boost::container::small_vector<IR::Value, 16> pending{root.Resolve()};
+    std::unordered_set<const IR::Inst*> visited;
+    u32 common_shift = 31;
+    bool found_dynamic = false;
+    u32 budget = 64;
+    while (!pending.empty()) {
+        if (!budget--) {
+            return std::nullopt;
+        }
+        const IR::Value cur = pending.back().Resolve();
+        pending.pop_back();
+        if (cur.IsImmediate()) {
+            if (cur.Type() != IR::Type::U32) {
+                return std::nullopt;
+            }
+            const u32 c = cur.U32();
+            if (c == 0) {
+                continue;
+            }
+            const u32 tz = static_cast<u32>(std::countr_zero(c));
+            if (tz < DESCRIPTOR_SIZE_SHIFT) {
+                return std::nullopt;
+            }
+            common_shift = (std::min)(common_shift, tz);
+            continue;
+        }
+        const IR::Inst* const inst = cur.TryInstRecursive();
+        if (!inst) {
+            return std::nullopt;
+        }
+        switch (inst->GetOpcode()) {
+        case IR::Opcode::UndefU32:
+            continue;
+        case IR::Opcode::Phi:
+            if (!visited.insert(inst).second) {
+                continue;
+            }
+            for (size_t i = 0; i < inst->NumArgs(); ++i) {
+                pending.push_back(inst->Arg(i));
+            }
+            break;
+        case IR::Opcode::ShiftLeftLogical32: {
+            const IR::Value shift = inst->Arg(1).Resolve();
+            if (!shift.IsImmediate() || shift.U32() < DESCRIPTOR_SIZE_SHIFT || shift.U32() >= 31) {
+                return std::nullopt;
+            }
+            common_shift = (std::min)(common_shift, shift.U32());
+            found_dynamic = true;
+            break;
+        }
+        case IR::Opcode::IAdd32:
+            if (!visited.insert(inst).second) {
+                continue;
+            }
+            pending.push_back(inst->Arg(0));
+            pending.push_back(inst->Arg(1));
+            break;
+        default:
+            return std::nullopt;
+        }
+    }
+    if (!found_dynamic || common_shift < DESCRIPTOR_SIZE_SHIFT || common_shift >= 31) {
+        return std::nullopt;
+    }
+    return common_shift;
+}
+
 u32 DynamicDescriptorSizeShift(const IR::U32& dynamic_offset) {
-    const IR::Inst* const inst = dynamic_offset.InstRecursive();
-    if (!inst || inst->GetOpcode() != IR::Opcode::ShiftLeftLogical32)
-        return DESCRIPTOR_SIZE_SHIFT;
-    const IR::Value shift = inst->Arg(1);
-    if (!shift.IsImmediate())
-        return DESCRIPTOR_SIZE_SHIFT;
-    const u32 size_shift = shift.U32();
-    return size_shift >= DESCRIPTOR_SIZE_SHIFT && size_shift < 31 ? size_shift : DESCRIPTOR_SIZE_SHIFT;
+    if (const auto shift = AlignedDynamicOffsetShift(dynamic_offset)) {
+        return *shift;
+    }
+    return DESCRIPTOR_SIZE_SHIFT;
 }
 
 u32 DynamicDescriptorCount(u32 base_offset, u32 size_shift, u32 max_descriptors) {
@@ -521,11 +586,15 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
     IR::Inst* const offset_inst{offset.InstRecursive()};
     u32 base_offset{};
     IR::U32 dynamic_offset{offset};
-    // S18 D1: c[b][x << s] is element x of an array at offset 0 with a stride of 1 << s; exact only for an immediate s
-    // the binding can step by (DynamicDescriptorSizeShift's range), else no array (S18-B2).
+    // S18 D1: c[b][x << s] (or a Phi/sum of aligned dynamic offsets) is an array at offset 0 with a stride of 1 << s;
+    // exact only for an immediate s the binding can step by (DynamicDescriptorSizeShift's range), else no array (S18-B2).
     if (offset_inst->GetOpcode() == IR::Opcode::ShiftLeftLogical32) {
         const IR::Value shift{offset_inst->Arg(1)};
         if (!shift.IsImmediate() || shift.U32() < DESCRIPTOR_SIZE_SHIFT || shift.U32() >= 31) {
+            return std::nullopt;
+        }
+    } else if (offset_inst->GetOpcode() == IR::Opcode::Phi) {
+        if (!AlignedDynamicOffsetShift(offset)) {
             return std::nullopt;
         }
     } else if (offset_inst->GetOpcode() != IR::Opcode::IAdd32) {
@@ -649,12 +718,36 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
             ++buffer_references;
             return TextureInst{addr, &inst, block};
         }
+        const auto format_handle_tree = [block](IR::Value root_val) {
+            std::unordered_set<const IR::Inst*> seen;
+            const auto fmt_node = [&](auto&& self, IR::Value v, u32 depth) -> std::string {
+                v = ResolveConditionalPhi(v, block).Resolve();
+                if (v.IsImmediate()) {
+                    if (v.Type() == IR::Type::U32) return fmt::format("0x{:x}", v.U32());
+                    if (v.Type() == IR::Type::U1) return v.U1() ? "true" : "false";
+                    return "imm";
+                }
+                const auto* n = v.TryInstRecursive();
+                if (!n) return "?";
+                std::string name{IR::NameOf(n->GetOpcode())};
+                if (depth == 0 || n->NumArgs() == 0) return name;
+                if (!seen.insert(n).second) return name + "(...)";
+                std::string out = name + "(";
+                for (size_t i = 0; i < n->NumArgs() && i < 4; ++i) {
+                    if (i != 0) out += ",";
+                    out += self(self, n->Arg(i), depth - 1);
+                }
+                if (n->NumArgs() > 4) out += ",..";
+                out += ")";
+                return out;
+            };
+            return fmt_node(fmt_node, root_val, 5);
+        };
         if (BufferTexture::ContainsLoadedHandle(
                 handle_value, [block](IR::Value v) { return ResolveConditionalPhi(v, block); })) {
-            const auto* root = handle_value.TryInstRecursive();
             const auto& forms = buffer_tracker.Forms();
             throw NotImplementedException("Unresolved buffer-backed texture expression {} after {} references ({} recovered origins; forms acted on: {} next-record, {} uniform-wrapper, {} shift-product, {} address-select; wrappers refused for lack of a uniformity proof: {}; float arms accepted without an exclusion proof: {})",
-                root ? IR::NameOf(root->GetOpcode()) : "immediate", buffer_references, buffer_tracker.ResolvedCount(),
+                format_handle_tree(handle_value), buffer_references, buffer_tracker.ResolvedCount(),
                 forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select, forms.refused_non_uniform,
                 forms.float_arms_accepted);
         }
@@ -668,7 +761,8 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
         }
 
         if (!track_addr) {
-            throw NotImplementedException("Failed to track bindless texture constant buffer");
+            throw NotImplementedException("Failed to track bindless texture constant buffer ({})",
+                                          format_handle_tree(handle_value));
         } else {
             addr = *track_addr;
         }
@@ -786,6 +880,7 @@ public:
         image_descriptors[index].is_written |= desc.is_written;
         image_descriptors[index].is_read |= desc.is_read;
         image_descriptors[index].is_integer |= desc.is_integer;
+        image_descriptors[index].is_byte_addressed |= desc.is_byte_addressed;
         return index;
     }
 
@@ -1019,7 +1114,34 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             }
             const bool is_written{inst->GetOpcode() != IR::Opcode::ImageRead};
             const bool is_read{inst->GetOpcode() != IR::Opcode::ImageWrite};
-            const bool is_integer{is_texture_pixel_format_integer(cbuf)};
+            if (flags.image_byte_address != 0) {
+                if (inst->GetOpcode() != IR::Opcode::ImageWrite ||
+                    flags.image_format != ImageFormat::R32_UINT ||
+                    flags.type != TextureType::Color2D || count != 1) {
+                    throw NotImplementedException("Byte-addressed image store descriptor mode");
+                }
+                const auto pixel_format{ReadTexturePixelFormatCached(env, cbuf)};
+                const auto texture_type{ReadTextureTypeCached(env, cbuf)};
+                const bool packed_r16{host_info.support_byte_addressed_r16 &&
+                                      pixel_format == TexturePixelFormat::R16_FLOAT &&
+                                      program.stage == Stage::Compute};
+                if ((!IsByteAddressed32BitColorFormat(pixel_format) && !packed_r16) ||
+                    (texture_type != TextureType::Color2D &&
+                     texture_type != TextureType::Color2DRect)) {
+                    throw NotImplementedException(
+                        "Byte-addressed B32 image store format {} type {} cbuf {} offset {:#x} raw_handle {:#010x}",
+                        static_cast<u32>(pixel_format), static_cast<u32>(texture_type),
+                        cbuf.index, cbuf.offset, GetTextureHandleCached(env, cbuf));
+                }
+                IR::IREmitter ir{*texture_inst.block,
+                                 IR::Block::InstructionList::s_iterator_to(*inst)};
+                const auto coords{inst->Arg(1)};
+                const IR::U32 x{ir.CompositeExtract(coords, 0)};
+                const IR::U32 y{ir.CompositeExtract(coords, 1)};
+                inst->SetArg(1, ir.CompositeConstruct(ir.ShiftRightArithmetic(x, ir.Imm32(2)), y));
+            }
+            const bool is_integer{flags.image_byte_address != 0 ||
+                                  is_texture_pixel_format_integer(cbuf)};
             if (flags.type == TextureType::Buffer) {
                 index = descriptors.Add(ImageBufferDescriptor{
                     .format = flags.image_format,
@@ -1038,6 +1160,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                     .is_written = is_written,
                     .is_read = is_read,
                     .is_integer = is_integer,
+                    .is_byte_addressed = flags.image_byte_address != 0,
                     .cbuf_index = cbuf.index,
                     .cbuf_offset = cbuf.offset,
                     .count = count,
@@ -1190,6 +1313,7 @@ void JoinTextureInfo(Info& base, Info& source) {
     for (auto& desc : source.image_descriptors) {
         descriptors.Add(desc);
     }
+    base.requires_coherent_image_memory |= source.requires_coherent_image_memory;
 }
 
 } // namespace Shader::Optimization

@@ -388,12 +388,13 @@ struct CompactTextureBinding {
 /// `guest_descriptor_queue` is the queue itself (its cursor) or, for the texture side of a split draw, a DescriptorRangeWriter
 /// over its range (docs/draw-path-plan.md 26): the same additions either way.
 template <class DescriptorWriter>
-inline void PushImageDescriptors(TextureCache& texture_cache,
-                                 DescriptorWriter& guest_descriptor_queue,
-                                 const Shader::Info& info, RescalingPushConstant& rescaling,
-                                 const VideoCommon::SamplerId*& samplers,
-                                 const VideoCommon::ImageViewInOut*& views,
-                                 CompactTextureBinding* compact = nullptr) {
+inline void PushImageDescriptors(
+    TextureCache& texture_cache, DescriptorWriter& guest_descriptor_queue,
+    const Shader::Info& info, RescalingPushConstant& rescaling,
+    const VideoCommon::SamplerId*& samplers, const VideoCommon::ImageViewInOut*& views,
+    CompactTextureBinding* compact = nullptr,
+    std::optional<std::pair<const VideoCommon::ImageViewInOut*, VkImageView>> image_override =
+        std::nullopt) {
     const u32 num_texture_buffers = Shader::NumDescriptors(info.texture_buffer_descriptors);
     const u32 num_image_buffers = Shader::NumDescriptors(info.image_buffer_descriptors);
     views += num_texture_buffers;
@@ -620,11 +621,15 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
     for (const auto& desc : info.image_descriptors) {
         bool is_rescaled{};
         for (u32 index = 0; index < desc.count; ++index) {
-            ImageView& image_view{texture_cache.GetImageView((views++)->id)};
+            const VideoCommon::ImageViewInOut* const view_ptr = views++;
+            ImageView& image_view{texture_cache.GetImageView(view_ptr->id)};
             if (desc.is_written) {
                 texture_cache.MarkModification(image_view.image_id);
             }
-            const VkImageView vk_image_view{image_view.StorageView(desc.type, desc.format)};
+            const VkImageView vk_image_view{
+                image_override && image_override->first == view_ptr
+                    ? image_override->second
+                    : image_view.StorageView(desc.type, desc.format, desc.is_byte_addressed)};
             guest_descriptor_queue.AddImage(vk_image_view);
             const bool element_rescaled{texture_cache.IsRescaling(image_view)};
             is_rescaled |= element_rescaled;

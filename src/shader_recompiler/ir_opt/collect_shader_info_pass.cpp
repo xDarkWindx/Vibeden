@@ -591,6 +591,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     }
     case IR::Opcode::ImageRead: {
         const auto flags{inst.Flags<IR::TextureInstInfo>()};
+        info.requires_coherent_image_memory |= flags.image_coherent != 0;
         info.uses_typeless_image_reads |= flags.image_format == ImageFormat::Typeless;
         info.uses_image_1d |=
             flags.type == TextureType::Color1D || flags.type == TextureType::ColorArray1D;
@@ -600,6 +601,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     }
     case IR::Opcode::ImageWrite: {
         const auto flags{inst.Flags<IR::TextureInstInfo>()};
+        info.requires_coherent_image_memory |= flags.image_coherent != 0;
         info.uses_typeless_image_writes |= flags.image_format == ImageFormat::Typeless;
         info.uses_image_buffers |= flags.type == TextureType::Buffer;
         info.uses_image_1d |=

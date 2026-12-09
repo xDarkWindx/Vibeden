@@ -5920,7 +5920,8 @@ bool RasterizerVulkan::TryPostDispatch() {
     gpu_memory->FlushCaching();
     ComputePipeline* const pipeline = pipeline_cache.CurrentComputePipeline();
     facts.pipeline_ready = pipeline != nullptr && pipeline->IsBuilt();
-    facts.texel_buffers = pipeline != nullptr && pipeline->HasTexelBuffers();
+    facts.texel_buffers =
+        pipeline != nullptr && (pipeline->HasTexelBuffers() || pipeline->HasByteAddressedImages());
     const auto& qmd = kepler_compute->launch_description;
     const std::array<u32, 3> grid{qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z};
     const std::array<u32, 3> max_grid{device.GetMaxComputeWorkGroupCount()};
@@ -6342,7 +6343,7 @@ void RasterizerVulkan::DispatchCompute() {
     std::optional<VideoCommon::RenderView::DispatchCensusFacts> census;
     if (split_sides && BackStats::Enabled()) {
         census.emplace();
-        census->texel_buffers = pipeline->HasTexelBuffers();
+        census->texel_buffers = pipeline->HasTexelBuffers() || pipeline->HasByteAddressedImages();
         census->pipeline_not_built = !pipeline->IsBuilt();
         census->buffer_sync = Settings::IsGPUFenceBehaviorAccurate();
         // The posted draw's set (TryPostDraw): what reads E's state from the body, or a statistic that reaches the
@@ -6358,10 +6359,14 @@ void RasterizerVulkan::DispatchCompute() {
     }
     std::scoped_lock lock{texture_cache.mutex, buffer_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+    std::optional<ByteAddressedShadow> byte_addressed_shadow;
     buffer_cache.runtime.BeginStorageBatch(kepler_compute->IsNativeMode());
     buffer_cache.BeginListCopyProducer();
     bool dispatched = false;
     SCOPE_EXIT {
+        if (byte_addressed_shadow) {
+            texture_cache_runtime.RetireByteAddressedShadow(*byte_addressed_shadow);
+        }
         if (dispatched) {
             buffer_cache.runtime.FlushStorageWrites();
         }
@@ -6393,12 +6398,13 @@ void RasterizerVulkan::DispatchCompute() {
     // buffers stays joint.
     const VideoCommon::RenderView::ComputeSidesPlan sides_plan = VideoCommon::RenderView::DecideComputeSides(
         static_cast<VideoCommon::RenderView::ComputeSidesMode>(Core::Policy::Session().compute_sides),
-        pipeline->HasTexelBuffers());
+        pipeline->HasTexelBuffers() || pipeline->HasByteAddressedImages());
     if (census) {
         VideoCommon::RenderView::compute_sides_counters.NotePlan(sides_plan.reason);
     }
     if (!pipeline->Configure(*kepler_compute, *gpu_memory, scheduler, buffer_cache,
-                             texture_cache, sides_plan.mode)) {
+                             texture_cache, sides_plan.mode, &texture_cache_runtime,
+                             &byte_addressed_shadow)) {
         VideoCommon::NoteHealth(VideoCommon::HealthSign::DispatchConfigure);
         note_outcome(WorkEvent::DispatchConfigure);
         if (kepler_compute->IsNativeMode()) throw Shader::RuntimeError("Native compute resources unavailable");
@@ -6428,11 +6434,18 @@ void RasterizerVulkan::DispatchCompute() {
         }
         scheduler.RequestOutsideRenderPassOperationContext();
         RecordDispatchBarrier(scheduler);
-        scheduler.Record([pipeline, slot_buffer, slot_offset](vk::CommandBuffer cmdbuf) {
+        scheduler.Record([pipeline, slot_buffer, slot_offset,
+                          byte_addressed_shadow](vk::CommandBuffer cmdbuf) {
             if (!pipeline->IsBound()) {
                 return;
             }
+            if (byte_addressed_shadow) {
+                TextureCacheRuntime::CopyByteAddressedShadow(cmdbuf, *byte_addressed_shadow, false);
+            }
             cmdbuf.DispatchIndirect(slot_buffer, slot_offset);
+            if (byte_addressed_shadow) {
+                TextureCacheRuntime::CopyByteAddressedShadow(cmdbuf, *byte_addressed_shadow, true);
+            }
         });
         scheduler.NoteComputeDispatch();
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
@@ -6494,11 +6507,17 @@ void RasterizerVulkan::DispatchCompute() {
     }
     scheduler.RequestOutsideRenderPassOperationContext();
     RecordDispatchBarrier(scheduler);
-    scheduler.Record([pipeline, dim](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([pipeline, dim, byte_addressed_shadow](vk::CommandBuffer cmdbuf) {
         if (!pipeline->IsBound()) {
             return;
         }
+        if (byte_addressed_shadow) {
+            TextureCacheRuntime::CopyByteAddressedShadow(cmdbuf, *byte_addressed_shadow, false);
+        }
         cmdbuf.Dispatch(dim[0], dim[1], dim[2]);
+        if (byte_addressed_shadow) {
+            TextureCacheRuntime::CopyByteAddressedShadow(cmdbuf, *byte_addressed_shadow, true);
+        }
     });
     scheduler.NoteComputeDispatch();
     note_outcome(WorkEvent::DispatchRecorded);

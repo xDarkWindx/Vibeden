@@ -502,7 +502,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 if (desc.is_written) {
                     texture_cache.MarkModification(image_view.image_id);
                 }
-                images[image_binding] = image_view.StorageView(desc.type, desc.format);
+                images[image_binding] =
+                    image_view.StorageView(desc.type, desc.format, desc.is_byte_addressed);
                 if (texture_cache.IsRescaling(image_view)) {
                     image_scaling_mask |= 1u << stage_image_binding;
                 }
