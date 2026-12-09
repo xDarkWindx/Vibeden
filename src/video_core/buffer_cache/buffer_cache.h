@@ -2661,11 +2661,25 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
         }
     }
 
+    const bool native_turing = maxwell3d->GetNativeMacroEngine().native_turing;
+    if (native_turing && Tegra::NativeRootTables::IsBank(cbuf_index)) {
+        std::optional<u64> root_word;
+        if ((cbuf_offset % 4) == 0 && cbuf_offset + sizeof(u64) <= Tegra::NativeRootTables::Size) {
+            const u64 lo = maxwell3d->native_root_tables.Read(cbuf_index, cbuf_offset);
+            const u64 hi = maxwell3d->native_root_tables.Read(cbuf_index, cbuf_offset + 4);
+            root_word = lo | (hi << 32);
+        }
+        channel_state->storage_buffers[stage][ssbo_index] = StorageBufferBindingFromSlot(
+            VideoCommon::ResolveSlotWord(root_word), GPUVAddr{cbuf_offset}, cbuf_index, is_written,
+            true, {}, stage, ssbo_index, indirect_offset);
+        return (channel_state->storage_buffers[stage][ssbo_index].buffer_id != NULL_BUFFER_ID);
+    }
+
     const auto& cbufs = maxwell3d->state.shader_stages[stage];
     const GPUVAddr ssbo_addr = cbufs.const_buffers[cbuf_index].address + cbuf_offset;
     channel_state->storage_buffers[stage][ssbo_index] =
         StorageBufferBinding(ssbo_addr, cbuf_index, is_written,
-                             maxwell3d->GetNativeMacroEngine().native_turing, {}, stage, ssbo_index, indirect_offset);
+                             native_turing, {}, stage, ssbo_index, indirect_offset);
     return (channel_state->storage_buffers[stage][ssbo_index].buffer_id != NULL_BUFFER_ID);
 }
 
@@ -2737,7 +2751,12 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
 
     const auto& launch_desc = kepler_compute->launch_description;
     if (((launch_desc.const_buffer_enable_mask >> cbuf_index) & 1) == 0) {
-        LOG_WARNING(HW_GPU, "Skipped binding SSBO: cbuf index {} is not enabled", cbuf_index);
+        channel_state->compute_storage_buffers[ssbo_index] = NULL_BINDING;
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_WARNING(HW_GPU, "Skipped binding SSBO: cbuf index {} is not enabled (total {})",
+                        cbuf_index, note.total);
+        }
         return;
     }
     ASSERT(((launch_desc.const_buffer_enable_mask >> cbuf_index) & 1) != 0);
@@ -6699,6 +6718,16 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
     // by this draw). TryRead is the same single page lookup as Read, without its assert; no value binds null with its
     // own reason (VideoCommon::ResolveSlotWord), never as a zero word.
     const VideoCommon::SlotWord slot = VideoCommon::ResolveSlotWord(gpu_memory->TryRead<u64>(ssbo_addr));
+    return StorageBufferBindingFromSlot(slot, ssbo_addr, cbuf_index, is_written, native_pointer,
+                                        write_reach, memo_stage, memo_index, indirect_offset);
+}
+
+template <class P>
+Binding BufferCache<P>::StorageBufferBindingFromSlot(VideoCommon::SlotWord slot, GPUVAddr ssbo_addr, u32 cbuf_index,
+                                                     bool is_written, bool native_pointer,
+                                                     const VideoCommon::NativeWriteReach& write_reach,
+                                                     size_t memo_stage, size_t memo_index,
+                                                     u32 indirect_offset) const {
     if (slot.null_reason) {
         VideoCommon::NativeStorageEffects effects{
             .gpu_addr = ssbo_addr,

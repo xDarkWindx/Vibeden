@@ -44,6 +44,12 @@ public:
         return tables.at(bank - FirstBank);
     }
 
+    void SetBank(std::uint32_t bank, const Table& data, std::uint64_t generation) {
+        if (!IsBank(bank)) return;
+        tables[bank - FirstBank] = data;
+        generations[bank - FirstBank] = generation;
+    }
+
     std::uint32_t Read(std::uint32_t bank, std::uint32_t byte_offset) const {
         if (!IsBank(bank) || byte_offset % 4 || byte_offset >= Size) return 0;
         return Data(bank)[byte_offset / 4];

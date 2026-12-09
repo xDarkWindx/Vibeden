@@ -1403,6 +1403,12 @@ private:
                                                size_t memo_stage = NO_STORAGE_MEMO, size_t memo_index = 0,
                                                u32 indirect_offset = VideoCommon::NO_TABLE_ENTRY) const;
 
+    [[nodiscard]] Binding StorageBufferBindingFromSlot(VideoCommon::SlotWord slot, GPUVAddr ssbo_addr, u32 cbuf_index,
+                                                       bool is_written, bool native_pointer,
+                                                       const VideoCommon::NativeWriteReach& write_reach = {},
+                                                       size_t memo_stage = NO_STORAGE_MEMO, size_t memo_index = 0,
+                                                       u32 indirect_offset = VideoCommon::NO_TABLE_ENTRY) const;
+
     /// The native storage binding, computed and with its effects applied (no memo).
     [[nodiscard]] Binding NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written, u64 mapped_size,
                                                const VideoCommon::NativeWriteReach& write_reach = {}) const;

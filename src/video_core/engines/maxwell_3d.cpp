@@ -645,9 +645,13 @@ void Maxwell3D::ProcessMethodCall(u32 method, u32 argument, u32 nonshadow_argume
         if (GetNativeMacroEngine().native_turing) native_root_tables.Select(argument);
         return;
     case NativeRootTables::LoadMethod:
-        if (GetNativeMacroEngine().native_turing && !native_root_tables.Load(argument)) {
-            GetNativeMacroEngine().native_execution_failed = true;
-            LOG_ERROR(HW_GPU, "Invalid native root-table upload");
+        if (GetNativeMacroEngine().native_turing) {
+            if (!native_root_tables.Load(argument)) {
+                GetNativeMacroEngine().native_execution_failed = true;
+                LOG_ERROR(HW_GPU, "Invalid native root-table upload");
+            } else {
+                ++view_epoch;
+            }
         }
         return;
     case MAXWELL3D_REG_INDEX(wait_for_idle):

@@ -27,6 +27,7 @@
 #include "video_core/e2_samples_budget.h"
 #include "video_core/map_generation.h"
 #include "video_core/mesh_draw.h"
+#include "video_core/native_root_table.h"
 #include "video_core/query_cache/sample_segments.h"
 #include "video_core/render_thread.h"
 #include "video_core/shader_build_stats.h"
@@ -449,6 +450,12 @@ struct ViewUpdate {
     std::uint32_t cbuf_change_count{};
     std::array<CbufChange, kInlineCbufs> cbuf_inline{};
     std::vector<CbufChange> cbuf_extra;
+    struct RootTableChange {
+        std::uint8_t bank{};
+        std::uint64_t generation{};
+        Tegra::NativeRootTables::Table words{};
+    };
+    std::vector<RootTableChange> root_table_changes;
     /// The plain part of the draw state only (docs/critical-path-study.md 10.145 HD2): the inline index bytes stay on E, a draw
     /// that has them is lent (LendReason::InlineIndex), so a packet never needs them and never copies the vector.
     typename Engine::DrawManager::FlatState draw_state;
@@ -510,6 +517,11 @@ void ApplyViewUpdate(const ViewUpdate<Engine>& update, Engine& view) {
             }
         }
     }
+    if constexpr (requires { view.native_root_tables; }) {
+        for (const auto& change : update.root_table_changes) {
+            view.native_root_tables.SetBank(change.bank, change.words, change.generation);
+        }
+    }
     // A slice: the view engine never executes a method, its own inline index vector stays as it is (empty).
     static_cast<typename Engine::DrawManager::FlatState&>(view.draw_manager.draw_state) = update.draw_state;
     view.engine_state = update.engine_state;
@@ -545,6 +557,9 @@ struct ViewFeed {
     std::array<typename Update::StageInfo, Regs::MaxShaderStage> sent_stages{};
     const Engine* sent_engine{};
     const Engine* sent_bound{};
+    std::array<std::uint64_t, Tegra::NativeRootTables::Count> sent_root_generations{};
+    const Engine* sent_root_engine{};
+    const Engine* sent_root_bound{};
     void FillStages(Update& update, Engine& bound) {
         const auto& stages = bound.state.shader_stages;
         if (update.delta.seed || sent_engine != engine || sent_bound != &bound || !render_thread_on_policy) [[unlikely]] {
@@ -623,6 +638,26 @@ struct ViewFeed {
         update.moved = bound.dirty.flags & forwarded_bits;
         bound.dirty.flags &= ~r_only_bits;
         FillStages(update, bound);
+        if (!update.root_table_changes.empty()) [[unlikely]] {
+            update.root_table_changes.clear();
+        }
+        if constexpr (requires { bound.native_root_tables; }) {
+            const bool force_root =
+                update.delta.seed || sent_root_engine != engine || sent_root_bound != &bound;
+            sent_root_engine = engine;
+            sent_root_bound = &bound;
+            for (std::uint32_t slot = 0; slot < Tegra::NativeRootTables::Count; ++slot) {
+                const std::uint32_t bank = Tegra::NativeRootTables::FirstBank + slot;
+                const std::uint64_t gen = bound.native_root_tables.Generation(bank);
+                if (force_root || gen != sent_root_generations[slot]) {
+                    if (gen != 0 || sent_root_generations[slot] != 0) {
+                        update.root_table_changes.push_back(
+                            {static_cast<std::uint8_t>(bank), gen, bound.native_root_tables.Data(bank)});
+                    }
+                    sent_root_generations[slot] = gen;
+                }
+            }
+        }
         // Slices the bound state to its plain part: the inline index vector is not copied (HD2).
         update.draw_state = bound.draw_manager.draw_state;
         update.engine_state = bound.engine_state;
