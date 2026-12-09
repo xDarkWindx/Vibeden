@@ -5,11 +5,36 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include "common/log_budget.h"
+#include "common/settings.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/svc.h"
 
 namespace Kernel::Svc {
+
+namespace {
+
+// AGENTS.md 5.1: the page table refuses heap growth or alias mapping without a word (only LOG_DEBUG at entry), and
+// a guest that ignores the result crashes later on a null object. Failure path only; the success path pays the
+// R_SUCCEEDED test it already had through R_TRY/R_RETURN. KResourceLimit::Reserve logs the limit values itself.
+void ReportRefusedMemoryCall(const char* call, Common::LogBudget& budget, KernelCore& kernel, KProcess& process,
+                             u64 address, u64 size, Result result) {
+    const Common::LogBudget::Note note = budget.Next();
+    if (!note.log) {
+        return;
+    }
+    const u64 total = process.GetTotalUserPhysicalMemorySize(kernel);
+    const u64 used = process.GetUsedUserPhysicalMemorySize(kernel);
+    LOG_ERROR(Kernel_SVC,
+              "{} refused: address {:#x}, size {:#x} ({} MiB), result {:#x} (module {}, description {}); process "
+              "memory used {:#x} ({} MiB) of total {:#x} ({} MiB); memory_layout_mode={} (refusals this session: {})",
+              call, address, size, size >> 20, result.raw, static_cast<u32>(result.GetModule()),
+              result.GetDescription(), used, used >> 20, total, total >> 20,
+              Settings::CanonicalizeEnum(Settings::values.memory_layout_mode.GetValue()), note.total);
+}
+
+} // namespace
 
 /// Set the process heap to a given Size. It can both extend and shrink the heap.
 Result SetHeapSize(Core::System& system, u64* out_address, u64 size) {
@@ -24,7 +49,12 @@ Result SetHeapSize(Core::System& system, u64* out_address, u64 size) {
 
     // Set the heap size.
     KProcessAddress address{};
-    R_TRY(process.GetPageTable().SetHeapSize(std::addressof(address), size));
+    if (const Result result = process.GetPageTable().SetHeapSize(std::addressof(address), size);
+        result.IsError()) [[unlikely]] {
+        static Common::LogBudget budget{8};
+        ReportRefusedMemoryCall("SetHeapSize", budget, system.Kernel(), process, 0, size, result);
+        R_THROW(result);
+    }
 
     // We succeeded.
     *out_address = GetInteger(address);
@@ -77,7 +107,12 @@ Result MapPhysicalMemory(Core::System& system, u64 addr, u64 size) {
         R_THROW(ResultInvalidMemoryRegion);
     }
 
-    R_RETURN(page_table.MapPhysicalMemory(addr, size));
+    if (const Result result = page_table.MapPhysicalMemory(addr, size); result.IsError()) [[unlikely]] {
+        static Common::LogBudget budget{8};
+        ReportRefusedMemoryCall("MapPhysicalMemory", budget, system.Kernel(), *current_process, addr, size, result);
+        R_THROW(result);
+    }
+    R_SUCCEED();
 }
 
 /// Unmaps memory previously mapped via MapPhysicalMemory
