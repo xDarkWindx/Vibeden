@@ -1004,5 +1004,91 @@ class Settling(unittest.TestCase):
         self.assertIn('still settling', self.text([50000, 50000, 50000, 50000, 46300]))
 
 
+def site_line(t, function, text='x', source='video_core\\some_cache.h'):
+    return f'[{t:12.6f}] HW.GPU <Info> {source}:{100 + int(t) % 7}:{function}: {text}'
+
+
+class LogVolume(unittest.TestCase):
+    BOOT = '[   10.000000] Frontend <Info> yuzu\\main_window.cpp:2579:BootGame: Booting game: 0100000000000000 | Game | '
+
+    def session(self, extra=(), end=310.0):
+        """A session of 300 s from the boot: the options at the start, one line per shader over 5 s, a budgeted line
+        (twice in the second half: the gaps double), five lines in the last second, and a closing line at the end."""
+        lines = [self.BOOT]
+        lines += [site_line(10.5, 'LogSettings', f'option {index}', 'common\\settings.cpp') for index in range(40)]
+        lines += [site_line(11.0 + index * 0.25, 'LoadShader', f'program {index}') for index in range(20)]
+        lines += [site_line(t, 'Budgeted') for t in (12.0, 13.0, 15.0, 19.0, 27.0, 43.0, 75.0, 139.0, 170.5, 267.0)]
+        lines += [site_line(end - 0.5, 'ReportHealth') for _ in range(5)]
+        lines += list(extra)
+        lines.append(site_line(end, 'End'))
+        return sorted(lines, key=lambda line: float(line[1:13]))
+
+    def volume(self, lines):
+        return '\n'.join(perf_report.volume_lines(lines))
+
+    def test_a_periodic_site_is_named_and_the_bounded_ones_are_not(self):
+        periodic = [site_line(20.0 + 10 * index, 'LogPool', source='video_core\\renderer_vulkan\\vk_pool.h')
+                    for index in range(29)]
+        fewer = [site_line(25.0 + 20 * index, 'LogOther') for index in range(14)]
+        text = self.volume(self.session(fewer + periodic))
+        self.assertIn('log volume: 120 lines', text)
+        self.assertIn('in 5.0 min since the last game booted', text)
+        self.assertIn('WARNING: 2 site(s) keep printing with the statistics off, 43 lines (36%): vk_pool.h LogPool 29, '
+                      'some_cache.h LogOther 14 (', text)
+        for bounded in ('LogSettings', 'LoadShader', 'Budgeted', 'ReportHealth'):
+            self.assertNotIn(bounded, text)
+
+    def test_three_distinct_seconds_of_the_second_half_is_the_line(self):
+        def late(times):
+            return self.volume(self.session([site_line(t, 'Late') for t in times]))
+        self.assertIn('some_cache.h Late 3', late((200.0, 230.0, 260.0)))
+        self.assertNotIn('WARNING', late((200.0, 230.0)))
+        # the same second is one moment, and the first half does not count
+        self.assertNotIn('WARNING', late((200.1, 200.2, 200.3, 230.0)))
+        self.assertNotIn('WARNING', late((100.0, 120.0, 140.0, 200.0, 230.0)))
+
+    def test_a_clean_session_says_so(self):
+        text = self.volume(self.session())
+        self.assertIn('statistics off and no site keeps printing through the session', text)
+        self.assertNotIn('WARNING', text)
+
+    def test_statistics_on_or_a_short_session_is_not_judged(self):
+        periodic = [site_line(20.0 + 10 * index, 'LogPool') for index in range(29)]
+        text = self.volume(self.session(periodic + [rep(100.0)]))
+        self.assertIn('statistics on: repeating lines not judged', text)
+        self.assertNotIn('WARNING', text)
+        short = [self.BOOT] + [site_line(11.0 + index, 'LogPool') for index in range(40)]
+        text = self.volume(short)
+        self.assertIn('in 0.7 min since the last game booted; under 60 s: repeating lines not judged', text)
+        self.assertNotIn('WARNING', text)
+
+    def test_only_the_last_game_counts(self):
+        before = [site_line(float(t), 'OldGame') for t in range(1, 10)]
+        text = self.volume(before + self.session())
+        self.assertIn('log volume: 77 lines', text)
+        self.assertNotIn('WARNING', text)
+        menu = [site_line(float(t), 'Menu') for t in range(0, 200, 5)]
+        text = self.volume(menu)
+        self.assertIn('of a log with no game booted', text)
+        self.assertIn('some_cache.h Menu 40', text)
+        self.assertIn('no line with a source site', self.volume(['not a log line']))
+
+    def test_more_sites_than_named(self):
+        extra = [site_line(20.0 + 10 * index + number / 100, f'Site{number}') for index in range(29)
+                 for number in range(10)]
+        text = self.volume(self.session(extra))
+        self.assertIn('WARNING: 10 site(s) keep printing', text)
+        self.assertIn('some_cache.h Site7 29 and 2 more (', text)
+
+    def test_the_summary_has_the_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(self.session()) + '\n')
+            text = perf_report.summary(log)
+        self.assertIn('   log volume: 77 lines', text)
+        self.assertLess(text.index('   health session'), text.index('   log volume:'))
+
+
 if __name__ == '__main__':
     unittest.main()

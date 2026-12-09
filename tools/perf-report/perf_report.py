@@ -232,6 +232,7 @@ def summary(path):
     out.append('   signs: ' + (', '.join(f'{n} {label}' for label, n in counts if n) or 'none of the ones counted'))
     out.append(statistics_level_line(lines))
     out += health_lines(lines)
+    out += volume_lines(lines)
     windows = [(float(m[1]), int(m[2]), float(m[3])) for line in lines if (m := FRAME_WINDOW.match(line))]
     if windows:
         sizes = {m[1] for line in lines if (m := FRAME_WINDOW_SIZE.search(line))}
@@ -241,6 +242,55 @@ def summary(path):
     else:
         out.append('   no [FrameStats] window: the run had no frame statistics (profile without EDEN_BACK_THREAD_STATS?)')
     return '\n'.join(out)
+
+
+# The default log does not grow with the time played (the user's rule, 2026-12-09). With the statistics off, a line
+# that keeps coming is a periodic counter that belongs behind the statistics, or an event that belongs under a
+# Common::LogBudget (the first ones, then the powers of two). A site is a source file and a function.
+LOG_SITE = re.compile(r'^\[ *([\d.]+)\] \S+ <\w+> (\S+?):\d+:([^:]+): ')
+BOOT_LINE = 'Booting game: '
+VOLUME_MIN_SECONDS = 60.0  # a shorter session has no second half worth judging
+VOLUME_LATE_SECONDS = 3    # distinct seconds of the second half with a line of the site
+VOLUME_NAMED = 8
+
+
+def volume_lines(lines):
+    """--summary: the size of the log since the last game booted and, with the statistics off, the sites that keep
+    printing through the session: those with lines in 3 or more distinct seconds of its second half. A line under the
+    log budget doubles its gap, so at a steady rate it lands there once or twice; a burst at the start (the options,
+    one line per shader) is not in that half and one at the end is a single second."""
+    booted, rows = False, []
+    for line in lines:
+        if not (m := LOG_SITE.match(line)):
+            continue
+        if BOOT_LINE in line:
+            booted, rows = True, []
+        rows.append((float(m[1]), m[2].replace('\\', '/').rsplit('/', 1)[-1] + ' ' + m[3].strip(), len(line) + 1))
+    if not rows:
+        return ['   log volume: no line with a source site in the log']
+    first, seconds = rows[0][0], rows[-1][0] - rows[0][0]
+    head = (f'   log volume: {len(rows)} lines, {sum(row[2] for row in rows) / 1024:.0f} KiB in {seconds / 60:.1f} min '
+            + ('since the last game booted' if booted else 'of a log with no game booted'))
+    if any(REPORT.match(line) or REPORT_HEADER.search(line) or SELECTION_LINE.search(line) for line in lines):
+        return [head + '; statistics on: repeating lines not judged (the report is periodic)']
+    if seconds < VOLUME_MIN_SECONDS:
+        return [head + f'; under {VOLUME_MIN_SECONDS:.0f} s: repeating lines not judged']
+    middle = first + seconds / 2
+    counts, late = {}, {}
+    for t, site, _ in rows:
+        counts[site] = counts.get(site, 0) + 1
+        if t > middle:
+            late.setdefault(site, set()).add(int(t))
+    repeating = sorted((site for site, moments in late.items() if len(moments) >= VOLUME_LATE_SECONDS),
+                       key=lambda site: (-counts[site], site))
+    if not repeating:
+        return [head + '; statistics off and no site keeps printing through the session']
+    total = sum(counts[site] for site in repeating)
+    named = ', '.join(f'{site} {counts[site]}' for site in repeating[:VOLUME_NAMED])
+    more = f' and {len(repeating) - VOLUME_NAMED} more' if len(repeating) > VOLUME_NAMED else ''
+    return [head, f'   log volume WARNING: {len(repeating)} site(s) keep printing with the statistics off, {total} lines '
+                  f'({100 * total / len(rows):.0f}%): {named}{more} (a periodic line belongs behind the statistics, a '
+                  'repeating event under a log budget)']
 
 
 def statistics_level_line(lines):

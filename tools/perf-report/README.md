@@ -70,6 +70,19 @@ Policies: the last `[Policy] effective` line, every entry whose origin is not `d
 every entry (`health policies effective values:`), so two builds that changed a default (`macro_query_reads=stale` against
 `=exact`) differ in the summary even when every origin is `default`.
 
+## Log volume (`--summary`)
+
+After the health lines, `log volume:` says how many lines and KiB the log has since the last game booted. The default
+log does not grow with the time played (the user's rule, 2026-12-09), so with the statistics off a
+`log volume WARNING:` line names the sites (source file and function) that keep printing through the session, with
+their line counts and their share of the log: a site with lines in 3 or more distinct seconds of the second half of
+the session. A line under `Common::LogBudget` doubles its gap and lands there once or twice; the bursts of the start
+(the options, one line per shader) are not in that half, and the block of the end is a single second. Not judged: a
+log with the statistics on (the report is periodic by design) and a session under 60 s. A named site is a periodic
+counter that belongs behind the statistics (`BackStats::Enabled()`), or a repeating event that belongs under a log
+budget. Measured on the logs that started this (2026-12-09): a 22.5 min default run of Bananza at `01f4803`, 9 sites,
+2,191 of 3,251 lines (67%).
+
 ## Shaders (`--summary`, docs/speed-round.md V4.3)
 
 After the health lines, four `shaders` lines (`shader_lines` in the script):

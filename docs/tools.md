@@ -18,7 +18,7 @@ Pastas na máquina do usuário:
 | `vibeden.ps1 all` | Fast-forward para `origin/dev`, configure, build `Release` MSVC e deploy |
 | `vibeden.ps1 build` / `deploy` | Só compila (`-Fresh` limpa cache CMake) / só instala (nunca mexe em `user\`) |
 | `vibeden.ps1 pai -Commit <sha>` | Faz checkout destacado na árvore `Pai`, compila e instala `vibeden-pai.exe` |
-| `vibeden.ps1 run -Profile <spec>` | Executa com ambiente limpo (sem herdar `EDEN_*`), salva log + `.info` + CSV + resumo `perf_report` |
+| `vibeden.ps1 run -Profile <spec>` | Executa com ambiente limpo (sem herdar `EDEN_*`), salva log + `.info` + CSV + resumo `perf_report` (com `log volume`: sem estatísticas, avisa de linha que se repete a partida toda) |
 | `vibeden.ps1 run -Profile medio -Game <caminho> -DebugServer` | Abre o jogo direto com servidor de depuração (`127.0.0.1:6545`) |
 | `vibeden.ps1 tests [-Filter '<tag>'] [-Scenarios]` | Compila e roda `tests.exe` em `build-tests` (não toca o executável do jogo) |
 | `vibeden.ps1 logs -Push` / `logs -Pack` | Envia logs + CSVs para o branch remoto `logs` / empacota zip local. Os dois podam depois (`tools/logs-prune`): `logs\archived` e, no push, o branch |
