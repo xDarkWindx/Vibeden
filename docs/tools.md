@@ -66,6 +66,8 @@ python3 -I tools/perf-report/perf_report.py <log>[.gz] --summary [--from S --to 
   `tools/etl-ledger/`).
 - **NVIDIA Nsight Graphics (captura de quadro):** lançar `vibeden-cli.exe` com `EDEN_POLICY=capture_compat=on` e
   desmarcar *"Coherent Memory Write Watches"* no Nsight.
+- **RenderDoc (captura e inspeção por linha de comando):** `vibeden.ps1 run -Profile renderdoc`, depois
+  `python -I tools/renderdoc/rdc.py capture|actions|draw|history|walk|script` (`docs/Debug.md`, "RenderDoc").
 
 ---
 

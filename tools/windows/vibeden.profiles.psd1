@@ -25,6 +25,10 @@
         # of a video, the workaround for the Ocarina stopping on a black screen after the opening video (video-plan.md
         # V-e, open). Only a new game plays that video: a run that loads a save does not need it. av1ff: AV1 through ffmpeg instead of the default gav1, the other arm of the pending A/B (O1g).
         eosnow   = @{ EDEN_NX2_VDEC_EOS_RELEASE_NOW = '1' }
+        # Capture with RenderDoc (installed; docs/Debug.md "RenderDoc"): its Vulkan layer loads, and capture_compat=on turns
+        # off what a capture cannot follow (fastmem, descriptor buffers, the render thread). Then tools/renderdoc/rdc.py
+        # capture, or RenderDoc's F12. Composes ("renderdoc medio"); not a measurement profile.
+        renderdoc = @{ ENABLE_VULKAN_RENDERDOC_CAPTURE = '1'; EDEN_POLICY = 'capture_compat=on' }
         av1ff    = @{ EDEN_NX2_AV1_DECODER = 'ffmpeg' }
 
         # The open performance rounds (docs/draw-path-plan.md 32.153 to 32.158), without statistics. Pieces, to compose:

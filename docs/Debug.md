@@ -79,15 +79,34 @@ RenderDoc can capture Eden's Vulkan output when its Vulkan layer is loaded befor
 
 You can either use RenderDoc UI to launch Eden, or you can make Eden attach it internally:
 
-On Windows PowerShell:
+On Windows PowerShell, with the `renderdoc` run profile (`tools/windows/vibeden.profiles.psd1`; it composes, and
+`-DebugServer -Game <path>` work as usual):
+```powershell
+.\tools\windows\vibeden.ps1 run -Profile renderdoc
+```
+or by hand:
 ```powershell
 $env:ENABLE_VULKAN_RENDERDOC_CAPTURE='1'
 $env:EDEN_POLICY='capture_compat=on'
 .\vibeden.exe
 ```
 `capture_compat=on` turns off what capture tools cannot follow (fastmem, descriptor buffers, the render thread and
-others; `src/core/policy_registry.h`). The AMD PC captured Bananza with RenderDoc 1.47 this way. A capture can be
-replayed and inspected from a script: `qrenderdoc.exe --python <script.py>` (the script has no `__file__`).
+others; `src/core/policy_registry.h`). The AMD PC captured Bananza with RenderDoc 1.47 this way.
+
+### Capture and inspect from the command line (`tools/renderdoc/rdc.py`)
+
+`rdc.py` drives RenderDoc's own replay (`qrenderdoc.exe --python`) and prints JSON; no window opens, so an agent or a
+script can use it. qrenderdoc comes from `--qrenderdoc`, `RENDERDOC_QRENDERDOC` or `C:\Program Files\RenderDoc`.
+```powershell
+python -I tools/renderdoc/rdc.py capture                    # capture the running emulator; prints the .rdc path
+python -I tools/renderdoc/rdc.py actions <file.rdc> --save-last last.png   # draws, clears, copies; textures
+python -I tools/renderdoc/rdc.py draw <file.rdc> <eid> --save-textures out --disasm out  # what a draw reads, writes
+python -I tools/renderdoc/rdc.py history <file.rdc> <resource> 32,160 600,20   # pixel history of texture points
+python -I tools/renderdoc/rdc.py walk <file.rdc> <resource> 32,160   # back through single-texture draws
+python -I tools/renderdoc/rdc.py script <file.rdc> mine.py --arg eid=19795   # your code: ctl, rd, replay, result
+```
+Exit 2 when the replay failed or wrote nothing (the error is printed). Commands and fields: the docstring of `rdc.py`.
+
 When RenderDoc is attached, Eden logs the default Windows capture folder:
 ```text
 %LOCALAPPDATA%\Temp\RenderDoc
