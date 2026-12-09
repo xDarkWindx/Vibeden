@@ -336,10 +336,10 @@ struct NullNote {
 inline std::atomic<u64> native_storage_extent_proven{};
 inline std::atomic<u64> native_storage_extent_unproven{};
 
-/// The first 512 unproven descriptors and then one in 1024 are logged: the budget has to last until the hot programs
-/// of a game are translated, and the totals in each line say how many were not shown.
+/// The first 8 unproven descriptors and then every power of two are logged: one line per program filled the default
+/// log while shaders load (383 lines in a Bananza session), and the totals in each line say how many were not shown.
 [[nodiscard]] constexpr bool ShouldLogNativeStorageUnproven(u64 total) {
-    return total <= 512 || total % 1024 == 0;
+    return total <= 8 || (total & (total - 1)) == 0;
 }
 
 /// Counts the written descriptors of one native program and calls `log(descriptor, unproven_total, proven_total)` for

@@ -13734,8 +13734,12 @@ TEST_CASE("A written native binding marks its resolved write reach instead of th
 
 TEST_CASE("Unproven written descriptors of a native program are counted and logged within a budget", "[native-gpu][storage-ranges]") {
     using Descriptor = Shader::StorageBufferDescriptor;
-    // The first 512, then one in 1024.
-    for (u64 total = 1; total <= 512; ++total) REQUIRE(VideoCommon::ShouldLogNativeStorageUnproven(total));
+    // The first 8, then every power of two.
+    for (u64 total = 1; total <= 8; ++total) REQUIRE(VideoCommon::ShouldLogNativeStorageUnproven(total));
+    REQUIRE_FALSE(VideoCommon::ShouldLogNativeStorageUnproven(9));
+    REQUIRE_FALSE(VideoCommon::ShouldLogNativeStorageUnproven(15));
+    REQUIRE(VideoCommon::ShouldLogNativeStorageUnproven(16));
+    REQUIRE(VideoCommon::ShouldLogNativeStorageUnproven(512));
     REQUIRE_FALSE(VideoCommon::ShouldLogNativeStorageUnproven(513));
     REQUIRE_FALSE(VideoCommon::ShouldLogNativeStorageUnproven(1023));
     REQUIRE(VideoCommon::ShouldLogNativeStorageUnproven(1024));
@@ -13768,7 +13772,7 @@ TEST_CASE("Unproven written descriptors of a native program are counted and logg
                                        {0x180, StorageWriteProof::GlobalWriteLeft, 0, 2, 2}});
     REQUIRE(VideoCommon::native_storage_extent_proven == 2);
     REQUIRE(VideoCommon::native_storage_extent_unproven == 2);
-    // Past the budget the totals keep counting and the lines stop, until the next multiple of 1024.
+    // Past the budget the totals keep counting and the lines stop, until the next power of two.
     lines.clear();
     VideoCommon::native_storage_extent_unproven = 511;
     VideoCommon::NoteNativeStorageWriteProofs(descriptors, log);

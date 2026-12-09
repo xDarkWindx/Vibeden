@@ -14,6 +14,7 @@
 #include <fmt/format.h>
 #include <string>
 
+#include "common/log_budget.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "shader_recompiler/environment.h"
@@ -865,19 +866,31 @@ void PatchTexelFetch(IR::Block& block, IR::Inst& inst, TexturePixelFormat pixel_
     inst.ReplaceUsesWith(converted);
 }
 
-/// S13.2: the forms of buffer-backed handles that acted in this program, once per program and only when one did.
+/// S13.2: the forms of buffer-backed handles that acted in this program, once per program and only when one did. A
+/// refused program always says so; a resolved one goes through a budget (the first 8, then powers of two, the count in
+/// the line), since one line per program filled the default log while shaders load (229 lines in a Bananza session).
 void ReportBufferTextureForms(const BufferTexture::Tracker& tracker, u32 buffer_references, u32 single_records,
-                              const char* outcome) {
+                              const char* outcome, bool refused) {
     const auto& forms = tracker.Forms();
     if (!forms.Any() && !buffer_references) {
         return;
     }
+    static Common::LogBudget resolved_budget;
+    u64 resolved_total = 0;
+    if (!refused) {
+        const auto note = resolved_budget.Next();
+        if (!note.log) {
+            return;
+        }
+        resolved_total = note.total;
+    }
     LOG_INFO(Shader,
-             "[BufferTexture] {}: handle uses resolved through next-record {}, uniform-wrapper {}, shift-product {}, "
+             "[BufferTexture] {} (program #{} with buffer handles resolved in this session; 0: refused): handle uses "
+             "resolved through next-record {}, uniform-wrapper {}, shift-product {}, "
              "address-select {}; uniform wrappers refused for lack of a proof {}; float arms accepted without an exclusion "
              "proof {} (policy texture_handle_float_arm); {} of {} uses are one record read for each draw (S13c), the rest "
              "tables; tag exclusion searches stopped at a ceiling: candidates {}, full list {}, walk {}, evaluation {}",
-             outcome, forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select,
+             outcome, resolved_total, forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select,
              forms.refused_non_uniform, forms.float_arms_accepted, single_records, buffer_references,
              forms.exclusion_candidates_capped, forms.exclusion_list_full, forms.exclusion_walk_capped,
              forms.exclusion_evaluation_capped);
@@ -903,12 +916,12 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             try {
                 to_replace.push_back(MakeInst(env, program, block, inst, host_info, buffer_references, single_records, buffer_tracker));
             } catch (...) {
-                ReportBufferTextureForms(buffer_tracker, buffer_references, single_records, "program refused");
+                ReportBufferTextureForms(buffer_tracker, buffer_references, single_records, "program refused", true);
                 throw;
             }
         }
     }
-    ReportBufferTextureForms(buffer_tracker, buffer_references, single_records, "handles resolved");
+    ReportBufferTextureForms(buffer_tracker, buffer_references, single_records, "handles resolved", false);
     // Sort instructions to visit textures by constant buffer index, then by offset
     std::ranges::sort(to_replace, [](const auto& a, const auto& b) {
         if (a.cbuf.index != b.cbuf.index) return a.cbuf.index < b.cbuf.index;
