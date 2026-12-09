@@ -22,9 +22,9 @@ folder's README row does not name, because a picture without a caption is not ev
 
 --check fails on: an unreadable .gz (whatever its name), any frame CSV of a run with a line that is not the header, a comment or a
 pair of `%llu.%03llu` numbers (the first frametime empty) (the run then publishes no frame numbers); two files with the same content; a log without its .info; a folder that is not in
-the table of docs/logs/README.md, or a row there without its folder; the whole directory above 50 MiB. It warns (without
+the table of docs/logs/README.md, or a row there without its folder; the whole directory above 20 MiB. It warns (without
 failing) about a file whose name is none of run, profile, attachment, .info or frame CSV, a .info without a commit
-(the commit then comes from the file name), a run no doc cites outside docs/logs and the validation log, a run without a frame CSV, a folder
+(the commit then comes from the file name), a run without a frame CSV, a folder
 above 1 MiB, and a reference game with fewer than two runs kept. It reads files as data and runs nothing from them.
 """
 import argparse
@@ -48,7 +48,7 @@ PROFILE = re.compile(r'^perfil-cpu-(.+)\.json\.gz$')
 ATTACHMENT = re.compile(r'^anexo-(.+)\.(jpg|png|webp|csv|txt|json|gz)$')
 ATTACHMENT_LIMIT = 1024 * 1024
 RUN = re.compile(r'^(\d{8})-(\d{6})_([^_]+)_(.+)_([0-9a-f]{7,40})\.txt\.gz$')
-TOTAL_LIMIT = 50 * 1024 * 1024
+TOTAL_LIMIT = 20 * 1024 * 1024  # history only (docs/logs/README.md): the working logs live on the logs branch
 FOLDER_WARN = 1024 * 1024
 MIN_PER_GAME = 2  # runs kept per reference game, whatever their item's state (docs/logs/README.md)
 
@@ -257,7 +257,7 @@ def collect(root):
             warnings.append(f'{game}: {per_game.get(game, 0)} run(s) kept, below the floor of {MIN_PER_GAME} '
                             '(keep the next ones that arrive; never prune a game below it)')
     if total > TOTAL_LIMIT:
-        problems.append(f'docs/logs holds {total // 1024} KiB, above the 50 MiB limit')
+        problems.append(f'docs/logs holds {total // 1024} KiB, above the 20 MiB limit')
     return folders, runs, [item for item in profiles if item], attachments, problems, warnings, total
 
 
@@ -278,21 +278,6 @@ def check_attachments(root, attachments, warnings):
     for item in attachments:
         if item['name'] not in text:
             warnings.append(f"attachment the README does not describe: {item['folder']}/{item['name']}")
-
-
-def check_citations(docs, runs, warnings):
-    texts = []
-    for base, _, names in os.walk(docs):
-        if os.path.join(docs, 'logs') in base:
-            continue
-        for name in names:
-            if name.endswith('.md') and name != 'validation-log.md':
-                with open(os.path.join(base, name), encoding='utf-8', errors='replace') as file:
-                    texts.append(file.read())
-    whole = '\n'.join(texts)
-    for run in runs:
-        if run['run'] not in whole and run['folder'] not in whole:
-            warnings.append(f"no doc cites run {run['run']} of {run['folder']}")
 
 
 def readme_cells(root):
@@ -383,7 +368,6 @@ def main():
     folders, runs, profiles, attachments, problems, warnings, total = collect(root)
     check_attachments(root, attachments, warnings)
     check_readme(root, folders, problems)
-    check_citations(os.path.dirname(root), runs, warnings)
     write_index(root, runs, profiles, attachments, total)
     for line in warnings:
         print('warning: ' + line)

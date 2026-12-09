@@ -150,7 +150,8 @@ Mutations and the effect on published numbers: `docs/perf-ledger.md` 3, items 6 
   changed). Real logs: see `docs/native-shader-gaps.md` S16.34 and S16.36 for the hand numbers and the reconciliation in
   the validation-log line.
 - 2026-11-14, reconciliation with the hand numbers of `native-shader-gaps.md` S16.34 and S16.36 (graus: medido, the
-  logs in `docs/logs/2026-11-13-dev-1b3b73b/` and `2026-11-13-dev-6423987/`):
+  logs in `docs/logs/2026-11-13-dev-1b3b73b/` and `2026-11-13-dev-6423987/`; of the runs below only `212152` is still
+  in the tree, the others left in the 2026-12-09 pruning and are in the git history of `docs/logs/`):
   - Ocarina `212152`: 4 programs with untracked accesses (same hashes), 1,032 unmapped device reads, 1 panic,
     `aspect is not depth` up to 6,655/s: all equal. Table entries: the tool's range is the whole run (4 to 9,815/s in
     66 of 72 reports); the hand "6.3 to 6.8 thousand" was a sub-window (in 173..222 s the reports go from 6,082 to

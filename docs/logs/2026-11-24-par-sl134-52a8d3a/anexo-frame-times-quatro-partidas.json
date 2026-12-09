@@ -1,9 +1,0 @@
-{
- "method": "debug server frame_times, 60 s per run, 5 s after the camera was set; guest presents counted at vi2; no statistics; Ocarina, balcony, camera up 8 then 3 frames from the view after loading",
- "runs": [
-  {"order": 1, "log": "20261124-203900_Main_combo-sl+qmdi+dbg_52a8d3a", "frames": 1408, "mean_ms": 42.61, "p50_ms": 42.40, "p90_ms": 45.58, "p99_ms": 48.96, "max_ms": 55.95},
-  {"order": 2, "log": "20261124-204200_Main_pin+combo+ind+sl134+qmdi+dbg_52a8d3a", "frames": 1426, "mean_ms": 42.06, "p50_ms": 41.85, "p90_ms": 44.86, "p99_ms": 48.83, "max_ms": 153.94},
-  {"order": 3, "log": "20261124-204459_Main_combo-sl+qmdi+dbg_52a8d3a", "frames": 1389, "mean_ms": 43.18, "p50_ms": 42.97, "p90_ms": 45.99, "p99_ms": 48.96, "max_ms": 63.87},
-  {"order": 4, "log": "20261124-204808_Main_pin+combo+ind+sl134+qmdi+dbg_52a8d3a", "frames": 1435, "mean_ms": 41.79, "p50_ms": 41.46, "p90_ms": 44.74, "p99_ms": 48.86, "max_ms": 164.94}
- ]
-}
