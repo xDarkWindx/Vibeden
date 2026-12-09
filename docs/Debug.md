@@ -106,6 +106,8 @@ python -I tools/renderdoc/rdc.py walk <file.rdc> <resource> 32,160   # back thro
 python -I tools/renderdoc/rdc.py script <file.rdc> mine.py --arg eid=19795   # your code: ctl, rd, replay, result
 ```
 Exit 2 when the replay failed or wrote nothing (the error is printed). Commands and fields: the docstring of `rdc.py`.
+Call `python.exe` itself, not the `python` alias in `WindowsApps`: under the alias qrenderdoc never runs the script
+(`rdc.py` stops after `--start-wait` and names the `python.exe` to use).
 
 When RenderDoc is attached, Eden logs the default Windows capture folder:
 ```text

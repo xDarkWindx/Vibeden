@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests of rdc.py's side (no RenderDoc needed): argument parsing, the job it writes, and that a replay that fails or
-writes nothing is never taken as a result (exit 2). qrenderdoc is replaced by a stub of subprocess.run.
+writes nothing, or never starts the script, is never taken as a result (exit 2). qrenderdoc is a stub of Popen.
 
   python3 -I tools/renderdoc/test_rdc.py [-v]
 """
@@ -54,7 +54,7 @@ class Jobs(unittest.TestCase):
 
     def test_capture(self):
         self.assertEqual(self.job("capture", "--frames", "2", "--wait", "30"),
-                         {"command": "capture", "result": "R", "frames": 2, "timeout": 30.0})
+                         {"command": "capture", "result": "R", "started": "R.started", "frames": 2, "timeout": 30.0})
 
     def test_history_and_walk(self):
         job = self.job("history", str(self.capture), "120337", "1,2", "3,4")
@@ -87,43 +87,69 @@ class Runs(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_main(self, replay_writes):
-        def fake_run(cmd, env, **_):
-            self.assertEqual(cmd[1:], ["--python", str(rdc.REPLAY_SCRIPT)])
-            job = json.loads(Path(env["VIBEDEN_RDC_JOB"]).read_text())
-            if replay_writes is not None:
-                Path(job["result"]).write_text(json.dumps(replay_writes))
-            return mock.Mock(returncode=0, stdout=b"qrenderdoc output")
+    def run_main(self, replay_writes, starts=True, extra=()):
+        procs = []
+
+        class FakeQrenderdoc:
+            """Writes what the replay would at start, then exits at once (starts) or hangs until killed (not)."""
+
+            def __init__(proc, cmd, env, **_):
+                self.assertEqual(cmd[1:], ["--python", str(rdc.REPLAY_SCRIPT)])
+                job = json.loads(Path(env["VIBEDEN_RDC_JOB"]).read_text())
+                if starts:
+                    Path(job["started"]).write_text("started")
+                    if replay_writes is not None:
+                        Path(job["result"]).write_text(json.dumps(replay_writes))
+                proc.returncode = 0 if starts else None
+                proc.killed = False
+                procs.append(proc)
+
+            def poll(proc):
+                return proc.returncode
+
+            def kill(proc):
+                proc.killed, proc.returncode = True, 1
+
+            def wait(proc):
+                return proc.returncode
 
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(rdc.subprocess, "run", fake_run), redirect_stdout(out), redirect_stderr(err):
-            code = rdc.main(["--qrenderdoc", str(self.qrenderdoc), "capture"])
-        return code, out.getvalue(), err.getvalue()
+        with mock.patch.object(rdc.subprocess, "Popen", FakeQrenderdoc), redirect_stdout(out), redirect_stderr(err):
+            code = rdc.main(["capture", "--qrenderdoc", str(self.qrenderdoc), *extra])
+        return code, out.getvalue(), err.getvalue(), procs
 
     def test_result_is_printed(self):
-        code, out, _ = self.run_main({"log": [], "error": None, "captures": [{"path": "x.rdc", "frame": 9}]})
+        code, out, _, _ = self.run_main({"log": [], "error": None, "captures": [{"path": "x.rdc", "frame": 9}]})
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["captures"][0]["path"], "x.rdc")
 
     def test_replay_error_exits_2(self):
-        code, out, err = self.run_main({"log": [], "error": "Traceback: boom"})
+        code, out, err, _ = self.run_main({"log": [], "error": "Traceback: boom"})
         self.assertEqual(code, 2)
         self.assertIn("boom", err)
         self.assertIn("boom", out)  # the result is still written for whoever reads it
 
     def test_no_result_exits_2(self):
-        code, out, err = self.run_main(None)
+        code, out, err, _ = self.run_main(None)
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("without a result", err)
+
+    def test_script_never_started_stops_and_kills(self):
+        # The qrenderdoc below the WindowsApps python alias hangs without running the script: stop, never wait it out.
+        code, out, err, procs = self.run_main(None, starts=False, extra=["--start-wait", "0.2", "--timeout", "30"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("did not start the script", err)
+        self.assertTrue(procs[0].killed)
 
     def test_missing_qrenderdoc_exits_1(self):
         # A wrong --qrenderdoc is an error even when the variable and the default path exist: never another qrenderdoc.
         never = mock.Mock(side_effect=AssertionError("qrenderdoc started"))
         with mock.patch.object(rdc, "DEFAULT_QRENDERDOC", str(self.qrenderdoc)), \
                 mock.patch.dict(rdc.os.environ, {"RENDERDOC_QRENDERDOC": str(self.qrenderdoc)}), \
-                mock.patch.object(rdc.subprocess, "run", never), redirect_stderr(io.StringIO()) as err:
-            code = rdc.main(["--qrenderdoc", str(Path(self.tmp.name) / "none.exe"), "capture"])
+                mock.patch.object(rdc.subprocess, "Popen", never), redirect_stderr(io.StringIO()) as err:
+            code = rdc.main(["capture", "--qrenderdoc", str(Path(self.tmp.name) / "none.exe")])
         self.assertEqual(code, 1)
         self.assertIn("qrenderdoc.exe not found", err.getvalue())
 

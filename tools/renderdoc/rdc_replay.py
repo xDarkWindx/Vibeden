@@ -98,23 +98,28 @@ def cmd_capture(job, result):
     result['target'] = {'name': control.GetTarget(), 'pid': control.GetPID()}
     captures = []
     deadline = time.time() + job.get('timeout', 120)
-    triggered = False
+    triggered = None
     try:
         while time.time() < deadline and len(captures) < job.get('frames', 1):
             if not triggered and control.GetAPI():
+                triggered = int(time.time())
                 control.TriggerCapture(job.get('frames', 1))
-                triggered = True
                 result['log'].append('triggered on %s' % control.GetAPI())
             msg = control.ReceiveMessage(None)
             if msg.type == rd.TargetControlMessageType.NewCapture:
-                captures.append({'path': msg.newCapture.path, 'frame': msg.newCapture.frameNumber})
+                new = msg.newCapture
+                # On connect the target lists the captures it already made: keep only the ones of this trigger.
+                if triggered is None or new.timestamp < triggered:
+                    result['log'].append('skipped earlier capture %s' % new.path)
+                else:
+                    captures.append({'path': new.path, 'frame': new.frameNumber})
             elif msg.type == rd.TargetControlMessageType.Disconnected:
                 raise RuntimeError('the target disconnected before the capture arrived')
             time.sleep(0.05)
     finally:
         control.Shutdown()
     if not captures:
-        raise RuntimeError('no capture within %s s (triggered: %s)' % (job.get('timeout', 120), triggered))
+        raise RuntimeError('no capture within %s s (triggered: %s)' % (job.get('timeout', 120), triggered is not None))
     result['captures'] = captures
 
 
@@ -241,6 +246,10 @@ def main():
     try:
         with open(os.environ['VIBEDEN_RDC_JOB']) as f:
             job = json.load(f)
+        if job.get('started'):
+            # rdc.py waits for this file to tell a script that runs from a qrenderdoc that never started it.
+            with open(job['started'], 'w') as f:
+                f.write('started\n')
         run(job, result)
     except Exception:
         result['error'] = traceback.format_exc()

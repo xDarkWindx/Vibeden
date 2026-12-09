@@ -22,7 +22,11 @@ Launch the emulator with the RenderDoc layer and capture_compat=on first:
 The result is JSON on stdout (--out FILE writes it there). Each command starts qrenderdoc.exe --python on
 tools/renderdoc/rdc_replay.py, which gets the job through the VIBEDEN_RDC_JOB variable; qrenderdoc: --qrenderdoc, else
 RENDERDOC_QRENDERDOC, else C:\\Program Files\\RenderDoc\\qrenderdoc.exe. Exit 0 with a result; 2 when the replay
-reported an error or wrote nothing (the error is printed); 1 on a usage error.
+reported an error, wrote nothing or never started the script (the error is printed); 1 on a usage error.
+
+Start it from python.exe itself, not from the "python" alias of the Python install manager
+(%LOCALAPPDATA%\\Microsoft\\WindowsApps): the alias runs python.exe under its packaged launcher, and a qrenderdoc
+started below it never runs the script. rdc.py then stops after --start-wait seconds and names the python.exe to call.
 """
 import argparse
 import json
@@ -30,6 +34,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -77,32 +82,39 @@ def output_dir(text):
 
 
 def parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--qrenderdoc", help="path of qrenderdoc.exe")
+    common.add_argument("--timeout", type=float, default=600, help="seconds the replay may take (default 600)")
+    common.add_argument("--start-wait", type=float, default=30,
+                        help="seconds qrenderdoc may take to start the script (default 30)")
+    common.add_argument("--out", help="write the JSON result to this file instead of stdout")
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--qrenderdoc", help="path of qrenderdoc.exe")
-    p.add_argument("--timeout", type=float, default=600, help="seconds the replay may take (default 600)")
-    p.add_argument("--out", help="write the JSON result to this file instead of stdout")
     sub = p.add_subparsers(dest="command", required=True)
-    c = sub.add_parser("capture", help="capture the running emulator")
+
+    def add(name, help_text):
+        return sub.add_parser(name, help=help_text, parents=[common])
+
+    c = add("capture", "capture the running emulator")
     c.add_argument("--frames", type=int, default=1)
     c.add_argument("--wait", type=float, default=120, help="seconds to wait for the capture (default 120)")
-    a = sub.add_parser("actions", help="list the actions and textures of a capture")
+    a = add("actions", "list the actions and textures of a capture")
     a.add_argument("capture", type=existing_file)
     a.add_argument("--save-last", help="PNG of the last draw's first colour target")
-    d = sub.add_parser("draw", help="resources, targets and shaders of one draw")
+    d = add("draw", "resources, targets and shaders of one draw")
     d.add_argument("capture", type=existing_file)
     d.add_argument("eid", type=int)
     d.add_argument("--save-textures", type=output_dir, help="directory for the PNG of each texture read and target")
     d.add_argument("--disasm", type=output_dir, help="directory for the fragment shader disassembly")
-    h = sub.add_parser("history", help="pixel history of points of a texture")
+    h = add("history", "pixel history of points of a texture")
     h.add_argument("capture", type=existing_file)
     h.add_argument("resource", type=resource)
     h.add_argument("points", type=point, nargs="+")
-    w = sub.add_parser("walk", help="follow points back through single-texture draws")
+    w = add("walk", "follow points back through single-texture draws")
     w.add_argument("capture", type=existing_file)
     w.add_argument("resource", type=resource)
     w.add_argument("points", type=point, nargs="+")
     w.add_argument("--steps", type=int, default=12)
-    s = sub.add_parser("script", help="run a file inside the replay")
+    s = add("script", "run a file inside the replay")
     s.add_argument("capture", type=existing_file)
     s.add_argument("script", type=existing_file)
     s.add_argument("--arg", type=key_value, action="append", default=[], dest="args")
@@ -111,7 +123,7 @@ def parser():
 
 def job_from_args(args, result_path):
     """The JSON job rdc_replay.py reads: the command's own fields, plus where to write the result."""
-    job = {"command": args.command, "result": str(result_path)}
+    job = {"command": args.command, "result": str(result_path), "started": str(result_path) + ".started"}
     if args.command == "capture":
         job.update(frames=args.frames, timeout=args.wait)
     else:
@@ -139,18 +151,32 @@ def find_qrenderdoc(explicit):
     raise FileNotFoundError("qrenderdoc.exe not found: pass --qrenderdoc or set RENDERDOC_QRENDERDOC")
 
 
-def run_job(qrenderdoc, job, timeout):
-    """Runs the replay on the job; returns its result, or raises when it wrote none."""
+def run_job(qrenderdoc, job, timeout, start_wait):
+    """Runs the replay on the job; returns its result, or raises when it never started the script or wrote nothing."""
     with tempfile.TemporaryDirectory(prefix="vibeden-rdc-") as tmp:
         job_path = Path(tmp) / "job.json"
         job_path.write_text(json.dumps(job), encoding="utf-8")
         env = dict(os.environ, VIBEDEN_RDC_JOB=str(job_path))
-        proc = subprocess.run([qrenderdoc, "--python", str(REPLAY_SCRIPT)], env=env, timeout=timeout,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+        proc = subprocess.Popen([qrenderdoc, "--python", str(REPLAY_SCRIPT)], env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        started = Path(job["started"])
+        begin = time.monotonic()
+        try:
+            while proc.poll() is None:
+                elapsed = time.monotonic() - begin
+                if not started.is_file() and elapsed > start_wait:
+                    raise RuntimeError(f"qrenderdoc did not start the script within {start_wait:g} s (started from "
+                                       f"the WindowsApps python alias? run {sys.executable} directly)")
+                if elapsed > timeout:
+                    raise RuntimeError(f"the replay took more than {timeout:g} s")
+                time.sleep(0.1)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
         result_path = Path(job["result"])
         if not result_path.is_file():
-            tail = proc.stdout.decode(errors="replace")[-2000:]
-            raise RuntimeError(f"qrenderdoc exited {proc.returncode} without a result\n{tail}")
+            raise RuntimeError(f"qrenderdoc exited {proc.returncode} without a result")
         return json.loads(result_path.read_text(encoding="utf-8"))
 
 
@@ -164,8 +190,8 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix="vibeden-rdc-out-") as tmp:
         job = job_from_args(args, Path(tmp) / "result.json")
         try:
-            result = run_job(qrenderdoc, job, args.timeout)
-        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            result = run_job(qrenderdoc, job, args.timeout, args.start_wait)
+        except RuntimeError as e:
             print(f"rdc: {e}", file=sys.stderr)
             return 2
     text = json.dumps(result, indent=1)
