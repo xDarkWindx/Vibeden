@@ -358,8 +358,20 @@ constexpr std::array<FormBits, 2> IntegerSetPredicateForms(std::array<u32, 4> de
 }
 inline constexpr auto IntegerSetPredicateRegisterForms = IntegerSetPredicateForms(RowBitsWithout(0x20c, {{62, 2}}), false);
 inline constexpr auto IntegerSetPredicateImmediateForms = IntegerSetPredicateForms(RowBitsWithout(0x80c, {}), false);
-inline constexpr auto IntegerSetPredicateConstantForms =
-    IntegerSetPredicateForms(RowBitsWithout(0xa0c, {{32, 6}, {62, 2}}), false);
+inline constexpr auto IntegerSetPredicateConstantForms = [] {
+    const auto base = RowBitsWithout(0xa0c, {{62, 2}});
+    const auto ex = BitMask({{72, 1}});
+    const auto bindless = BitMask({{91, 1}});
+    const auto match = With(ex, bindless);
+    const auto direct_base = Without(base, {{32, 6}});
+    const auto bindless_base = Without(base, {{54, 5}});
+    return std::array<FormBits, 4>{{
+        {"ISETP", match, {}, Without(direct_base, {{68, 4}}), {}, {{{68, 4, 7}, {}}}},
+        {"ISETP.EX", match, ex, direct_base},
+        {"ISETP", match, bindless, Without(bindless_base, {{68, 4}}), {}, {{{68, 4, 7}, {}}}},
+        {"ISETP.EX", match, With(ex, bindless), bindless_base},
+    }};
+}();
 inline constexpr auto IntegerSetPredicateUniformForms =
     IntegerSetPredicateForms(RowBitsWithout(0xc0c, {{62, 2}, {91, 1}}), true);
 // FSETP with a uniform second source: everything its row names is read, but for the uniform-source flag (91), set in

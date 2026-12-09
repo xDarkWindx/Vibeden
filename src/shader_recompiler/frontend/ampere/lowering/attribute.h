@@ -145,13 +145,22 @@ inline Outcome LowerInternalStageBuffer(Context& ctx) {
     const bool write = ctx.opcode == 0x927;
     const u32 region = ctx.insn.Bits(76, 2);
     const bool output = ctx.insn.Bits(79, 1) != 0;
-    if ((ctx.insn.words[2] & ~0xf800U) != 0 || (region != 0 && region != 3) || write != output ||
+    if ((ctx.insn.words[2] & ~0xf800U) != 0 || (region != 0 && region != 3) || (write && !output) ||
         (!write && region != 3) || (!write && ctx.dest == 255))
         return ctx.Fail("native stage buffer access mode");
     ctx.Emit(MaxwellOp::IsbeNx2 | ctx.predicate | (write ? u64{ctx.Reg(32)} : u64{ctx.dest}) |
          (u64{ctx.Reg(24)} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) |
          (u64{ctx.insn.Bits(75, 1)} << 44) | (u64{region == 3} << 45) |
          (u64{ctx.insn.Bits(78, 1)} << 46) | (u64{output} << 47) | (u64{write} << 48));
+    return Outcome::Lowered;
+}
+
+/// 0x925: PIXLD.MY_INDEX Rd -> Maxwell PIXLD.MY_INDEX (SampleId).
+inline Outcome LowerPixelLoad(Context& ctx) {
+    if (ctx.insn.Bits(24, 8) || ctx.insn.words[1] || ctx.insn.words[2] != 0x000ec000U)
+        return ctx.Fail("native pixel load mode");
+    ctx.Emit(MaxwellOp::Pixld | ctx.predicate | ctx.dest | (u64{255} << 8) | (u64{5} << 31) |
+         (u64{7} << 45));
     return Outcome::Lowered;
 }
 
@@ -264,6 +273,7 @@ inline constexpr std::array AttributeHandlers{
     HandlerEntry{.opcode = 0x957, .handler = &LowerGeometryExitStubFinish,
                  .own = {{0xff00ffffU, 0, 0, 0xfffffe00U}, "geometry exit finish (no ISA row)"}, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x923, .handler = &LowerInternalStageBuffer, .registers = Declare(StageBufferReadRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x925, .handler = &LowerPixelLoad, .registers = Declare(InterpolateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x927, .handler = &LowerInternalStageBuffer, .registers = Declare(StageBufferWriteRegisters, Shadow::Borrow)},
     // No ISA row (S16.13; the only one the zip holds, 4 instances in Kirby Air Riders): the operand word (32-63), which
     // LowerShadingModeTest says does not matter, the two selector bits it accepts (77-78), the outputs (81-86) and the

@@ -546,26 +546,24 @@ inline Outcome LowerSurfaceStore(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0x59f: SURED.D.STRONG.GPU.IGN U32 with a direct descriptor, buffer, 2D, 2D array or 3D (an Ocarina compute with
-/// cut, 2026-11-15; StarFox and PRAGMATA, S19).
-/// Ported from Frizti/Fritchii fritchii-v5.8.4 4f5c531 (case 0x59f): Maxwell SURED takes the operand at 0, the
-/// coordinates at 8, the operation (87-89, the same numbering) at 24, the type (1 buffer, 3 2D) at 33 and the bound
-/// descriptor offset at 36.
+/// 0x59f: SURED.D.STRONG.GPU.IGN U32/S32/U64/S64 with a direct descriptor, buffer, 2D, 2D array or 3D.
 inline Outcome LowerSurfaceReduction(Context& ctx) {
     const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
     const u32 data = ctx.Reg(32), coordinate = ctx.Reg(24), dimension = ctx.insn.Bits(61, 3);
-    // 3D (5) reads x, y, z (StarFox, S19; as the reference). The 2D array (4, PRAGMATA) reads x, y and the layer; the
-    // reference refuses it, and here it is taken because Maxwell SURED's type field at 33 numbers dimensions as SUST
-    // does (the 2D-array SUST is already lowered this way): an encoding assumption, declared in S19.
-    if ((ctx.insn.words[2] & ~0x03800000U) != 0x0010e000 ||
+    const u32 type = ctx.insn.Bits(73, 3);
+    // Ampere atomic type: 0=U32, 1=S32, 2=U64, 5=S64 -> Maxwell SURED Size enum (surface_atomic_operations.cpp: 3=S64).
+    const u32 maxwell_size = type == 0 ? 0U : type == 1 ? 1U : type == 2 ? 2U : type == 5 ? 3U : ~0U;
+    const bool is_64 = type == 2 || type == 5;
+    if ((ctx.insn.words[2] & ~(0x03800000U | 0x0e00U)) != 0x0010e000 || maxwell_size == ~0U ||
+        (is_64 && data != 255 && ((data & 1) || data + 1 >= ctx.program.reserved_register)) ||
         (dimension != 1 && dimension != 3 && dimension != 4 && dimension != 5) || binding >= 18 ||
         offset > 0x1fff || ctx.insn.Bits(59, 2) || coordinate > (dimension >= 4 ? 252U : 253U))
         return ctx.Fail("native surface reduction mode");
     if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
         return ctx.Fail("native surface descriptor buffer conflict");
     ctx.program.result.required_texture_buffer = binding;
-    ctx.Emit(MaxwellOp::Sured | ctx.predicate | data | (u64{coordinate} << 8) | (u64{ctx.insn.Bits(87, 3)} << 24) |
-         (u64{dimension} << 33) | (u64{offset} << 36) | (u64{1} << 51));
+    ctx.Emit(MaxwellOp::Sured | ctx.predicate | data | (u64{coordinate} << 8) | (u64{maxwell_size} << 20) |
+         (u64{ctx.insn.Bits(87, 3)} << 24) | (u64{dimension} << 33) | (u64{offset} << 36) | (u64{1} << 51));
     return Outcome::Lowered;
 }
 
@@ -665,8 +663,13 @@ inline u32 SurfaceCoordinateCount(const Instruction& insn) {
 inline constexpr RegisterOperand SurfaceLoadRegisters[]{Dst(16, &SurfaceLoadCount), Src(24, &SurfaceCoordinateCount)};
 inline constexpr RegisterOperand SurfaceStoreRegisters[]{Src(32, &SurfaceStoreCount), Src(24, &SurfaceCoordinateCount)};
 inline constexpr RegisterOperand SurfaceStoreDirectRegisters[]{Src(32), Src(24, 2)};
-// SURED: the operand at 32 and the coordinates at 24 (2D reads a pair).
-inline constexpr RegisterOperand SurfaceReductionRegisters[]{Src(32), Src(24, &SurfaceCoordinateCount)};
+inline u32 SurfaceReductionDataCount(const Instruction& insn) {
+    const u32 type = insn.Bits(73, 3);
+    return type == 2 || type == 5 ? 2U : 1U;
+}
+// SURED: the operand at 32 (pair for U64/S64) and the coordinates at 24 (2D reads a pair).
+inline constexpr RegisterOperand SurfaceReductionRegisters[]{
+    Src(32, &SurfaceReductionDataCount), Src(24, &SurfaceCoordinateCount)};
 inline constexpr RegisterOperand SurfaceAtomicRegisters[]{Dst(16), Src(32), Src(24, &SurfaceCoordinateCount)};
 
 inline constexpr std::array TextureFetchHandlers{

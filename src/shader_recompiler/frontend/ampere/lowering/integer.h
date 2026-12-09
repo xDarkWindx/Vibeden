@@ -28,7 +28,7 @@ namespace Shader::Ampere::Lowering {
 inline Outcome LowerIntegerAdd3(Context& ctx) {
     if (ctx.opcode == 0xc10 && ((ctx.insn.words[1] & ~0x800000ffU) || !ctx.insn.Bits(91, 1)))
         return ctx.Fail("native uniform add source mode");
-    if ((ctx.insn.words[2] & ~(0x000e0000U | (ctx.opcode == 0xc10 ? 0x08000000U : 0U))) == 0x07f1e0ffU && ctx.insn.Bits(81, 3) != 7 &&
+    if ((ctx.insn.words[2] & ~(0x000e0000U | ((ctx.opcode == 0xc10 || ctx.opcode == 0xa10) ? 0x08000000U : 0U))) == 0x07f1e0ffU && ctx.insn.Bits(81, 3) != 7 &&
         (ctx.opcode == 0x810 || !ctx.insn.Bits(63, 1))) {
         const u32 a = ctx.Reg(24);
         if ((a >= 250 && a != 255) || (ctx.dest >= 250 && ctx.dest != 255) ||
@@ -46,7 +46,7 @@ inline Outcome LowerIntegerAdd3(Context& ctx) {
         return Outcome::Lowered;
     }
     if (ctx.opcode == 0xa10 && ctx.insn.Bits(74, 1) && !ctx.insn.Bits(62, 2) &&
-        (ctx.insn.words[2] & ~0x07800000U) == 0x007fe4ffU) {
+        (ctx.insn.words[2] & ~0x0f800000U) == 0x007fe4ffU) {
         const u32 b = ctx.Operand(1, false);
         ctx.MovImm(ScratchA, 1);
         ctx.Emit(MaxwellOp::SelRegister | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{255} << 20) |
@@ -64,7 +64,7 @@ inline Outcome LowerIntegerAdd3(Context& ctx) {
         const u32 a = ctx.Reg(24), c = ctx.Reg(64);
         const u32 first_output = ctx.insn.Bits(81, 3), second_output = ctx.insn.Bits(84, 3);
         if (ctx.guarded_uniform || (first_output != 7 && first_output == second_output) ||
-            (ctx.opcode == 0xa10 && (ctx.insn.Bits(62, 1) || ctx.insn.Bits(54, 5) >= 18)) || ctx.insn.Bits(73, 1) || ctx.insn.Bits(76, 1) ||
+            (ctx.opcode == 0xa10 && (ctx.insn.Bits(62, 1) || (!ctx.IsBindlessCbuf() && ctx.insn.Bits(54, 5) >= 18))) || ctx.insn.Bits(73, 1) || ctx.insn.Bits(76, 1) ||
             (a >= 250 && a != 255) || (c >= 250 && c != 255) ||
             (ctx.dest >= 250 && ctx.dest != 255) ||
             (ctx.opcode == 0x210 && ((ctx.insn.words[1] & ~0x800000ffU) ||
@@ -148,7 +148,7 @@ inline Outcome LowerIntegerAdd3(Context& ctx) {
 
 /// 0xa11: LEA with constant base and carry predicate.
 inline Outcome LowerLeaConstantBase(Context& ctx) {
-    if ((ctx.insn.words[2] & ~(0x0780f800U | 0xffU)) == 0x000f0400U && !ctx.insn.Bits(62, 2)) {
+    if ((ctx.insn.words[2] & ~(0x0f80f800U | 0xffU)) == 0x000f0400U && !ctx.insn.Bits(62, 2)) {
         const u32 base_high = ctx.Operand(1, false);
         ctx.Emit(MaxwellOp::ShfLeftImmediate | ctx.predicate | ScratchA | (u64{ctx.Reg(24)} << 8) |
              (u64{ctx.Reg(64)} << 39) | (u64{ctx.insn.Bits(75, 5)} << 20));
@@ -159,7 +159,7 @@ inline Outcome LowerLeaConstantBase(Context& ctx) {
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (ctx.dest << 8) | (u64{ScratchC} << 20));
         return Outcome::Lowered;
     }
-    if ((ctx.insn.words[2] & ~(0x07800000U | 0x0000f800U)) == 0x000f06ff && !ctx.insn.Bits(62, 2)) {
+    if ((ctx.insn.words[2] & ~(0x0f800000U | 0x0000f800U)) == 0x000f06ff && !ctx.insn.Bits(62, 2)) {
         const u32 source = ctx.Reg(24), base_high = ctx.Operand(1, false);
         ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA | (u64{source} << 8) |
              (u64{32 - ctx.insn.Bits(75, 5)} << 20) | (u64{1} << 48));
@@ -356,7 +356,7 @@ inline Outcome LowerLogic3(Context& ctx) {
 
 /// 0x217, 0x817, 0xa17, 0xc17: IMNMX register, immediate, constant, or uniform operand.
 inline Outcome LowerIntegerMinMax(Context& ctx) {
-    if ((ctx.insn.words[2] & ~(0x04000200U | (ctx.opcode == 0xc17 ? 0x08000000U : 0U))) != 0x03800000 ||
+    if ((ctx.insn.words[2] & ~(0x04000200U | ((ctx.opcode == 0xc17 || ctx.opcode == 0xa17) ? 0x08000000U : 0U))) != 0x03800000 ||
         (ctx.opcode != 0x817 && ctx.opcode != 0xa17 && ctx.insn.words[1] > 255U))
         return ctx.Fail("native integer min/max mode");
     if (ctx.opcode == 0xa17 && (!ctx.ValidCbuf() || ctx.insn.Bits(62, 2)))
@@ -376,7 +376,8 @@ inline Outcome LowerIntegerMinMax(Context& ctx) {
 /// 0x213, 0xa13, 0xc13: IABS.S32 preserves the two's-complement minimum value.
 inline Outcome LowerIntegerAbsolute(Context& ctx) {
     // 0xc13 reads a uniform register (bit 91 marks the uniform source).
-    if (ctx.insn.Bits(24, 8) || ctx.insn.words[2] != (ctx.opcode == 0xc13 ? 0x08000000U : 0U) ||
+    if (ctx.insn.Bits(24, 8) ||
+        (ctx.insn.words[2] & ~(ctx.opcode == 0xa13 ? 0x08000000U : 0U)) != (ctx.opcode == 0xc13 ? 0x08000000U : 0U) ||
         (ctx.opcode == 0x213 ? ctx.insn.words[1] > 255 :
          ctx.opcode == 0xc13 ? (ctx.insn.words[1] & ~0xffU) != 0 :
          (!ctx.ValidCbuf() || ctx.insn.Bits(62, 2))))
@@ -403,9 +404,9 @@ inline Outcome LowerSelect(Context& ctx) {
 // constant forms of SEL and FSEL do not read 32-37 (below the bank offset): never set in the zip, refused.
 inline constexpr std::array SelectRegisterForms{FormBits{"SEL", {}, {}, RowBitsWithout(0x207, {{62, 2}, {72, 2}})}};
 inline constexpr std::array SelectImmediateForms{FormBits{"SEL", {}, {}, RowBitsWithout(0x807, {{72, 2}})}};
-inline constexpr std::array SelectConstantForms{
-    FormBits{"SEL", {}, {}, RowBitsWithout(0xa07, {{32, 6}, {62, 2}, {72, 2}})}};
-inline constexpr std::array FloatSelectConstantForms{FormBits{"FSEL", {}, {}, RowBitsWithout(0xa08, {{32, 6}})}};
+inline constexpr auto SelectConstantForms =
+    ConstantSourceForms("SEL", RowBitsWithout(0xa07, {{62, 2}, {72, 2}}));
+inline constexpr auto FloatSelectConstantForms = ConstantSourceForms("FSEL", RowBitsWithout(0xa08, {}));
 // SEL with a uniform B (0xc07, S16.9 M12): like the other SEL forms it reads no abs/neg (62-63, 72-73), refused; the
 // uniform-source flag (91) is set in the two Ocarina words of the zip that use it (Fritchii fritchii-v5.8.4 4f5c531)
 // and LowerSelect let either value through: canonical (1).
@@ -414,7 +415,7 @@ inline constexpr std::array SelectUniformForms{
 // IMNMX (S16.9 M12): the uniform form 0xc17 carries the uniform-source flag (91) set in all 4602 of the zip and
 // LowerIntegerMinMax let either value through: canonical (1). The constant form 0xa17 does not read 32-37 (below the
 // bank offset; ignored by the probe, never set in the zip): refused. 0x217 and 0x817 read every bit their rows name.
-inline constexpr std::array IntegerMinMaxConstantForms{FormBits{"IMNMX", {}, {}, RowBitsWithout(0xa17, {{32, 6}})}};
+inline constexpr auto IntegerMinMaxConstantForms = ConstantSourceForms("IMNMX", RowBitsWithout(0xa17, {}));
 inline constexpr std::array IntegerMinMaxUniformForms{
     FormBits{"IMNMX (uniform)", {}, {}, RowBitsWithout(0xc17, {{91, 1}}), {}, {{{91, 1, 1}}}}};
 // LEA (register 0x211, immediate 0x811), by its two mode bits as LowerLea reads them. With .X (74) the .HI.X paths read
@@ -439,7 +440,7 @@ inline constexpr auto LeaImmediateForms = LeaForms(0x811);
 // ignored only where the table does not use C.
 inline constexpr std::array Logic3UniformForms{
     FormBits{"LOP3 (uniform)", {}, {}, RowBitsWithout(0xc12, {{62, 2}, {91, 1}}), {}, {{{91, 1, 1}}}}};
-inline constexpr std::array Logic3ConstantForms{FormBits{"LOP3", {}, {}, RowBitsWithout(0xa12, {{32, 6}})}};
+inline constexpr auto Logic3ConstantForms = ConstantSourceForms("LOP3", RowBitsWithout(0xa12, {}));
 
 // Register operands (lowering/operands.h), as the register shadowing had them: Rd, Ra at 24, Rb at 32 in the register
 // form, Rc at 64. S6: IADD3 with an immediate (Ocarina word 98ce7810: R206 = R152 + 0x20) and with a register.

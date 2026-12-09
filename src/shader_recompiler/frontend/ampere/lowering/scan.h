@@ -86,6 +86,25 @@ inline void ScanRegisterReserve(Program& program) {
         case 0x88c: case 0x887: case 0x958: case 0xabb:
             uses_extended_uniform_bank |= extended_uniform(instruction.Bits(24, 8));
             break;
+        case 0xab9:
+            if (instruction.Bits(73, 3) == 5) {
+                uses_extended_uniform_bank |= extended_uniform(instruction.Bits(16, 8) + 1);
+            }
+            if (instruction.Bits(91, 1)) {
+                const u32 ur = instruction.Bits(24, 6);
+                if (ur < 62 && (ur & 1) == 0) {
+                    uses_extended_uniform_bank |= extended_uniform(ur) || extended_uniform(ur + 1);
+                }
+            }
+            break;
+        case 0x582:
+            if (instruction.Bits(91, 1)) {
+                const u32 ur = instruction.Bits(24, 6);
+                if (ur < 62 && (ur & 1) == 0) {
+                    uses_extended_uniform_bank |= extended_uniform(ur) || extended_uniform(ur + 1);
+                }
+            }
+            break;
         case 0xc07: case 0xc08: case 0xc09: case 0xd05: case 0xd06: case 0xc0a: case 0xc0b: case 0xc0c: case 0xc10: case 0xc11: case 0xc12: case 0xc13: case 0xc17: case 0xc20: case 0xc24:
         case 0xc3e: case 0xc45: case 0xd08: case 0xc82: case 0xc02: case 0xd00: case 0xd09: case 0xe21: case 0xe23:
         case 0xe24: case 0xc23: case 0x2bd:
@@ -110,7 +129,22 @@ inline void ScanRegisterReserve(Program& program) {
             break;
         default: break;
         }
-        uses_uniform_bank |= op == 0x499 || op == 0x2bf; // S15.63 item 2 (Fritchii 4f5c531)
+        // Ampere bindless constant-buffer operands cx[URn][offset] (bit 91 set on cbuf ALU forms)
+        // read uniform register pair URn:UR(n+1) from bits 32-37 and decode via ExtendedScratch8:9.
+        const bool bindless_cbuf = instruction.Bits(91, 1) && (
+            op == 0xa02 || op == 0x621 || op == 0xa21 || op == 0xa20 || op == 0x623 || op == 0xa23 ||
+            op == 0xa09 || op == 0xa0a || op == 0xb08 || op == 0xb07 || op == 0xb05 || op == 0xa45 ||
+            op == 0x630 || op == 0xa32 || op == 0x631 || op == 0xa31 || op == 0x633 || op == 0xa3e ||
+            op == 0xa10 || op == 0xa11 || op == 0xa12 || op == 0xa17 || op == 0xa13 || op == 0xa07 || op == 0xa08 ||
+            op == 0x624 || op == 0xa24 || op == 0x625 || op == 0xa27 || op == 0xa0b || op == 0xa0c || op == 0x619 || op == 0xa19);
+        if (bindless_cbuf) {
+            uses_uniform_bank = true;
+            const u32 ur = instruction.Bits(32, 6);
+            if (ur < 62 && (ur & 1) == 0) {
+                uses_extended_uniform_bank |= extended_uniform(ur) || extended_uniform(ur + 1);
+            }
+        }
+        uses_uniform_bank |= op == 0x499 || op == 0x2bf || op == 0x582; // S15.63 item 2 (Fritchii 4f5c531), LDC cx[URn]
         uses_uniform_bank |= op == 0xc07 || op == 0xc08 || op == 0xc3e; // S16: SEL/FSEL/F2FP with a uniform second source
         uses_uniform_bank |= op == 0xf60 || op == 0xf63 || op == 0xf66 || op == 0xf69 || op == 0xf6c || op == 0xd08 || (op == 0x83b && instruction.Bits(91, 1)) || op == 0x2be || op == 0x526 || op == 0x988 || op == 0x987 || (op == 0x983 && instruction.Bits(91, 1)) || (op == 0x984 && instruction.Bits(91, 1)) || op == 0xc11 || op == 0x883 || (op == 0x98e && instruction.Bits(91, 1)) || op == 0x291 || op == 0x896 || op == 0x892 || op == 0x89c || op == 0x3c4 || op == 0x2bd || op == 0xc10 || op == 0xc0a || op == 0xc0b || op == 0xc0c || op == 0x986 || op == 0x981 || op == 0x9a8 || op == 0xc12 || op == 0xc13 || op == 0xc17 || op == 0xe24 || op == 0xc24 || op == 0xd00 || op == 0xd09 || op == 0x9c3 || op == 0xc45 || op == 0x2a4 || op == 0x4a4 || op == 0x8a4 || op == 0x891 || op == 0x890 || op == 0x290 || op == 0x28c || op == 0x88c || op == 0x287 || op == 0x887 || op == 0x958 || op == 0xab9 || op == 0xabb || op == 0x899 || op == 0xc20 || op == 0xe21 || op == 0xc23 || op == 0xe23 || op == 0xc02 || op == 0x292 || op == 0x299 ||
                              op == 0xc09 || op == 0xd05 || op == 0xd06 || op == 0x2a5 || op == 0x8a5 || op == 0x886 || op == 0x3c2 || op == 0xc82 || op == 0x882 || (op == 0x81c && instruction.Bits(67, 1));

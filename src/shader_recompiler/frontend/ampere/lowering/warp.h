@@ -105,10 +105,50 @@ inline Outcome LowerShuffleRegisterLane(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0x3a1: MATCH.ALL.U32/U64 with only the all-equal predicate retained.
+/// 0x3a1: MATCH.ALL.U32/U64 (all-equal predicate) and MATCH.ANY.U32/U64 (matching-lane bitmask).
 inline Outcome LowerMatchAll(Context& ctx) {
     const u32 source = ctx.Reg(24), target = ctx.insn.Bits(81, 3);
     const bool wide = ctx.insn.Bits(73, 1);
+    const bool any = ctx.insn.Bits(79, 1);
+    if (any) {
+        if (target != 7 || ctx.native_predicate == 15 || ctx.insn.words[1] ||
+            (ctx.insn.words[2] & ~0xe8200U) ||
+            (source != 255 && (source >= 254 || (wide && (source & 1)))))
+            return ctx.Fail("native warp match mode");
+        if (ctx.dest == 255) {
+            ctx.Emit(MaxwellOp::Nop | ctx.predicate);
+            return Outcome::Lowered;
+        }
+        if (source == 255) {
+            ctx.Emit(MaxwellOp::Vote | ctx.predicate | ctx.dest |
+                (u64{ctx.native_predicate} << 39) | (u64{7} << 45) | (u64{1} << 48));
+            return Outcome::Lowered;
+        }
+        ctx.SavePredicate();
+        // ScratchA = active participating lanes; ScratchD = accumulated match bitmask (distinct from ctx.dest).
+        ctx.Emit(MaxwellOp::VotePt | ScratchA | (u64{ctx.native_predicate} << 39) | (u64{7} << 45) | (u64{1} << 48));
+        ctx.Emit(MaxwellOp::Mov32ImmediatePtFullMask | ScratchD);
+        for (u32 lane = 0; lane < 32; ++lane) {
+            ctx.Emit(MaxwellOp::ShflPt | ScratchB | (u64{source} << 8) | (u64{lane} << 20) |
+                (u64{1} << 28) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
+            ctx.Emit(MaxwellOp::ISetpRegisterPt | 7 | (u64{6} << 3) | (u64{source} << 8) |
+                (u64{ScratchB} << 20) | (u64{7} << 39) | (u64{2} << 49));
+            if (wide) {
+                ctx.Emit(MaxwellOp::ShflPt | ScratchC | (u64{source + 1} << 8) | (u64{lane} << 20) |
+                    (u64{1} << 28) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
+                ctx.Emit(MaxwellOp::ISetpRegisterPt | 7 | (u64{6} << 3) | (u64{source + 1} << 8) |
+                    (u64{ScratchC} << 20) | (u64{6} << 39) | (u64{2} << 49));
+            }
+            // @P6 LOP32I.OR ScratchD, ScratchD, (1 << lane)
+            ctx.Emit(MaxwellOp::Lop32Immediate | (u64{6} << 16) | ScratchD | (u64{ScratchD} << 8) |
+                (u64{1U << lane} << 20) | (u64{1} << 53));
+        }
+        ctx.RestorePredicate();
+        // Mask out inactive lanes and write Rd under the instruction's original predicate.
+        ctx.Emit(MaxwellOp::LopRegister | ctx.predicate | ctx.dest | (u64{ScratchD} << 8) |
+            (u64{ScratchA} << 20) | (u64{7} << 48));
+        return Outcome::Lowered;
+    }
     if (ctx.dest != 255 || source >= 254 || (wide && (source & 1)) || target >= 7 ||
         ctx.native_predicate != 7 || ctx.insn.words[1] || (ctx.insn.words[2] & ~0xe0200U))
         return ctx.Fail("native warp match mode");
@@ -196,7 +236,7 @@ inline constexpr RegisterOperand SourceARegisters[]{Src(24)};
 inline constexpr RegisterOperand ShuffleImmediateRegisters[]{Dst(16), Src(24)};
 inline constexpr RegisterOperand ShuffleUpRegisters[]{Dst(16), Src(24), Src(64)};
 inline constexpr RegisterOperand ShuffleRegisterLaneRegisters[]{Dst(16), Src(24), Src(32)};
-inline constexpr RegisterOperand MatchRegisters[]{Src(24, &MatchSourceCount)};
+inline constexpr RegisterOperand MatchRegisters[]{Dst(16), Src(24, &MatchSourceCount)};
 
 inline constexpr std::array WarpHandlers{
     HandlerEntry{.opcode = 0x806, .handler = &LowerVote, .registers = Declare(VoteRegisters)},

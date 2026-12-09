@@ -473,9 +473,10 @@ inline Outcome LowerBindlessSampleGeneral(Context& ctx, u32 handle) {
 /// 0x361: Scalar bindless cube sample: XY, then Z and descriptor handle.
 inline Outcome LowerBindlessCubeSample(Context& ctx) {
     const u32 a = ctx.Reg(24), b = ctx.Reg(32);
-    // S19 (StarFox, PRAGMATA, Kirby Air Riders): packed 3D and ARRAY_1D, and packed 2D with LZ/LB/LL, which the
+    // S19 (StarFox, PRAGMATA, Kirby Air Riders): packed 1D, 3D and ARRAY_1D, and packed 2D with LZ/LB/LL, which the
     // specific paths below refuse.
-    if (ctx.insn.Bits(60, 1) && (ctx.insn.Bits(61, 3) == 2 || ctx.insn.Bits(61, 3) == 4 ||
+    if (ctx.insn.Bits(60, 1) && (ctx.insn.Bits(61, 3) == 0 || ctx.insn.Bits(61, 3) == 2 ||
+                                 ctx.insn.Bits(61, 3) == 4 ||
                                  (ctx.insn.Bits(61, 3) == 1 && ctx.insn.Bits(87, 3) != 0)))
         return LowerBindlessSampleGeneral(ctx, 255);
     if ((ctx.insn.words[1] & ~0xffU) == 0x38000000) {
@@ -598,8 +599,10 @@ inline Outcome LowerUniformHandleSample2DMeta(Context& ctx, u32 a, u32 b, u32 ha
 inline Outcome LowerUniformHandleSample(Context& ctx) {
     const u32 a = ctx.Reg(24), b = ctx.Reg(32);
     const u32 handle = ctx.UniformRegister(ctx.insn.Bits(40, 6));
-    // S19 (PRAGMATA): ARRAY_1D, ARRAY_2D with an explicit LOD, and half results, which the paths below refuse.
-    if (ctx.insn.Bits(61, 3) == 4 || (ctx.insn.Bits(61, 3) == 5 && ctx.insn.Bits(87, 3) == 3) || ctx.insn.Bits(79, 1))
+    // S19 (PRAGMATA): 1D, ARRAY_1D, ARRAY_2D with an explicit LOD, AOFFI offsets, and half results.
+    if (ctx.insn.Bits(61, 3) == 0 || ctx.insn.Bits(61, 3) == 4 ||
+        (ctx.insn.Bits(61, 3) == 5 && ctx.insn.Bits(87, 3) == 3) ||
+        ctx.insn.Bits(76, 1) || ctx.insn.Bits(79, 1))
         return LowerBindlessSampleGeneral(ctx, handle);
     const u32 mask = ctx.insn.Bits(72, 4), count = std::popcount(mask), second = ctx.Reg(64);
     const u32 sample_lod = ctx.insn.Bits(87, 3);
@@ -690,6 +693,37 @@ inline Outcome LowerTextureGradientSample(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// 0x36d: TXD.B, 2D and array-2D explicit gradients with a register bindless handle in Ra+0,
+/// coordinates in Ra+1..Ra+2 (and layer in Ra+3 for array-2D), and four gradients in Rb..Rb+3.
+inline Outcome LowerBindlessGradientSample(Context& ctx) {
+    const u32 coordinates = ctx.Reg(24), derivatives = ctx.Reg(32);
+    const u32 dimension = ctx.insn.Bits(61, 3), mask = ctx.insn.Bits(72, 4);
+    const u32 channels = std::popcount(mask);
+    const u32 second_dest = channels > 2 ? ctx.Reg(64) : ctx.insn.Bits(64, 8);
+    const u32 coord_count = dimension == 5 ? 4U : 3U, limit = ctx.program.reserved_register;
+    if ((dimension != 1 && dimension != 5) || ctx.insn.Bits(40, 19) || !ctx.insn.Bits(59, 1) ||
+        ctx.insn.Bits(60, 1) || (ctx.insn.words[2] & ~(0xfffU | (1U << 26))) != 0x001e0000U ||
+        !mask || coordinates + coord_count > limit || derivatives + 4 > limit ||
+        (ctx.dest != 255 && ctx.dest + std::min(channels, 2U) > limit) ||
+        (channels <= 2 && second_dest != 255) ||
+        (channels > 2 && second_dest != 255 && second_dest + (channels - 2) > limit))
+        return ctx.Fail("native bindless gradient texture mode");
+    const auto copy = [&](u32 target, u32 source) {
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+    };
+    ctx.Emit(MaxwellOp::TxdBindless | ctx.predicate | ScratchA | (u64{coordinates} << 8) | (u64{derivatives} << 20) |
+         (u64{dimension == 5 ? 3U : 2U} << 28) | (u64{mask} << 31) | (u64{ctx.insn.Bits(90, 1)} << 49) |
+         (u64{7} << 51));
+    for (u32 component = 0; component < channels; ++component) {
+        if (component < 2) {
+            if (ctx.dest != 255) copy(static_cast<u32>(ctx.dest) + component, ScratchA + component);
+        } else if (second_dest != 255) {
+            copy(second_dest + component - 2, ScratchA + component);
+        }
+    }
+    return Outcome::Lowered;
+}
+
 /// 0xf6c: TXD with a uniform bindless descriptor handle (no ISA row; the uniform-handle sibling of 0xb6c, as 0xf60 is
 /// of 0xb60). StarFox and PRAGMATA: 2D (dimension 1) and array-2D (5), the handle in UR at bits 40-45, the coordinates
 /// in Ra (Ra + 2 is the layer of array-2D), the four gradients in Rb, the channels in Rd, Rd + 1 and the second
@@ -738,9 +772,24 @@ inline constexpr std::array TextureSampleForms{
 inline u32 GradientCoordinateCount(const Instruction& insn) {
     return insn.Bits(61, 3) == 5 ? 3 : 2;
 }
+/// TXD.B's coordinates: handle + 2D coords (3 registers), or handle + ARRAY_2D coords (4 registers).
+inline u32 BindlessGradientCoordinateCount(const Instruction& insn) {
+    return insn.Bits(61, 3) == 5 ? 4 : 3;
+}
+inline u32 BindlessGradientFirstDestCount(const Instruction& insn) {
+    const u32 channels = std::popcount(insn.Bits(72, 4));
+    return std::min(channels, 2U);
+}
+inline u32 BindlessGradientSecondDestCount(const Instruction& insn) {
+    const u32 channels = std::popcount(insn.Bits(72, 4));
+    return channels > 2 ? channels - 2 : 0;
+}
 // Register operands (lowering/operands.h). TXD: results in Rd/Rd+1 and the second pair at 64, coordinates in Ra (Ra+2
 // is the layer of ARRAY_2D), gradients in Rb..Rb+3 (as the register shadowing had them).
 inline constexpr RegisterOperand TextureGradientRegisters[]{Dst(16, 2), Src(24, &GradientCoordinateCount), Src(32, 4), Dst(64, 2)};
+inline constexpr RegisterOperand BindlessGradientRegisters[]{
+    Dst(16, &BindlessGradientFirstDestCount), Src(24, &BindlessGradientCoordinateCount), Src(32, 4),
+    Dst(64, &BindlessGradientSecondDestCount)};
 // TEX (0xb60), the bindless cube TEX (0x361) and the uniform-handle TEX (0xf60): the first results in Rd, the second
 // pair at 64, the coordinates from Ra and Rb at 32 (counted as one register each: the forms keep their own range
 // guards for the multi-register reads, R244 to R249, docs/native-shader-gaps.md S16.9 M1); a reserved one is refused
@@ -767,6 +816,7 @@ inline constexpr std::array TextureSampleHandlers{
     HandlerEntry{.opcode = 0xb60, .handler = &LowerTextureSample, .forms = TextureSampleForms, .registers = Declare(TextureSampleRegisters)},
     HandlerEntry{.opcode = 0x361, .handler = &LowerBindlessCubeSample, .registers = Declare(BindlessSampleRegisters)},
     HandlerEntry{.opcode = 0xf60, .handler = &LowerUniformHandleSample, .registers = Declare(BindlessSampleRegisters)},
+    HandlerEntry{.opcode = 0x36d, .handler = &LowerBindlessGradientSample, .registers = Declare(BindlessGradientRegisters)},
     HandlerEntry{.opcode = 0xb6c, .handler = &LowerTextureGradientSample, .registers = Declare(TextureGradientRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xf6c, .handler = &LowerUniformHandleGradientSample,
                  .own = {{0xffffffffU, 0xe0003fffU, 0x0c1e0fffU, 0xfffffe00U}, "TXD.UR (no ISA row)"},

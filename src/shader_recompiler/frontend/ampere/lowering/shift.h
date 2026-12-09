@@ -43,7 +43,7 @@ inline Outcome LowerShiftRegister(Context& ctx) {
                  (u64{1} << 39) | (u64{1} << 48));
         return Outcome::Lowered;
     }
-    const u32 known_bits = 0x000118ffU | (ctx.opcode == 0xc19 ? 0x08000000U : 0U);
+    const u32 known_bits = 0x000118ffU | ((ctx.opcode == 0xc19 || ctx.opcode == 0xa19) ? 0x08000000U : 0U);
     if ((ctx.opcode != 0xa19 && ctx.insn.words[1] > 255) || shift == ~0U ||
         (ctx.opcode == 0xa19 && ctx.insn.Bits(62, 2)) || ctx.insn.Bits(73, 2) != 3 ||
         (ctx.insn.words[2] & ~known_bits) != 0x00000600U ||
@@ -79,6 +79,37 @@ inline Outcome LowerShiftLeftImmediateWord(Context& ctx) {
     ctx.MovImm(ScratchB, ctx.insn.words[1]);
     ctx.Emit(ctx.Base(MaxwellOp::ShlRegister) | (u64{ScratchB} << 8) |
          (u64{ctx.Reg(64)} << 20) | (u64{ctx.insn.Bits(75, 1)} << 39));
+    return Outcome::Lowered;
+}
+
+/// 0x619: SHF.L/R.U32.HI (and SHF.R.S32.HI) with zero low word, constant-buffer high word
+/// (words[1]), and register shift at bits 64-71.
+inline Outcome LowerShiftConstantWord(Context& ctx) {
+    const u32 low = ctx.Reg(24), shift = ctx.Reg(64);
+    const bool right = ctx.insn.Bits(76, 1) != 0;
+    const bool high_result = ctx.insn.Bits(80, 1) != 0;
+    const bool is_signed = ctx.insn.Bits(73, 2) == 2;
+    if (low != 255 || !high_result || ctx.insn.Bits(62, 2) ||
+        (ctx.insn.Bits(73, 2) != 3 && !(right && is_signed)) ||
+        (ctx.insn.words[2] & ~0x08011effU) != 0U) {
+        return ctx.Fail("native constant-word shift mode");
+    }
+    const u32 word = ctx.Materialize(2, 0, ScratchB, false, false);
+    if (word == ~0U) return ctx.Fail("native constant-word shift operand");
+    if (!right) {
+        ctx.Emit(ctx.Base(MaxwellOp::ShlRegister) | (u64{word} << 8) | (u64{shift} << 20) |
+                 (u64{ctx.insn.Bits(75, 1)} << 39));
+    } else if (is_signed) {
+        const bool wrap = ctx.insn.Bits(75, 1) != 0;
+        if (!wrap)
+            ctx.Emit(MaxwellOp::IMnmxImmediate | ctx.predicate | ScratchA | (u64{shift} << 8) |
+                     (u64{31} << 20) | (u64{7} << 39));
+        ctx.Emit(ctx.Base(MaxwellOp::ShrRegister) | (u64{word} << 8) |
+                 (u64{wrap ? shift : ScratchA} << 20) | (u64{1} << 39) | (u64{1} << 48));
+    } else {
+        ctx.Emit(ctx.Base(MaxwellOp::ShfRightRegister) | (u64{word} << 8) | (u64{shift} << 20) |
+                 (u64{255U} << 39) | (u64{ctx.insn.Bits(75, 1)} << 50));
+    }
     return Outcome::Lowered;
 }
 
@@ -228,6 +259,7 @@ inline constexpr std::array ShiftHandlers{
     HandlerEntry{.opcode = 0xa19, .handler = &LowerShiftRegister, .registers = Declare(ShiftConstantRegisters)},
     HandlerEntry{.opcode = 0xc19, .handler = &LowerShiftRegister, .registers = Declare(ShiftConstantRegisters)},
     HandlerEntry{.opcode = 0x419, .handler = &LowerShiftLeftImmediateWord, .registers = Declare(ShiftImmediateWordRegisters)},
+    HandlerEntry{.opcode = 0x619, .handler = &LowerShiftConstantWord, .registers = Declare(ShiftConstantRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x819, .handler = &LowerShiftImmediate, .registers = Declare(ShiftImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x299, .handler = &LowerUniformShiftRegister, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x899, .handler = &LowerUniformShift, .registers = NoRegisters},

@@ -41,15 +41,47 @@ inline Outcome LowerLoadConstantIndexed(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0xab9, 0xabb: ULDC U32/U64, direct or indexed.
+/// 0x582: LDC cx[URn][Ra + offset], bindless constant buffer load into vector register (pair for B64).
+inline Outcome LowerLoadConstantBindless(Context& ctx) {
+    const u32 ur = ctx.insn.Bits(24, 6), offset = ctx.insn.Bits(38, 16), width = ctx.insn.Bits(73, 3);
+    const u32 index_reg = ctx.Reg(64);
+    if (width > 5 || (width == 5 && ctx.dest != 255 && ((ctx.dest & 1) || ctx.dest + 1 >= ctx.program.reserved_register)) ||
+        ctx.insn.Bits(30, 2) || ctx.insn.Bits(32, 6) || ctx.insn.Bits(54, 10) ||
+        (ctx.insn.words[2] & ~(0xffU | 0xe00U)) != 0x08000000U ||
+        (ur != 63 && (ur >= 62 || (ur & 1))))
+        return ctx.Fail("native bindless constant load mode");
+    if (!ctx.EmitBindlessCbufLoad(static_cast<u32>(ctx.dest), ur, offset, width, index_reg))
+        return ctx.Fail("native bindless constant load mode");
+    return Outcome::Lowered;
+}
+
+/// 0xab9, 0xabb: ULDC U8/U16/U32/U64, direct, indexed, or bindless cx[URn][offset].
 inline Outcome LowerUniformLoadConstant(Context& ctx) {
     const u32 uniform_dest = ctx.insn.Bits(16, 8), index_reg = ctx.insn.Bits(24, 8);
     const u32 width = ctx.insn.Bits(73, 3);
+    const u32 offset = ctx.insn.Bits(38, 16);
+    if (ctx.opcode == 0xab9 && ctx.insn.Bits(91, 1)) {
+        // Bindless ULDC URd, cx[URn][offset]: URn in bits 24..29, offset in bits 38..53, bit 91 set.
+        const u32 ur = index_reg & 0x3fU;
+        if (uniform_dest >= 63 || width > 5 ||
+            (width == 5 && ((uniform_dest & 1) || uniform_dest >= 62)) ||
+            (index_reg & ~0x3fU) || (ur != 63 && (ur >= 62 || (ur & 1))) ||
+            ctx.insn.Bits(32, 6) || ctx.insn.Bits(54, 10) ||
+            (ctx.insn.words[2] & ~0xe00U) != 0x08000000U)
+            return ctx.Fail("native uniform constant load mode");
+        const u32 dst = ctx.UniformRegister(uniform_dest);
+        if (width == 5) {
+            (void)ctx.UniformRegister(uniform_dest + 1);
+        }
+        if (dst == ~0U || !ctx.EmitBindlessCbufLoad(dst, ur, offset, width))
+            return ctx.Fail("native uniform constant load mode");
+        return Outcome::Lowered;
+    }
     // U8 and U16 (widths 0 and 2, the Maxwell LDC sizes too) and an offset an index register aligns: Ocarina programs
     // that only run with cut (2026-11-15); ported from Frizti/Fritchii fritchii-v5.8.4 4f5c531 (case 0xab9/0xabb).
     // A direct load keeps the offset aligned to its width, and a direct subword load stays below 0x8000.
     const bool subword = width == 0 || width == 2;
-    const u32 offset = ctx.insn.Bits(38, 16), alignment = width == 0 ? 1U : width == 2 ? 2U : 4U;
+    const u32 alignment = width == 0 ? 1U : width == 2 ? 2U : 4U;
     if (uniform_dest >= 63 || (!subword && width != 4 && width != 5) ||
         (width == 5 && ((uniform_dest & 1) || uniform_dest >= 62)) ||
         (ctx.opcode == 0xab9 && (offset % alignment || (subword && offset >= 0x8000))) || ctx.insn.Bits(62, 2) ||
@@ -351,14 +383,15 @@ inline Outcome LowerCopyCommit(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0x91a: Native scoreboard waits; synchronous copies have no outstanding groups.
+/// 0x91a: Native scoreboard waits; IR data dependencies replace hardware scoreboards (SB0..SB5).
 inline Outcome LowerScoreboardWait(Context& ctx) {
-    const u32 scoreboard = ctx.insn.words[1] & ~0xfc0U;
-    if (ctx.insn.words[0] != 0x791a ||
-        (scoreboard != 0xd000 && ctx.insn.words[1] != 0x800e && !(ctx.program.uses_async_copy && scoreboard == 0x8000)) || ctx.insn.words[2]) {
+    const u32 sb = ctx.insn.Bits(44, 4);
+    if (ctx.insn.words[0] != 0x791a || ctx.insn.Bits(48, 16) || sb < 8 || sb > 13 || ctx.insn.words[2]) {
         return ctx.Fail("native dependency barrier mode");
     }
-    if (scoreboard == 0x8000) ctx.Emit(MaxwellOp::Membar | ctx.predicate);
+    if (sb == 8 && ctx.program.uses_async_copy && (ctx.insn.words[1] & 0x3fU) == 0) {
+        ctx.Emit(MaxwellOp::Membar | ctx.predicate);
+    }
     return Outcome::Lowered;
 }
 
@@ -443,28 +476,46 @@ inline u32 GlobalAtomicOffset(const Instruction& insn) {
     return offset < -0x80000 || offset > 0x7ffff ? ~0U : static_cast<u32>(offset) & 0xfffffU;
 }
 
-/// 0x3a8: [merge-atomg-reg] ATOMG.E.ADD.STRONG.GPU U32 through a register address pair, returning the old value.
+/// 0x3a8: [merge-atomg-reg] ATOMG.E.<op>.STRONG.GPU U32/S32 through a register address pair, returning the old value.
 inline Outcome LowerGlobalAtomicAddRegister(Context& ctx) {
-    // SM70 encoding: address 24..31 with the .E bit at 72, data 32..39, immediate offset 40..63,
-    // type 73..75, ordering 76..79, no predicate output (81..83 = PT), operation 87..90 and no
-    // uniform-register addressing (bit 91). Only the captured ADD U32 form passes; RZ data (an atomic read, Kirby Air
-    // Riders) reads as zero in Maxwell ATOM too.
     const u32 address = ctx.Reg(24), data = ctx.Reg(32), offset = GlobalAtomicOffset(ctx.insn);
-    if (address >= 254 || (address & 1) || offset == ~0U || ctx.insn.words[2] != 0x001ee100)
+    const u32 type = ctx.insn.Bits(73, 3), op = ctx.insn.Bits(87, 4);
+    const bool op_ok = op <= 2 || (op >= 5 && op <= 8);
+    if (address >= 254 || (address & 1) || offset == ~0U || type > 1 || !op_ok ||
+        (ctx.insn.words[2] & ~(0x0e00U | 0x07800000U)) != 0x001ee100)
         return ctx.Fail("native global register atomic mode");
     ctx.Emit(MaxwellOp::Atom | ctx.predicate | ctx.dest | (u64{address} << 8) |
-        (u64{data} << 20) | (u64{offset} << 28) | (u64{1} << 48));
+        (u64{data} << 20) | (u64{offset} << 28) | (u64{1} << 48) |
+        (u64{type} << 49) | (u64{op} << 52));
     return Outcome::Lowered;
 }
 
-/// 0x9a8: ATOMG.E.ADD.STRONG.GPU U32 through a uniform pointer, with its immediate byte offset.
+/// 0x3a9: ATOMG.E.CAS.STRONG.GPU U32/S32 through a register address pair: compare Rb, swap Rc, returning the old value.
+inline Outcome LowerGlobalAtomicCasRegister(Context& ctx) {
+    const u32 address = ctx.Reg(24), compare = ctx.Reg(32), swap = ctx.Reg(64);
+    const u32 offset = GlobalAtomicOffset(ctx.insn), type = ctx.insn.Bits(73, 3);
+    if (address >= 254 || (address & 1) || offset == ~0U || type > 1 ||
+        (ctx.insn.words[2] & ~0x0effU) != 0x001ee100U)
+        return ctx.Fail("native global register atomic cas mode");
+    // Maxwell ATOM.CAS reads {compare, swap} from an aligned register pair [ScratchA, ScratchB].
+    ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchA | (u64{15} << 39) | (u64{compare} << 20));
+    ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchB | (u64{15} << 39) | (u64{swap} << 20));
+    ctx.Emit(MaxwellOp::AtomCas | ctx.predicate | ctx.dest | (u64{address} << 8) |
+        (u64{ScratchA} << 20) | (u64{offset} << 28) | (u64{1} << 48) | (u64{type} << 49));
+    return Outcome::Lowered;
+}
+
+/// 0x9a8: ATOMG.E.<op>.STRONG.GPU U32/S32 through a uniform pointer, with its immediate byte offset.
 inline Outcome LowerGlobalAtomicAddUniform(Context& ctx) {
     const u32 address = ctx.UniformRegister(ctx.insn.Bits(64, 6)), offset = GlobalAtomicOffset(ctx.insn);
-    if (ctx.insn.Bits(24, 8) != 255 || offset == ~0U ||
-        (ctx.insn.words[2] & ~0x3fU) != 0x081ee140 || address == ~0U || (address & 1))
+    const u32 type = ctx.insn.Bits(73, 3), op = ctx.insn.Bits(87, 4);
+    const bool op_ok = op <= 2 || (op >= 5 && op <= 8);
+    if (ctx.insn.Bits(24, 8) != 255 || offset == ~0U || type > 1 || !op_ok ||
+        (ctx.insn.words[2] & ~(0x3fU | 0x0e00U | 0x07800000U)) != 0x081ee140 || address == ~0U || (address & 1))
         return ctx.Fail("native global atomic mode");
     ctx.Emit(MaxwellOp::Atom | ctx.predicate | ctx.dest | (u64{address} << 8) |
-        (u64{ctx.Reg(32)} << 20) | (u64{offset} << 28) | (u64{1} << 48));
+        (u64{ctx.Reg(32)} << 20) | (u64{offset} << 28) | (u64{1} << 48) |
+        (u64{type} << 49) | (u64{op} << 52));
     return Outcome::Lowered;
 }
 
@@ -533,13 +584,16 @@ inline constexpr RegisterOperand ReductionRegisters[]{Src(24, &AddressPairCount)
 // only); ATOMG through a register pair writes Rd and reads the pair and its data. The uniform loads, the copy commit, the
 // scoreboard wait and the barriers name no vector register.
 inline constexpr RegisterOperand ConstantLoadRegisters[]{Dst(16, &ConstantLoadCount), Src(24)};
+inline constexpr RegisterOperand BindlessConstantLoadRegisters[]{Dst(16, &ConstantLoadCount), Src(64)};
 inline constexpr RegisterOperand GlobalStoreRegisterAddressRegisters[]{Src(32, &MemoryWidthCount), Src(24, &AddressPairCount)};
 inline constexpr RegisterOperand GlobalToSharedCopyRegisters[]{Src(16), Src(24, 2)};
 inline constexpr RegisterOperand SharedIncrementRegisters[]{Src(24)};
 inline constexpr RegisterOperand SharedAtomicRegisters[]{Dst(16), Src(24), Src(32)};
 inline constexpr RegisterOperand GlobalAtomicRegisterRegisters[]{Dst(16), Src(24, 2), Src(32)};
+inline constexpr RegisterOperand GlobalAtomicCasRegisterRegisters[]{Dst(16), Src(24, 2), Src(32), Src(64)};
 
 inline constexpr std::array MemoryHandlers{
+    HandlerEntry{.opcode = 0x582, .handler = &LowerLoadConstantBindless, .registers = Declare(BindlessConstantLoadRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xb82, .handler = &LowerLoadConstantIndexed, .registers = Declare(ConstantLoadRegisters)},
     HandlerEntry{.opcode = 0xab9, .handler = &LowerUniformLoadConstant, .registers = NoRegisters},
     HandlerEntry{.opcode = 0xabb, .handler = &LowerUniformLoadConstant, .registers = NoRegisters},
@@ -563,6 +617,7 @@ inline constexpr std::array MemoryHandlers{
     HandlerEntry{.opcode = 0xf8c, .handler = &LowerSharedAtomicIncrement, .registers = Declare(SharedIncrementRegisters)},
     HandlerEntry{.opcode = 0x38c, .handler = &LowerSharedAtomic, .registers = Declare(SharedAtomicRegisters)},
     HandlerEntry{.opcode = 0x3a8, .handler = &LowerGlobalAtomicAddRegister, .registers = Declare(GlobalAtomicRegisterRegisters)},
+    HandlerEntry{.opcode = 0x3a9, .handler = &LowerGlobalAtomicCasRegister, .registers = Declare(GlobalAtomicCasRegisterRegisters)},
     HandlerEntry{.opcode = 0x9a8, .handler = &LowerGlobalAtomicAddUniform, .registers = Declare(GlobalAtomicRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x992, .handler = &LowerMemoryBarrier, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x9ab, .handler = &LowerErrorBarrier, .registers = NoRegisters},

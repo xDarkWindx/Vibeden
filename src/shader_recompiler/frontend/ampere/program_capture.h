@@ -33,8 +33,17 @@ public:
                 last_forward_target = std::max(last_forward_target, static_cast<u32>(target / 16));
             }
         }
-        if (opcode == 0x94d && instruction.Bits(12, 4) == 7 && instruction.Bits(87, 4) == 7 &&
-            !instruction.Bits(84, 2) && index >= last_forward_target) {
+        // NVIDIA's SASS compiler terminates persistent-loop shaders whose EXITs are all predicated
+        // with an unreachable unconditional self-loop sentinel (`BRA .`, relative == -16) after the
+        // backward loop jump, followed by NOP padding and the NVN shader trailer.
+        const bool is_uncond_self_loop =
+            opcode == 0x947 && instruction.Bits(12, 4) == 7 && instruction.Bits(87, 4) == 7 &&
+            (instruction.words[2] & ~0x3ffffU) == 0x03800000U &&
+            instruction.words[1] == 0xfffffff0U && (instruction.words[2] & 0x3ffffU) == 0x3ffffU;
+        if (((opcode == 0x94d && instruction.Bits(12, 4) == 7 && instruction.Bits(87, 4) == 7 &&
+              !instruction.Bits(84, 2)) ||
+             is_uncond_self_loop) &&
+            index >= last_forward_target) {
             if (!last_call_target) return Result::Complete;
             main_exited = true;
         }

@@ -270,9 +270,72 @@ struct Context {
     u64 Cbuf() const {
         return (u64{insn.Bits(38, 16) / 4} << 20) | (u64{insn.Bits(54, 5)} << 34);
     }
+    bool IsBindlessCbuf() const {
+        return insn.Bits(91, 1) != 0;
+    }
     bool ValidCbuf() const {
-        return !insn.Bits(91, 1) &&
-               (insn.Bits(38, 16) % 4) == 0;
+        if ((insn.Bits(38, 16) % 4) != 0) {
+            return false;
+        }
+        if (!IsBindlessCbuf()) {
+            return true;
+        }
+        const u32 ur = insn.Bits(32, 6);
+        return insn.Bits(54, 5) == 0 && (ur == 63 || (ur < 62 && (ur & 1) == 0));
+    }
+    /// Emits a load of `width` (Maxwell LDG size: 0=U8, 1=S8, 2=U16, 3=S16, 4=B32, 5=B64) from
+    /// bindless constant buffer cx[URn][index_reg + byte_offset] into `dst`.
+    /// Bits [44:0] of URn:UR(n+1) hold (gpu_va >> 4) and bits [63:45] hold (size >> 4).
+    /// Uses ExtendedScratch8:ExtendedScratch9 (R248:R249), safely inside the uniform reserve.
+    bool EmitBindlessCbufLoad(u32 dst, u32 ur, u32 byte_offset, u32 width, u32 index_reg = 255) {
+        if (byte_offset >= 0x10000 || width > 5) {
+            DeferRefusal("native constant buffer address");
+            return false;
+        }
+        if (dst == 255) {
+            return true;
+        }
+        if (ur == 63) {
+            Emit(MaxwellOp::MovRegister | predicate | dst | (u64{255} << 20) | (u64{15} << 39));
+            if (width == 5) {
+                Emit(MaxwellOp::MovRegister | predicate | (dst + 1) | (u64{255} << 20) | (u64{15} << 39));
+            }
+            return true;
+        }
+        const u32 lo = UniformRegister(ur);
+        const u32 hi = UniformRegister(ur + 1);
+        if (lo == ~0U || hi == ~0U) {
+            DeferRefusal("native uniform source register");
+            return false;
+        }
+        Emit(MaxwellOp::Lop32Immediate | predicate | ExtendedScratch9 | (u64{hi} << 8) | (u64{0x1fff} << 20));
+        Emit(MaxwellOp::ShlImmediate | predicate | ExtendedScratch9 | (u64{ExtendedScratch9} << 8) | (u64{4} << 20));
+        Emit(MaxwellOp::ShrImmediate | predicate | ExtendedScratch8 | (u64{lo} << 8) | (u64{28} << 20));
+        Emit(MaxwellOp::LopRegister | predicate | ExtendedScratch9 | (u64{ExtendedScratch9} << 8) |
+             (u64{ExtendedScratch8} << 20) | (u64{1} << 41) | (u64{7} << 48));
+        Emit(MaxwellOp::ShlImmediate | predicate | ExtendedScratch8 | (u64{lo} << 8) | (u64{4} << 20));
+        if (index_reg != 255) {
+            Emit(MaxwellOp::IAddRegister | predicate | ExtendedScratch8 | (u64{ExtendedScratch8} << 8) |
+                 (u64{index_reg} << 20) | (u64{1} << 47));
+            Emit(MaxwellOp::IAddRegister | predicate | ExtendedScratch9 | (u64{ExtendedScratch9} << 8) |
+                 (u64{255} << 20) | (u64{1} << 43));
+        }
+        Emit(MaxwellOp::Ldg | predicate | dst | (u64{ExtendedScratch8} << 8) |
+             (u64{byte_offset} << 20) | (u64{1} << 45) | (u64{width} << 48));
+        return true;
+    }
+    /// Emits a 32-bit load from c[bank][offset + word_delta*4] or bindless cx[URn][offset + word_delta*4]
+    /// into `dst`.
+    bool EmitCbufLoad(u32 dst, u32 word_delta = 0) {
+        if (!ValidCbuf()) {
+            DeferRefusal("native constant buffer address");
+            return false;
+        }
+        if (!IsBindlessCbuf()) {
+            Emit(MaxwellOp::MovCbuf | predicate | dst | (u64{15} << 39) | (Cbuf() + (u64{word_delta} << 20)));
+            return true;
+        }
+        return EmitBindlessCbufLoad(dst, insn.Bits(32, 6), insn.Bits(38, 16) + word_delta * 4, 4);
     }
     void Emit(u64 word) { program.result.instructions.push_back(word); }
     void SavePredicate() {
@@ -337,8 +400,7 @@ struct Context {
             MovImm(scratch, insn.words[1]);
             reg = scratch;
         } else if (kind == 2) {
-            if (!ValidCbuf()) { operand_error = "native constant buffer address"; return 255; }
-            Emit(MaxwellOp::MovCbuf | predicate | scratch | (u64{15} << 39) | Cbuf());
+            if (!EmitCbufLoad(scratch)) { return 255; }
             reg = scratch;
         }
         if (absolute || negate) {
@@ -481,6 +543,17 @@ struct FormBits {
     std::array<u32, 4> dont_care{};
     std::array<CanonicalField, 2> canonical{};
 };
+
+/// Constant-buffer source forms: bit 91 clear reads c[bank][offset] (32-37 unused); bit 91 set reads
+/// cx[URn][offset] through uniform descriptor pair URn:UR(n+1) (54-58 unused).
+constexpr std::array<FormBits, 2> ConstantSourceForms(const char* name, std::array<u32, 4> base_decoded,
+                                                      std::array<u32, 4> dont_care = {}) {
+    const auto bindless = BitMask({{91, 1}});
+    return {{
+        {name, bindless, {}, Without(base_decoded, {{32, 6}}), dont_care},
+        {name, bindless, bindless, Without(base_decoded, {{54, 5}}), dont_care},
+    }};
+}
 
 /// A family lists its forms as {opcode after the uniform remapping, function}; lowering/dispatch.h joins the lists.
 /// LowerToMaxwellPass refuses a native instruction with a bit set outside what its raw opcode explains: the ISA row of

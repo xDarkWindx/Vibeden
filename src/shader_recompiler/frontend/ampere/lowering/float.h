@@ -25,7 +25,9 @@ namespace Shader::Ampere::Lowering {
 
 /// 0x221, 0x421, 0x621, 0x821, 0xa21, 0xe21: FADD
 inline Outcome LowerFloatAdd(Context& ctx) {
-    if (ctx.insn.Bits(81, 10) || (ctx.insn.Bits(91, 1) != 0) != (ctx.opcode == 0xe21)) return ctx.Fail("native FADD mode");
+    if (ctx.insn.Bits(81, 10) ||
+        (ctx.opcode != 0x621 && ctx.opcode != 0xa21 && (ctx.insn.Bits(91, 1) != 0) != (ctx.opcode == 0xe21)))
+        return ctx.Fail("native FADD mode");
     const u32 a = ctx.Operand(0), b = ctx.Operand(ctx.insn.Bits(9, 3) == 2 || ctx.insn.Bits(9, 3) == 3 || ctx.insn.Bits(9, 3) == 7 ? 2 : 1);
     ctx.Emit(ctx.Base(MaxwellOp::FAddRegister) | (u64{a} << 8) | (u64{b} << 20) |
         (u64{ctx.insn.Bits(78, 2)} << 39) | (u64{ctx.insn.Bits(80, 1)} << 44) | (u64{ctx.insn.Bits(77, 1)} << 50));
@@ -36,7 +38,8 @@ inline Outcome LowerFloatAdd(Context& ctx) {
 inline Outcome LowerFloatMultiply(Context& ctx) {
     const u32 scale = ctx.insn.Bits(84, 3);
     if (ctx.insn.Bits(76, 1) || !scale || ctx.insn.Bits(81, 3) ||
-        ctx.insn.Bits(87, 4) || (ctx.insn.Bits(91, 1) != 0) != (ctx.opcode == 0xc20) ||
+        ctx.insn.Bits(87, 4) ||
+        (ctx.opcode != 0xa20 && (ctx.insn.Bits(91, 1) != 0) != (ctx.opcode == 0xc20)) ||
         (scale != 4 && (!ctx.insn.Bits(80, 1) || ctx.insn.Bits(78, 2))))
         return ctx.Fail("native FMUL scale/mode");
     const u32 a = ctx.Operand(0), b = ctx.Operand(1);
@@ -47,7 +50,9 @@ inline Outcome LowerFloatMultiply(Context& ctx) {
 
 /// 0x223, 0x423, 0x623, 0x823, 0xa23, 0xc23, 0xe23: FFMA
 inline Outcome LowerFloatFusedMultiplyAdd(Context& ctx) {
-    if (ctx.insn.Bits(76, 1) || (ctx.insn.Bits(81, 11) & ~((ctx.opcode == 0xc23 || ctx.opcode == 0xe23) ? 0x400U : 0U))) return ctx.Fail("native FFMA denormal/source mode");
+    if (ctx.insn.Bits(76, 1) ||
+        (ctx.insn.Bits(81, 11) & ~((ctx.opcode == 0x623 || ctx.opcode == 0xa23 || ctx.opcode == 0xc23 || ctx.opcode == 0xe23) ? 0x400U : 0U)))
+        return ctx.Fail("native FFMA denormal/source mode");
     const u32 a = ctx.Operand(0), b = ctx.Operand(1), c = ctx.Operand(2);
     ctx.Emit(ctx.Base(MaxwellOp::FFmaRegister) | (u64{a} << 8) | (u64{b} << 20) | (u64{c} << 39) |
         (u64{ctx.insn.Bits(77, 1)} << 50) | (u64{ctx.insn.Bits(78, 2)} << 51) | (u64{ctx.insn.Bits(80, 1)} << 53));
@@ -57,7 +62,8 @@ inline Outcome LowerFloatFusedMultiplyAdd(Context& ctx) {
 /// 0x209, 0x809, 0xa09, 0xc09: FMNMX, including a uniform source
 inline Outcome LowerFloatMinMax(Context& ctx) {
     // Bit 91 is part of the uniform-register form's encoding.
-    if (ctx.insn.Bits(74, 6) || ctx.insn.Bits(82, 5) || (ctx.opcode != 0xc09 && ctx.insn.Bits(91, 1)))
+    if (ctx.insn.Bits(74, 6) || ctx.insn.Bits(82, 5) ||
+        (ctx.opcode != 0xc09 && ctx.opcode != 0xa09 && ctx.insn.Bits(91, 1)))
         return ctx.Fail("native floating min/max mode");
     const u32 a = ctx.Operand(0), b = ctx.Operand(1);
     const bool propagate_nan = ctx.insn.Bits(81, 1);
@@ -84,7 +90,7 @@ inline Outcome LowerFloatSet(Context& ctx) {
     // Eglantine does. This also covers the PT-OR form [merge-fset-or] once special-cased
     // here (P1, OR), and the P0-AND form in Donkey Kong Bananza's graphics.
     if (ctx.insn.Bits(64, 8) || ctx.insn.Bits(74, 2) == 3 || ctx.insn.Bits(81, 6) ||
-        ctx.insn.Bits(91, 1) != (ctx.opcode == 0xc0a ? 1U : 0U))
+        (ctx.opcode != 0xa0a && ctx.insn.Bits(91, 1) != (ctx.opcode == 0xc0a ? 1U : 0U)))
         return ctx.Fail("native floating comparison output mode");
     const u32 a = ctx.Operand(0), b = ctx.Operand(1);
     ctx.Emit(ctx.Base(MaxwellOp::FSetRegister) | (u64{a} << 8) | (u64{b} << 20) |
@@ -98,7 +104,8 @@ inline Outcome LowerFloatSet(Context& ctx) {
 inline Outcome LowerMultiFunction(Context& ctx) {
     const u32 operation = ctx.insn.Bits(74, 6);
     if (operation > 9 || (operation == 9 && ctx.insn.Bits(73, 1)) || operation == 6 || operation == 7 || ctx.insn.Bits(80, 11) ||
-        (ctx.opcode == 0xd08 ? !ctx.insn.Bits(91, 1) || (ctx.insn.words[1] & ~0xc00000ffU) != 0 : ctx.insn.Bits(91, 1) != 0)) return ctx.Fail("native MUFU mode");
+        (ctx.opcode == 0xd08 ? !ctx.insn.Bits(91, 1) || (ctx.insn.words[1] & ~0xc00000ffU) != 0
+                             : (ctx.opcode != 0xb08 && ctx.insn.Bits(91, 1) != 0))) return ctx.Fail("native MUFU mode");
     if (ctx.insn.Bits(73, 1)) {
         if (ctx.opcode != 0x308 || ctx.insn.Bits(60, 2) > 1)
             return ctx.Fail("native half special-function source");
@@ -134,10 +141,12 @@ inline Outcome LowerFloatRound(Context& ctx) {
         return Outcome::Lowered;
     }
     if (ctx.insn.Bits(75, 2) != 2 || ctx.insn.Bits(84, 2) != 2 || ctx.insn.Bits(81, 3) ||
-        ctx.insn.Bits(86, 6)) return ctx.Fail("native floating round format");
+        ctx.insn.Bits(86, 5) || (ctx.opcode != 0xb07 && ctx.insn.Bits(91, 1))) return ctx.Fail("native floating round format");
     if (ctx.opcode == 0xb07 && !ctx.ValidCbuf()) return ctx.Fail("native constant buffer address");
-    ctx.Emit(ctx.Base(ctx.opcode == 0xb07 ? MaxwellOp::F2FCbuf : MaxwellOp::F2FRegister) | (u64{2} << 8) | (u64{2} << 10) |
-         (ctx.opcode == 0xb07 ? ctx.Cbuf() : u64{ctx.Reg(32)} << 20) | (u64{8 + ctx.insn.Bits(78, 2)} << 39) |
+    const bool bindless = ctx.opcode == 0xb07 && ctx.IsBindlessCbuf();
+    if (bindless && !ctx.EmitCbufLoad(ScratchA)) return ctx.Fail(ctx.operand_error);
+    ctx.Emit(ctx.Base(ctx.opcode == 0xb07 && !bindless ? MaxwellOp::F2FCbuf : MaxwellOp::F2FRegister) | (u64{2} << 8) | (u64{2} << 10) |
+         (ctx.opcode == 0xb07 && !bindless ? ctx.Cbuf() : u64{bindless ? ScratchA : ctx.Reg(32)} << 20) | (u64{8 + ctx.insn.Bits(78, 2)} << 39) |
          (u64{ctx.insn.Bits(80, 1)} << 44) | (u64{ctx.insn.Bits(63, 1)} << 45) |
          (u64{ctx.insn.Bits(62, 1)} << 49));
     return Outcome::Lowered;
@@ -178,7 +187,7 @@ inline Outcome LowerFloatToHalf(Context& ctx) {
 /// 0x305, 0xb05, 0xd05: F2I NTZ, register/constant-buffer/uniform source
 inline Outcome LowerFloatToInteger(Context& ctx) {
     // Bit 91 is part of the uniform-register form's encoding.
-    const u32 mode = ctx.insn.words[2] & ~(ctx.opcode == 0xd05 ? 0x08000000U : 0U);
+    const u32 mode = ctx.insn.words[2] & ~((ctx.opcode == 0xd05 || ctx.opcode == 0xb05) ? 0x08000000U : 0U);
     // F16 source: bit 72 signs the result as in the other forms, bit 60 picks H0/H1.
     // signed_half handles F2I.F16.NTZ / F2I.F16.FLOOR to S32 (ported from lichii lower_to_maxwell.h:2289).
     const bool signed_half = ctx.opcode == 0x305 && (mode == 0x00103100 || mode == 0x00107100);
@@ -356,7 +365,7 @@ inline Outcome LowerInteger64ToFloat(Context& ctx) {
 /// 0x245, 0xa45, 0xc45: I2FP.F32.U32
 inline Outcome LowerUnsignedToFloat(Context& ctx) {
     const u32 rounding = ctx.insn.Bits(78, 2);
-    if ((ctx.insn.words[2] & ~(0xc400U | (ctx.opcode == 0xc45 ? 0x08000000U : 0U))) != 0x00201000 ||
+    if ((ctx.insn.words[2] & ~(0xc400U | ((ctx.opcode == 0xa45 || ctx.opcode == 0xc45) ? 0x08000000U : 0U))) != 0x00201000 ||
         (rounding != 0 && (rounding != 3 || ctx.insn.Bits(74, 1))))
         return ctx.Fail("native packed integer-to-float format");
     const u32 src = ctx.Operand(1, false);
@@ -383,38 +392,40 @@ inline Outcome LowerImmediateToFloat(Context& ctx) {
 // name. Never set in the zip (the probe found them ignored in every sample of 0x221, 0x421, 0x621, 0xe21, 0x220,
 // 0x820, 0xa20, 0xc20; 0x821 and 0xa21 read the same way and the zip has none), now refused. The constant forms do
 // not read 32-37 either (below the bank offset; never set). FADD's bit 76 was refused by the known-bit check already.
-constexpr std::array<FormBits, 1> FloatTwoSourceForms(const char* name, u32 opcode, bool constant) {
+constexpr std::array<FormBits, 1> FloatTwoSourceForms(const char* name, u32 opcode) {
     const auto decoded = RowBitsWithout(opcode, {{64, 8}, {74, 2}});
-    return {{{name, {}, {}, constant ? Without(decoded, {{32, 6}}) : decoded}}};
+    return {{{name, {}, {}, decoded}}};
 }
-inline constexpr auto FloatAddRegisterForms = FloatTwoSourceForms("FADD", 0x221, false);
-inline constexpr auto FloatAddImmediateCForms = FloatTwoSourceForms("FADD", 0x421, false);
-inline constexpr auto FloatAddConstantCForms = FloatTwoSourceForms("FADD", 0x621, true);
-inline constexpr auto FloatAddImmediateForms = FloatTwoSourceForms("FADD", 0x821, false);
-inline constexpr auto FloatAddConstantForms = FloatTwoSourceForms("FADD", 0xa21, true);
-inline constexpr auto FloatAddUniformForms = FloatTwoSourceForms("FADD", 0xe21, false);
-inline constexpr auto FloatMultiplyRegisterForms = FloatTwoSourceForms("FMUL", 0x220, false);
-inline constexpr auto FloatMultiplyImmediateForms = FloatTwoSourceForms("FMUL", 0x820, false);
-inline constexpr auto FloatMultiplyConstantForms = FloatTwoSourceForms("FMUL", 0xa20, true);
-inline constexpr auto FloatMultiplyUniformForms = FloatTwoSourceForms("FMUL", 0xc20, false);
+constexpr std::array<FormBits, 2> FloatTwoSourceConstantForms(const char* name, u32 opcode) {
+    return ConstantSourceForms(name, RowBitsWithout(opcode, {{64, 8}, {74, 2}}));
+}
+inline constexpr auto FloatAddRegisterForms = FloatTwoSourceForms("FADD", 0x221);
+inline constexpr auto FloatAddImmediateCForms = FloatTwoSourceForms("FADD", 0x421);
+inline constexpr auto FloatAddConstantCForms = FloatTwoSourceConstantForms("FADD", 0x621);
+inline constexpr auto FloatAddImmediateForms = FloatTwoSourceForms("FADD", 0x821);
+inline constexpr auto FloatAddConstantForms = FloatTwoSourceConstantForms("FADD", 0xa21);
+inline constexpr auto FloatAddUniformForms = FloatTwoSourceForms("FADD", 0xe21);
+inline constexpr auto FloatMultiplyRegisterForms = FloatTwoSourceForms("FMUL", 0x220);
+inline constexpr auto FloatMultiplyImmediateForms = FloatTwoSourceForms("FMUL", 0x820);
+inline constexpr auto FloatMultiplyConstantForms = FloatTwoSourceConstantForms("FMUL", 0xa20);
+inline constexpr auto FloatMultiplyUniformForms = FloatTwoSourceForms("FMUL", 0xc20);
 // FFMA (S16.9 M12): the uniform forms 0xc23 and 0xe23 carry the uniform-source flag (91) set in every one of the zip
 // (199 and 112 of them) and LowerFloatFusedMultiplyAdd let either value through: canonical (1). The constant forms
-// 0x623 and 0xa23 do not read 32-37 (below the bank offset; the probe found them ignored, never set in the zip):
-// refused. The other forms read every bit their rows name (the probe found none ignored).
-inline constexpr std::array FloatFmaConstantCForms{FormBits{"FFMA", {}, {}, RowBitsWithout(0x623, {{32, 6}})}};
-inline constexpr std::array FloatFmaConstantForms{FormBits{"FFMA", {}, {}, RowBitsWithout(0xa23, {{32, 6}})}};
+// 0x623 and 0xa23 do not read 32-37 for direct c[bank][offset] (bit 91 clear) and read URn there for cx[URn][offset]
+// (bit 91 set). The other forms read every bit their rows name (the probe found none ignored).
+inline constexpr auto FloatFmaConstantCForms = ConstantSourceForms("FFMA", RowBitsWithout(0x623, {}));
+inline constexpr auto FloatFmaConstantForms = ConstantSourceForms("FFMA", RowBitsWithout(0xa23, {}));
 inline constexpr std::array FloatFmaUniformForms{
     FormBits{"FFMA (uniform)", {}, {}, RowBitsWithout(0xc23, {{91, 1}}), {}, {{{91, 1, 1}}}}};
 inline constexpr std::array FloatFmaUniformCForms{
     FormBits{"FFMA (uniform)", {}, {}, RowBitsWithout(0xe23, {{91, 1}}), {}, {{{91, 1, 1}}}}};
 // I2FP.F32.U32 (S16.9 M12): LowerUnsignedToFloat reads no abs/neg of its integer source (62-63, which the rows name;
-// ignored by the probe, never set in the zip): refused; the constant form 0xa45 does not read 32-37 either (refused);
+// ignored by the probe, never set in the zip): refused; the constant form 0xa45 uses ConstantSourceForms;
 // the uniform form 0xc45 carries the uniform-source flag (91) set in all 10 of the zip and let either value through:
 // canonical (1).
 inline constexpr std::array UnsignedToFloatRegisterForms{
     FormBits{"I2FP", {}, {}, RowBitsWithout(0x245, {{62, 2}})}};
-inline constexpr std::array UnsignedToFloatConstantForms{
-    FormBits{"I2FP", {}, {}, RowBitsWithout(0xa45, {{32, 6}, {62, 2}})}};
+inline constexpr auto UnsignedToFloatConstantForms = ConstantSourceForms("I2FP", RowBitsWithout(0xa45, {{62, 2}}));
 inline constexpr std::array UnsignedToFloatUniformForms{
     FormBits{"I2FP (uniform)", {}, {}, RowBitsWithout(0xc45, {{62, 2}, {91, 1}}), {}, {{{91, 1, 1}}}}};
 
@@ -458,10 +469,10 @@ inline constexpr std::array FloatHandlers{
     HandlerEntry{.opcode = 0xa23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantForms, .registers = Declare(FloatFusedImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xc23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformForms, .registers = Declare(FloatFusedOtherRegisters)},
     HandlerEntry{.opcode = 0xe23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformCForms, .registers = Declare(FloatFusedOtherRegisters)},
-    HandlerEntry{.opcode = 0x209, .handler = &LowerFloatMinMax, .registers = Declare(FloatTwoRegisters)},
-    HandlerEntry{.opcode = 0x809, .handler = &LowerFloatMinMax, .registers = Declare(FloatOneRegisters)},
-    HandlerEntry{.opcode = 0xa09, .handler = &LowerFloatMinMax, .registers = Declare(FloatOneRegisters)},
-    HandlerEntry{.opcode = 0xc09, .handler = &LowerFloatMinMax, .registers = Declare(FloatOneRegisters)},
+    HandlerEntry{.opcode = 0x209, .handler = &LowerFloatMinMax, .registers = Declare(FloatTwoRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x809, .handler = &LowerFloatMinMax, .registers = Declare(FloatOneRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0xa09, .handler = &LowerFloatMinMax, .registers = Declare(FloatOneRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0xc09, .handler = &LowerFloatMinMax, .registers = Declare(FloatOneRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x20a, .handler = &LowerFloatSet, .registers = Declare(FloatTwoRegisters)},
     HandlerEntry{.opcode = 0x80a, .handler = &LowerFloatSet, .registers = Declare(FloatOneRegisters)},
     HandlerEntry{.opcode = 0xa0a, .handler = &LowerFloatSet, .registers = Declare(FloatOneRegisters)},

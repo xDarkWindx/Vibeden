@@ -80,8 +80,9 @@ inline Outcome LowerIntegerMultiplyAddImmediateAddend(Context& ctx) {
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{source} << 8) | (u64{ScratchA} << 20));
         return Outcome::Lowered;
     }
-    if (ctx.Reg(24) != 255 || ctx.Reg(64) != 255 || ctx.insn.words[2] != 0x078e00ff) {
-        if ((ctx.insn.words[2] & ~0x2ffU) != 0x078e0000 || (ctx.opcode == 0x624 && ctx.insn.Bits(62, 2)))
+    const u32 cbuf_mode_mask = ctx.opcode == 0x624 ? 0x08000000U : 0U;
+    if (ctx.Reg(24) != 255 || ctx.Reg(64) != 255 || (ctx.insn.words[2] & ~cbuf_mode_mask) != 0x078e00ff) {
+        if ((ctx.insn.words[2] & ~(0x2ffU | cbuf_mode_mask)) != 0x078e0000 || (ctx.opcode == 0x624 && ctx.insn.Bits(62, 2)))
             return ctx.Fail("native multiply wide addend mode");
         const u32 a = ctx.Operand(0, false), b = ctx.Operand(1, false), c = ctx.Operand(2, false);
         ctx.MultiplyLow(a, b, c, false);
@@ -90,7 +91,7 @@ inline Outcome LowerIntegerMultiplyAddImmediateAddend(Context& ctx) {
     if (ctx.opcode == 0x624) {
         if (!ctx.ValidCbuf() || ctx.insn.Bits(62, 2))
             return ctx.Fail("native integer move constant buffer");
-        ctx.Emit(ctx.Base(MaxwellOp::MovCbuf) | (u64{15} << 39) | ctx.Cbuf());
+        if (!ctx.EmitCbufLoad(static_cast<u32>(ctx.dest))) return ctx.Fail(ctx.operand_error);
     } else {
         ctx.Emit(ctx.Base(MaxwellOp::Mov32Immediate) | (u64{15} << 12) |
              (u64{ctx.insn.words[1]} << 20));
@@ -148,9 +149,9 @@ inline Outcome LowerIntegerMultiplyAddImmediate(Context& ctx) {
 
 /// 0xa24: IMAD, constant-buffer multiplier
 inline Outcome LowerIntegerMultiplyAddConstant(Context& ctx) {
-    if ((ctx.insn.words[2] & ~0x2ffU) != 0x078e0000 || !ctx.ValidCbuf() || ctx.insn.Bits(62, 2))
+    if ((ctx.insn.words[2] & ~0x080002ffU) != 0x078e0000 || !ctx.ValidCbuf() || ctx.insn.Bits(62, 2))
         return ctx.Fail("native integer constant-buffer multiply mode");
-    ctx.Emit(MaxwellOp::MovCbuf | ctx.predicate | ScratchC | (u64{15} << 39) | ctx.Cbuf());
+    if (!ctx.EmitCbufLoad(ScratchC)) return ctx.Fail(ctx.operand_error);
     ctx.MultiplyLow(ctx.Reg(24), ScratchC, ctx.Reg(64), false);
     return Outcome::Lowered;
 }
@@ -180,9 +181,11 @@ inline Outcome LowerWideMultiplyAdd(Context& ctx) {
     const u32 c = constant_addend ? 255U : ctx.Reg(64);
     const u32 carry_output = ctx.insn.Bits(81, 3);
     const bool signed_product = ctx.insn.Bits(73, 1);
-    if ((signed_product && carry_output != 7) || (ctx.insn.words[2] & ~0x000e02ffU) != 0x07800000 || (!constant_addend && !immediate && (ctx.insn.words[1] & ~0xffU)) ||
+    if ((signed_product && carry_output != 7) ||
+        (ctx.insn.words[2] & ~(0x000e02ffU | (constant_addend ? 0x08000000U : 0U))) != 0x07800000 ||
+        (!constant_addend && !immediate && (ctx.insn.words[1] & ~0xffU)) ||
         (constant_addend && (!ctx.ValidCbuf() || ctx.insn.Bits(38, 16) % 8 ||
-            ctx.insn.Bits(38, 16) > 0xfff8 || ctx.insn.Bits(54, 5) >= 18)) ||
+            ctx.insn.Bits(38, 16) > 0xfff8 || (!ctx.IsBindlessCbuf() && ctx.insn.Bits(54, 5) >= 18))) ||
         (a >= 250 && a != 255) || (!immediate && b >= 250 && b != 255) || (c >= 250 && c != 255) ||
         (c != 255 && ((c & 1) || c >= 249)) ||
         (wide && ((ctx.dest & 1) || ctx.dest >= 250)) ||
@@ -199,8 +202,8 @@ inline Outcome LowerWideMultiplyAdd(Context& ctx) {
              (u64{addend} << 20) | (u64{7} << 39) | (u64{1} << 49));
     };
     if (constant_addend) {
-        ctx.Emit(MaxwellOp::MovCbuf | ctx.predicate | ScratchD | (u64{15} << 39) | ctx.Cbuf());
-        ctx.Emit(MaxwellOp::MovCbuf | ctx.predicate | ScratchE | (u64{15} << 39) | (ctx.Cbuf() + (u64{1} << 20)));
+        if (!ctx.EmitCbufLoad(ScratchD, 0) || !ctx.EmitCbufLoad(ScratchE, 1))
+            return ctx.Fail(ctx.operand_error);
     } else {
         move(ScratchD, c);
         // UR62 maps to R182 but UR63 maps to RZ, not R183. Map both halves
@@ -245,9 +248,10 @@ inline Outcome LowerWideMultiplyAdd(Context& ctx) {
 
 /// 0xa27: Unsigned high product with a constant-buffer multiplier.
 inline Outcome LowerHighMultiplyConstant(Context& ctx) {
-    if (ctx.insn.words[2] != 0x078e00ff || !ctx.ValidCbuf() || ctx.insn.Bits(59, 5) || ctx.insn.Bits(54, 5) >= 18)
+    if ((ctx.insn.words[2] & ~0x08000000U) != 0x078e00ff || !ctx.ValidCbuf() || ctx.insn.Bits(59, 5) ||
+        (!ctx.IsBindlessCbuf() && ctx.insn.Bits(54, 5) >= 18))
         return ctx.Fail("native constant high multiply mode");
-    ctx.Emit(MaxwellOp::MovCbuf | ctx.predicate | ScratchD | (u64{15} << 39) | ctx.Cbuf());
+    if (!ctx.EmitCbufLoad(ScratchD)) return ctx.Fail(ctx.operand_error);
     ctx.MultiplyHigh(ctx.Reg(24), ScratchD, false, static_cast<u32>(ctx.dest));
     return Outcome::Lowered;
 }
@@ -329,10 +333,10 @@ inline constexpr auto IntegerMultiplyAddRegisterForms = IntegerMultiplyAddForms(
 inline constexpr auto IntegerMultiplyAddImmediateAddendForms =
     IntegerMultiplyAddForms(RowBitsWithout(0x424, {{73, 1}}));
 inline constexpr auto IntegerMultiplyAddConstantAddendForms =
-    IntegerMultiplyAddForms(RowBitsWithout(0x624, {{32, 6}, {62, 2}, {73, 1}}));
+    ConstantSourceForms("IMAD", RowBitsWithout(0x624, {{62, 2}, {73, 1}}), BitMask({{73, 1}}));
 inline constexpr auto IntegerMultiplyAddImmediateForms = IntegerMultiplyAddForms(RowBitsWithout(0x824, {{73, 1}}));
 inline constexpr auto IntegerMultiplyAddConstantForms =
-    IntegerMultiplyAddForms(RowBitsWithout(0xa24, {{32, 6}, {73, 1}}));
+    ConstantSourceForms("IMAD", RowBitsWithout(0xa24, {{73, 1}}), BitMask({{73, 1}}));
 
 // Register operands (lowering/operands.h), as the register shadowing had them: Rd, Ra at 24, Rb at 32 in the register
 // form, Rc at 64; the wide forms write a pair and read Rc as a pair where it is 64 bits.

@@ -185,7 +185,7 @@ inline Outcome LowerUniformPermute(Context& ctx) {
 
 /// 0xc02, 0x202, 0x802, 0xa02: MOV uniform register MOV register MOV immediate MOV constant buffer
 inline Outcome LowerMove(Context& ctx) {
-    if (ctx.insn.Bits(72, 4) != 15 || (ctx.insn.Bits(76, 16) & ~(ctx.opcode == 0xc02 ? 0x8000U : 0U))) return ctx.Fail("native MOV modifiers");
+    if (ctx.insn.Bits(72, 4) != 15 || (ctx.insn.Bits(76, 16) & ~((ctx.opcode == 0xc02 || ctx.opcode == 0xa02) ? 0x8000U : 0U))) return ctx.Fail("native MOV modifiers");
     if (ctx.opcode == 0x802) {
         ctx.program.result.instructions.push_back(ctx.Base(MaxwellOp::Mov32Immediate) | (u64{15} << 12) |
             (u64{ctx.insn.words[1]} << 20));
@@ -198,7 +198,7 @@ inline Outcome LowerMove(Context& ctx) {
             (u64{ctx.Reg(32)} << 20));
     } else {
         if (!ctx.ValidCbuf() || ctx.insn.Bits(62, 2)) return ctx.Fail("native MOV constant buffer");
-        ctx.program.result.instructions.push_back(ctx.Base(MaxwellOp::MovCbuf) | (u64{15} << 39) | ctx.Cbuf());
+        if (!ctx.EmitCbufLoad(static_cast<u32>(ctx.dest))) return ctx.Fail(ctx.operand_error);
     }
     return Outcome::Lowered;
 }
@@ -230,7 +230,7 @@ inline constexpr std::array FindLeadingOneUniformForms{
 inline constexpr std::array PopulationCountForms{FormBits{"POPC", {}, {}, RowBitsWithout(0x309, {{62, 1}})}};
 inline constexpr std::array PopulationCountUniformForms{
     FormBits{"POPC (uniform)", {}, {}, RowBitsWithout(0xd09, {{62, 1}})}};
-inline constexpr std::array MoveConstantForms{FormBits{"MOV (constant)", {}, {}, RowBitsWithout(0xa02, {{32, 6}})}};
+inline constexpr auto MoveConstantForms = ConstantSourceForms("MOV (constant)", RowBitsWithout(0xa02, {}));
 
 // Register operands (lowering/operands.h). MOV with an immediate writes Rd; MOV with a register source (00c97202
 // 000000c0: R201 = R192) reads Rb at 32 (Fritchii fritchii-v5.8.4 4f5c531 lists both with 0x308).

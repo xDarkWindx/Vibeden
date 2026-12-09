@@ -92,6 +92,18 @@ inline Outcome LowerBranchAndScope(Context& ctx) {
     }
     const s64 target = s64{ctx.index} * 16 + 16 + relative;
     if (target < 0 || target % 16) return ctx.Fail("native branch destination alignment");
+    if (ctx.opcode == 0x947 && ctx.native_predicate == 7 && ctx.insn.Bits(87, 4) == 7 &&
+        target / 16 == static_cast<s64>(ctx.index) && ctx.program.barrier_tokens.empty() &&
+        ctx.program.noop_scopes.empty() && ctx.program.call_targets.empty()) {
+        const bool pending_branch = std::any_of(
+            ctx.program.relocations.begin(), ctx.program.relocations.end(),
+            [&](const Relocation& relocation) { return relocation.target > ctx.index; });
+        if (!pending_branch &&
+            !(ctx.index + 1 < ctx.program.code.size() && ctx.program.has_indirect_branch)) {
+            ctx.Emit(MaxwellOp::Exit | ctx.predicate);
+            return Outcome::Finished;
+        }
+    }
     ctx.program.relocations.push_back({static_cast<u32>(ctx.program.result.instructions.size()), target / 16});
     ctx.Emit(ctx.opcode == 0x947 ? MaxwellOp::Bra | branch_predicate :
          !ctx.program.barrier_sync_scopes.back() ? MaxwellOp::Pbk :

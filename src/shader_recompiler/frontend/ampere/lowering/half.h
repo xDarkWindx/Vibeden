@@ -24,7 +24,8 @@ namespace Shader::Ampere::Lowering {
 
 /// 0x230, 0x430, 0x630: HADD2
 inline Outcome LowerHalfAdd(Context& ctx) {
-    if (ctx.insn.Bits(76, 1) || ctx.insn.Bits(79, 1) || ctx.insn.Bits(81, 10) || ctx.insn.Bits(91, 1))
+    if (ctx.insn.Bits(76, 1) || ctx.insn.Bits(79, 1) || ctx.insn.Bits(81, 10) ||
+        (ctx.opcode != 0x630 && ctx.insn.Bits(91, 1)))
         return ctx.Fail("native half add mode");
     const auto a = ctx.HalfSourceOf(0);
     const auto b = ctx.HalfSourceOf(ctx.opcode == 0x230 ? 1 : 2);
@@ -44,7 +45,7 @@ inline Outcome LowerHalfAdd(Context& ctx) {
 
 /// 0x232, 0x832, 0xa32: HMUL2
 inline Outcome LowerHalfMultiply(Context& ctx) {
-    if (ctx.insn.Bits(78, 2) || ctx.insn.Bits(81, 10) || ctx.insn.Bits(91, 1))
+    if (ctx.insn.Bits(78, 2) || ctx.insn.Bits(81, 10) || (ctx.opcode != 0xa32 && ctx.insn.Bits(91, 1)))
         return ctx.Fail("native half multiply mode");
     const auto a = ctx.HalfSourceOf(0), b = ctx.HalfSourceOf(1);
     const u32 precision = ctx.insn.Bits(76, 1) ? 2 : ctx.insn.Bits(80, 1);
@@ -58,7 +59,8 @@ inline Outcome LowerHalfMultiply(Context& ctx) {
 /// 0x231, 0x431, 0x631, 0x831, 0xa31: HFMA2
 inline Outcome LowerHalfFusedMultiplyAdd(Context& ctx) {
     const bool relu = ctx.insn.Bits(79, 1) != 0;
-    if (ctx.insn.Bits(78, 1) || ctx.insn.Bits(85, 1) || ctx.insn.Bits(91, 1) ||
+    if (ctx.insn.Bits(78, 1) || ctx.insn.Bits(85, 1) ||
+        (ctx.opcode != 0x631 && ctx.opcode != 0xa31 && ctx.insn.Bits(91, 1)) ||
         (relu ? ctx.insn.Bits(77, 1) != 0 : ctx.insn.Bits(87, 4) != 0))
         return ctx.Fail("native half fused multiply-add mode");
     if (relu && ctx.native_predicate != 7) {
@@ -171,7 +173,8 @@ inline Outcome LowerHalfSetPredicateImmediate(Context& ctx) {
 /// 0x233, 0x433, 0x633: HSET2, packed half comparisons and predicate combination.
 inline Outcome LowerHalfSet(Context& ctx) {
     const u32 combine = ctx.insn.Bits(69, 2);
-    if (ctx.insn.Bits(64, 5) || combine > 2 || ctx.insn.Bits(81, 6) || ctx.insn.Bits(91, 1) ||
+    if (ctx.insn.Bits(64, 5) || combine > 2 || ctx.insn.Bits(81, 6) ||
+        (ctx.opcode != 0x633 && ctx.insn.Bits(91, 1)) ||
         (ctx.opcode == 0x233 && (ctx.insn.words[1] & 0x0fffff00U)))
         return ctx.Fail("native packed half comparison mode");
     const auto a = ctx.HalfSourceOf(0), b = ctx.HalfSourceOf(ctx.opcode == 0x233 ? 1 : 2);
@@ -248,7 +251,7 @@ inline Outcome LowerPackHalfUniform(Context& ctx) {
 /// 0x23e, 0xa3e: F2FP.PACK_AB / MERGE_C, round-to-nearest
 inline Outcome LowerPackHalf(Context& ctx) {
     if (ctx.insn.Bits(62, 2) || ctx.insn.Bits(73, 5) || ctx.insn.Bits(79, 2) ||
-        ctx.insn.Bits(81, 10) || ctx.insn.Bits(91, 1)) {
+        ctx.insn.Bits(81, 10) || (ctx.opcode != 0xa3e && ctx.insn.Bits(91, 1))) {
         return ctx.Fail("native float packing modifiers");
     }
     const bool merge = ctx.insn.Bits(78, 1);
