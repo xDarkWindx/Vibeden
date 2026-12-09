@@ -1146,6 +1146,24 @@ GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const 
             if (occl_last_report.time_since_epoch().count() == 0) {
                 occl_last_report = now;
             } else if (now - occl_last_report >= std::chrono::seconds(10)) {
+                // The counter line prints only with the statistics on (a default log has no line on a timer). Off,
+                // a rise of the two anomalies (a sibling build that failed, a sibling that differs) still says so.
+                const u64 anomalies = occl_flag_failed + occl_flag_differ;
+                if (!VideoCommon::BackStats::Enabled()) {
+                    if (anomalies != occl_reported_anomalies) {
+                        static Common::LogBudget budget{8};
+                        if (const auto note = budget.Next(); note.log) {
+                            LOG_WARNING(Render_Vulkan,
+                                        "[OcclFlag] anomalies rose: failed={} differs={} (mode={}; rise #{} in this "
+                                        "session)",
+                                        occl_flag_failed, occl_flag_differ, flag_mode, note.total);
+                        }
+                        occl_reported_anomalies = anomalies;
+                    }
+                    occl_last_report = now;
+                    return;
+                }
+                occl_reported_anomalies = anomalies;
                 LOG_INFO(Render_Vulkan,
                          "[OcclFlag] draws(host={} colour={} discard={} cpre={} dpre={}) "
                          "made(host={} colour={} discard={} cpre={}) failed={} differs={} (mode={}) "

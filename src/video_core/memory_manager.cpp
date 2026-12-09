@@ -805,7 +805,7 @@ bool MemoryManager::WriteBlockCachedMemo(VideoCommon::RingShortcuts::Translation
             if (same && rasterizer->CanSkipEqualCommandWrite(*dev_addr, size)) {
                 ++equal_skips;
                 equal_skip_bytes += size;
-                if ((checks & 0xFFFFFULL) == 0) [[unlikely]] {
+                if ((checks & 0xFFFFFULL) == 0 && VideoCommon::BackStats::Enabled()) [[unlikely]] {
                     LOG_INFO(HW_GPU, "[CbEqualSkip] checks={} skipped={} ({:.1f}%) bytes_saved={:.1f} MiB",
                              checks, equal_skips, 100.0 * static_cast<double>(equal_skips) / static_cast<double>(checks),
                              static_cast<double>(equal_skip_bytes) / (1024.0 * 1024.0));
@@ -815,7 +815,8 @@ bool MemoryManager::WriteBlockCachedMemo(VideoCommon::RingShortcuts::Translation
                 }
                 return true;
             }
-            if ((checks & 0xFFFFFULL) == 0) [[unlikely]] {
+            // Periodic counter line: only with the statistics on (a default log has no line on a timer).
+            if ((checks & 0xFFFFFULL) == 0 && VideoCommon::BackStats::Enabled()) [[unlikely]] {
                 LOG_INFO(HW_GPU, "[CbEqualSkip] checks={} skipped={} ({:.1f}%) bytes_saved={:.1f} MiB",
                          checks, equal_skips, 100.0 * static_cast<double>(equal_skips) / static_cast<double>(checks),
                          static_cast<double>(equal_skip_bytes) / (1024.0 * 1024.0));

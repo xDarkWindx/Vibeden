@@ -2539,7 +2539,9 @@ void TextureCacheRuntime::TickFrame() {
                     ++it;
                 }
             }
-            if (++image_pool_frame_counter % 600 == 0 && (image_pool_hits + image_pool_misses) > 0) {
+            // The [ImagePool] line is a periodic counter line: only with the statistics on (a default log has none).
+            if (++image_pool_frame_counter % 600 == 0 && (image_pool_hits + image_pool_misses) > 0 &&
+                VideoCommon::BackStats::Enabled()) {
                 log_stats = true;
                 hits_snap = image_pool_hits;
                 misses_snap = image_pool_misses;

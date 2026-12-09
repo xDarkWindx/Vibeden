@@ -2369,7 +2369,7 @@ private:
     };
     WriteCompareCounts write_compare{};
     u64 write_disagree_total = 0;
-    void ReportWriteStates();
+    void ReportWriteStates(bool periodic_lines);
     /// BW1: the keeper's two callbacks (context: this cache).
     static VideoCommon::BufferWriteStates::State ClassifyWritePage(void* context, u64 page_addr);
     static void FoldWritePage(void* context, u64 page_addr);

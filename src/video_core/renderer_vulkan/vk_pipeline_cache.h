@@ -336,6 +336,7 @@ private:
     u64 occl_flag_prepass_compat_made{};
     u64 occl_flag_failed{};
     u64 occl_flag_differ{};
+    u64 occl_reported_anomalies{}; ///< occl_flag_failed + occl_flag_differ at the last look (statistics off)
     u64 occl_flag_refuse_color_on{};
     u64 occl_flag_refuse_discard_depth{};
     u64 occl_flag_refuse_ineligible{};

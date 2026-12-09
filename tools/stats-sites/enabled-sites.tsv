@@ -76,3 +76,7 @@ src/video_core/shader_cache.cpp	2	shader-builds	ShaderBuildStats::Scope measure{
 src/video_core/texture_cache/texture_cache.h	1	basic-line	const bool stats = BackStats::Enabled();	Video memory: the superseded sweep deletions
 src/video_core/texture_cache/texture_cache.h	1	frame-stats	const bool timed = frame_stats_recorder != nullptr && BackStats::Enabled();	D2 upload time
 src/video_core/texture_cache/texture_cache.h	6	basic-line+alarm	if (BackStats::Enabled()) {	Video memory: deleted by, created, deleted, cache memory per frame; D5 delivered bytes (alarm)
+src/video_core/buffer_cache/buffer_cache.h	1	gate	const bool periodic_lines = VideoCommon::BackStats::Enabled();	TickFrame: periodic [UniformKeep] pool, [WrittenTracked], [CpuWriteBufferNotice] lines only with the statistics
+src/video_core/memory_manager.cpp	2	gate	if ((checks & 0xFFFFFULL) == 0 && VideoCommon::BackStats::Enabled()) [[unlikely]] {	periodic [CbEqualSkip] line only with the statistics
+src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	1	gate	if (!VideoCommon::BackStats::Enabled()) {	periodic [OcclFlag] line only with the statistics (off: anomaly rise budgeted)
+src/video_core/renderer_vulkan/vk_texture_cache.cpp	1	gate	VideoCommon::BackStats::Enabled()) {	periodic [ImagePool] line only with the statistics

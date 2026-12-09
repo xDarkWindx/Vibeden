@@ -424,8 +424,11 @@ void BufferCache<P>::TickFrame() {
                  frame_tick, ubo_verify_checked, ubo_verify_mismatches, ubo_verify_concurrent,
                  ubo_verify_overflow, ubo_verify_global, ubo_verify_incomplete);
     }
+    // Periodic counter lines print only with the statistics on (EDEN_BACK_THREAD_STATS): a default log carries no line
+    // on a timer. The counters keep counting either way; the anomalies these lines carry have budgeted lines of their own.
+    const bool periodic_lines = VideoCommon::BackStats::Enabled();
     if constexpr (requires { runtime.LogUniformPool(); }) {
-        if (uniform_pool_enabled && (frame_tick % 60) == 0) {
+        if (periodic_lines && uniform_pool_enabled && (frame_tick % 60) == 0) {
             runtime.LogUniformPool();
         }
     }
@@ -433,12 +436,12 @@ void BufferCache<P>::TickFrame() {
         LOG_INFO(HW_GPU, "[UniformKeep] page filter: frame={} skipped_sweeps={} swept={}", frame_tick, keep_filter_skips,
                  keep_filter_sweeps);
     }
-    if ((frame_tick % 600) == 0 && written_tracked_hits + written_tracked_fallbacks > 0) {
+    if (periodic_lines && (frame_tick % 600) == 0 && written_tracked_hits + written_tracked_fallbacks > 0) {
         LOG_INFO(HW_GPU, "[WrittenTracked] frame={} kept_tracked={} fallback_untracked={}", frame_tick,
                  written_tracked_hits, written_tracked_fallbacks);
     }
     if (write_keeper && (frame_tick % 600) == 0) [[unlikely]] {
-        ReportWriteStates();
+        ReportWriteStates(periodic_lines);
     }
 }
 
@@ -721,10 +724,29 @@ void BufferCache<P>::FinalizeDeferredFallbackMetadata(DAddr sub_addr, u64 sub_si
 }
 
 template <class P>
-void BufferCache<P>::ReportWriteStates() {
+void BufferCache<P>::ReportWriteStates(bool periodic_lines) {
     // BW2 / BW3: the [CpuWriteBufferNotice] line every 600 TickFrames (under the lock); window counters restart.
+    const bool self_mode =
+        Core::Policy::Session().cpu_write_buffer_notice == Core::Policy::CpuWriteBufferNotice::Self;
+    if (self_mode && !periodic_lines) {
+        // Statistics off: no periodic line and no window to restart (nothing else reads the windows). A claim ring
+        // overflow is the one anomaly of the line without a line of its own (the render-thread flush violation logs
+        // where it happens), so a window that had one still says it, budgeted. The verify mode keeps its line: it is a
+        // diagnostic the user chose.
+        const u64 claim_overflows = write_states != nullptr ? write_states->TakeClaimOverflows() : 0;
+        if (claim_overflows != 0) [[unlikely]] {
+            static Common::LogBudget overflow_budget;
+            if (const auto note = overflow_budget.Next(); note.log) {
+                LOG_WARNING(HW_GPU,
+                            "[CpuWriteBufferNotice] claim ring overflow: {} in the 600 frames before frame {} (window "
+                            "#{} with overflows in this session; the drain scanned every page instead)",
+                            claim_overflows, frame_tick, note.total);
+            }
+        }
+        return;
+    }
     const VideoCommon::BufferWriteStateKeeper::Counters kept = write_keeper->TakeCounters();
-    if (Core::Policy::Session().cpu_write_buffer_notice == Core::Policy::CpuWriteBufferNotice::Self) {
+    if (self_mode) {
         const VideoCommon::Bw3SelfTotals self_totals =
             VideoCommon::TakeBw3SelfCounters(VideoCommon::SessionBw3SelfCounters());
         const u64 claim_overflows = write_states != nullptr ? write_states->TakeClaimOverflows() : 0;
