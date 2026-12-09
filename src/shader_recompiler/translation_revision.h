@@ -73,7 +73,9 @@
 //   Record 12 / Translation 14 (Vulkan 51, OpenGL 29): Ampere lowering adds FRND.F16 (0x307), F2FP.UR (0xc3e),
 //     SUST.D.BA.2D (0xb9d), and ExtendedScratch6 TEX metadata; Maxwell/IR/SPIR-V add byte-addressed B32 compute
 //     surface stores with coherent image barriers and packed R16 shadow backing.
+//   Translation 15 (records unchanged): TexturePass skips memory loads, texture results, and float math when
+//     tracking cbuf handles across reused-register Phi webs, with cycle protection for BitwiseOr32.
 namespace Shader {
 inline constexpr u32 RECORD_REVISION = 12;
-inline constexpr u32 TRANSLATION_REVISION = 14;
+inline constexpr u32 TRANSLATION_REVISION = 15;
 } // namespace Shader

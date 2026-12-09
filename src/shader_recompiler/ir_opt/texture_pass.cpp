@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <bit>
 #include <optional>
+#include <queue>
+#include <unordered_set>
 #include "common/container/unordered_map.h"
 #include <tuple>
 #include <limits>
@@ -16,6 +18,7 @@
 
 #include "common/log_budget.h"
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "shader_recompiler/byte_addressed_image.h"
 #include "shader_recompiler/environment.h"
@@ -423,14 +426,67 @@ static inline bool IsTexturePixelFormatIntegerCached(Environment& env,
 }
 
 
+bool IsMemoryLoad(IR::Opcode opcode) {
+    switch (opcode) {
+    case IR::Opcode::LoadGlobalU8:
+    case IR::Opcode::LoadGlobalS8:
+    case IR::Opcode::LoadGlobalU16:
+    case IR::Opcode::LoadGlobalS16:
+    case IR::Opcode::LoadGlobal32:
+    case IR::Opcode::LoadGlobal64:
+    case IR::Opcode::LoadGlobal128:
+    case IR::Opcode::LoadStorageU8:
+    case IR::Opcode::LoadStorageS8:
+    case IR::Opcode::LoadStorageU16:
+    case IR::Opcode::LoadStorageS16:
+    case IR::Opcode::LoadStorage32:
+    case IR::Opcode::LoadStorage64:
+    case IR::Opcode::LoadStorage128:
+    case IR::Opcode::LoadLocal:
+    case IR::Opcode::LoadSharedU8:
+    case IR::Opcode::LoadSharedS8:
+    case IR::Opcode::LoadSharedU16:
+    case IR::Opcode::LoadSharedS16:
+    case IR::Opcode::LoadSharedU32:
+    case IR::Opcode::LoadSharedU64:
+    case IR::Opcode::LoadSharedU128:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool IsFloatValue(const IR::Inst& inst) {
+    constexpr IR::Type floats{IR::Type::F16 | IR::Type::F32 | IR::Type::F64 | IR::Type::F16x2 |
+                              IR::Type::F16x3 | IR::Type::F16x4 | IR::Type::F32x2 |
+                              IR::Type::F32x3 | IR::Type::F32x4 | IR::Type::F64x2 |
+                              IR::Type::F64x3 | IR::Type::F64x4};
+    return (inst.Type() & floats) != IR::Type::Void;
+}
+
+bool ReadsCbufAtDynamicOffset(const IR::Value& value) {
+    const IR::Value resolved{value.Resolve()};
+    if (resolved.IsImmediate()) {
+        return false;
+    }
+    const IR::Inst* const inst{resolved.InstRecursive()};
+    return inst->GetOpcode() == IR::Opcode::GetCbufU32 && !inst->Arg(1).Resolve().IsImmediate();
+}
+
+// Active combinators (BitwiseOr32/ShiftLeftLogical32/BitwiseAnd32) currently being tracked, so a
+// cyclic Phi -> BitwiseOr32(Phi, sampler) cannot recurse infinitely.
+thread_local std::unordered_set<const IR::Inst*> g_active_track;
+
 std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
 static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
     const IR::Value resolved{ResolveConditionalPhi(v, block)};
-    if (const IR::Inst* key = resolved.TryInstRecursive(); key && !resolved.Resolve().IsPhi()) {
-        if (auto it = env.track_cache.find(key); it != env.track_cache.end()) return it->second;
-        auto found = Track(resolved, env, host_info, block);
-        if (found) env.track_cache.emplace(key, *found);
-        return found;
+    if (g_active_track.empty()) {
+        if (const IR::Inst* key = resolved.TryInstRecursive(); key && !resolved.Resolve().IsPhi()) {
+            if (auto it = env.track_cache.find(key); it != env.track_cache.end()) return it->second;
+            auto found = Track(resolved, env, host_info, block);
+            if (found) env.track_cache.emplace(key, *found);
+            return found;
+        }
     }
     return Track(resolved, env, host_info, block);
 }
@@ -438,14 +494,58 @@ static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Env
 std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
 
 std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
-    // S18-B2: a constant buffer read the search cannot take as the handle is not searched further: its operands are
-    // its address, and a word read to compute that address is never the handle (5 fragments of the FE took c16[64],
-    // the word their array index is computed from, as the handle; docs/native-shader-gaps.md S18).
-    return IR::BreadthFirstSearch(value, [&env, &host_info, block](const IR::Inst* inst) {
-        return TryGetConstBuffer(inst, env, host_info, block);
-    }, [&](IR::Value operand) { return ResolveConditionalPhi(operand, block); }, [](const IR::Inst* inst) {
-        return inst->GetOpcode() != IR::Opcode::GetCbufU32 && inst->GetOpcode() != IR::Opcode::GetCbufU32x2;
-    });
+    // S18-B2 + lichii texture_pass.cpp: a constant buffer read whose address is not handled, a
+    // memory load (whose operands are an address, not a handle), a texture sample result, or
+    // floating-point math is never descended into. When a register is reused across CFG arms in a
+    // Phi (e.g. a cbuf handle on one arm and a storage load or float on another), skipping those
+    // non-handle arms still resolves the cbuf handle without following load addresses.
+    const IR::Value start{ResolveConditionalPhi(value, block)};
+    if (start.IsImmediate()) {
+        return std::nullopt;
+    }
+    std::unordered_set<const IR::Inst*> visited;
+    std::queue<const IR::Inst*> queue;
+    queue.push(start.InstRecursive());
+    visited.insert(start.InstRecursive());
+    const auto resolve_fn = [block](IR::Value operand) { return ResolveConditionalPhi(operand, block); };
+    while (!queue.empty()) {
+        const IR::Inst* const inst{queue.front()};
+        queue.pop();
+        if (g_active_track.contains(inst)) {
+            continue;
+        }
+        if (const std::optional result = TryGetConstBuffer(inst, env, host_info, block)) {
+            return result;
+        }
+        // table[dynamic] | word or loaded_handle | word: the non-table word alone is not the handle.
+        if (inst->GetOpcode() == IR::Opcode::BitwiseOr32) {
+            if (ReadsCbufAtDynamicOffset(inst->Arg(0)) || ReadsCbufAtDynamicOffset(inst->Arg(1))) {
+                return std::nullopt;
+            }
+            if (BufferTexture::ContainsLoadedHandle(inst->Arg(0), resolve_fn) ||
+                BufferTexture::ContainsLoadedHandle(inst->Arg(1), resolve_fn)) {
+                continue;
+            }
+        }
+        if (inst->GetOpcode() == IR::Opcode::GetCbufU32 ||
+            inst->GetOpcode() == IR::Opcode::GetCbufU32x2 ||
+            IsMemoryLoad(inst->GetOpcode()) ||
+            IsTextureInstruction(*inst) ||
+            IsFloatValue(*inst)) {
+            continue;
+        }
+        for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+            const IR::Value arg_value{ResolveConditionalPhi(inst->Arg(arg), block)};
+            if (arg_value.IsImmediate()) {
+                continue;
+            }
+            const IR::Inst* const arg_inst{arg_value.InstRecursive()};
+            if (visited.insert(arg_inst).second) {
+                queue.push(arg_inst);
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<u32> TryGetConstant(IR::Value& value, Environment& env) {
@@ -473,22 +573,11 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
     switch (inst->GetOpcode()) {
     default:
         return std::nullopt;
-    case IR::Opcode::LoadGlobalU8:
-    case IR::Opcode::LoadGlobalS8:
-    case IR::Opcode::LoadGlobalU16:
-    case IR::Opcode::LoadGlobalS16:
-    case IR::Opcode::LoadGlobal32:
-    case IR::Opcode::LoadGlobal64:
-    case IR::Opcode::LoadGlobal128:
-    case IR::Opcode::LoadStorageU8:
-    case IR::Opcode::LoadStorageS8:
-    case IR::Opcode::LoadStorageU16:
-    case IR::Opcode::LoadStorageS16:
-    case IR::Opcode::LoadStorage32:
-    case IR::Opcode::LoadStorage64:
-    case IR::Opcode::LoadStorage128:
-        throw NotImplementedException("Texture handles loaded from storage or global memory");
     case IR::Opcode::BitwiseOr32: {
+        if (!g_active_track.insert(inst).second) {
+            return std::nullopt;
+        }
+        SCOPE_EXIT { g_active_track.erase(inst); };
         std::optional lhs{TrackCached(inst->Arg(0), env, host_info, block)};
         std::optional rhs{TrackCached(inst->Arg(1), env, host_info, block)};
         if (!lhs || !rhs) {
@@ -524,6 +613,10 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
         if (!shift.IsImmediate()) {
             return std::nullopt;
         }
+        if (!g_active_track.insert(inst).second) {
+            return std::nullopt;
+        }
+        SCOPE_EXIT { g_active_track.erase(inst); };
         std::optional lhs{TrackCached(inst->Arg(0), env, host_info, block)};
         if (lhs) {
             lhs->shift_left = shift.U32();
@@ -552,12 +645,15 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
                 return std::nullopt;
             } while (false);
         }
+        if (!g_active_track.insert(inst).second) {
+            return std::nullopt;
+        }
+        SCOPE_EXIT { g_active_track.erase(inst); };
         std::optional lhs{TrackCached(op1, env, host_info, block)};
         if (lhs) {
             lhs->shift_left = static_cast<u32>(std::countr_zero(op2.U32()));
         }
         return lhs;
-        break;
     }
     case IR::Opcode::GetCbufU32x2:
     case IR::Opcode::GetCbufU32:
@@ -597,6 +693,9 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
         if (!AlignedDynamicOffsetShift(offset)) {
             return std::nullopt;
         }
+    } else if (offset_inst->GetOpcode() == IR::Opcode::LoadSharedU32) {
+        // Compute shaders may keep 4-byte-aligned cbuf texture-table offsets in shared memory
+        // (base_offset 0, 4-byte stride via DESCRIPTOR_SIZE_SHIFT).
     } else if (offset_inst->GetOpcode() != IR::Opcode::IAdd32) {
         return std::nullopt;
     } else if (offset_inst->Arg(0).IsImmediate()) {
@@ -743,14 +842,6 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
             };
             return fmt_node(fmt_node, root_val, 5);
         };
-        if (BufferTexture::ContainsLoadedHandle(
-                handle_value, [block](IR::Value v) { return ResolveConditionalPhi(v, block); })) {
-            const auto& forms = buffer_tracker.Forms();
-            throw NotImplementedException("Unresolved buffer-backed texture expression {} after {} references ({} recovered origins; forms acted on: {} next-record, {} uniform-wrapper, {} shift-product, {} address-select; wrappers refused for lack of a uniformity proof: {}; float arms accepted without an exclusion proof: {})",
-                format_handle_tree(handle_value), buffer_references, buffer_tracker.ResolvedCount(),
-                forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select, forms.refused_non_uniform,
-                forms.float_arms_accepted);
-        }
         std::optional<ConstBufferAddr> track_addr;
         try {
             track_addr = TrackCached(handle_value, env, host_info, block);
@@ -761,6 +852,14 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
         }
 
         if (!track_addr) {
+            if (BufferTexture::ContainsLoadedHandle(
+                    handle_value, [block](IR::Value v) { return ResolveConditionalPhi(v, block); })) {
+                const auto& forms = buffer_tracker.Forms();
+                throw NotImplementedException("Unresolved buffer-backed texture expression {} after {} references ({} recovered origins; forms acted on: {} next-record, {} uniform-wrapper, {} shift-product, {} address-select; wrappers refused for lack of a uniformity proof: {}; float arms accepted without an exclusion proof: {})",
+                    format_handle_tree(handle_value), buffer_references, buffer_tracker.ResolvedCount(),
+                    forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select, forms.refused_non_uniform,
+                    forms.float_arms_accepted);
+            }
             throw NotImplementedException("Failed to track bindless texture constant buffer ({})",
                                           format_handle_tree(handle_value));
         } else {
