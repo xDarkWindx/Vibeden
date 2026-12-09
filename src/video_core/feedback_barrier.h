@@ -52,4 +52,37 @@ enum class Mode : unsigned char { Always = 0, Written = 1 };
     return "unknown"; // not a mode of the policy: said, never shown as one
 }
 
+// Policy color_feedback (core/policy_registry.h, kColorFeedbackModes): when a draw that samples one of its colour render
+// targets ends the render pass. CheckFeedbackLoop leaves colour alone; before this policy only a pending guest fragment
+// barrier ended the pass, so a draw that sampled a target an earlier draw of the same pass wrote read it unordered. AMD
+// returned 0 for 64x64 blocks not yet written back (Bananza's punch tutorial video panel came out as a checkerboard).
+// Colour writes are not tracked per draw: every draw of an open pass is taken to have written its colour targets
+// (conservative), so only a draw that would begin its own pass after the last end barrier, with no clear waiting, reads
+// what is loaded.
+
+/// In the order of the policy's modes.
+enum class ColorMode : unsigned char { Guest = 0, Written = 1 };
+
+/// Whether a draw sampling one of its colour targets would read only what its pass loads: no clear waits to be realized
+/// and no pass is open (an open pass is taken as written).
+[[nodiscard]] constexpr bool ReadsLoadedColor(bool clear_pending, bool pass_open) noexcept {
+    return !clear_pending && !pass_open;
+}
+
+/// Whether a draw sampling one of its colour targets ends the render pass (when no guest fragment barrier already did).
+[[nodiscard]] constexpr bool EndsRenderPassForColor(ColorMode mode, bool reads_loaded_color) noexcept {
+    return mode == ColorMode::Written && !reads_loaded_color;
+}
+
+/// The colour mode as the policy spells it, for the log line.
+[[nodiscard]] constexpr const char* Name(ColorMode mode) noexcept {
+    switch (mode) {
+    case ColorMode::Guest:
+        return "guest";
+    case ColorMode::Written:
+        return "written";
+    }
+    return "unknown"; // not a mode of the policy: said, never shown as one
+}
+
 } // namespace VideoCommon::FeedbackBarrier

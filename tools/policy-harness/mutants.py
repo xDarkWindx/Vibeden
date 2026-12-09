@@ -649,7 +649,7 @@ MUTATIONS = [
     ("iud-alias-returns-wrong-mode", REGISTRY, r'if \(value == "1"\) \{\n        return 1;\n    \}', 'if (value == "1") {\n        return 2;\n    }'),
     # feedback_barrier: written by default, no alias; the registry entry and the pure decisions.
     ("fbb-default-always", REGISTRY, r'kFeedbackBarrierModes, 1,', 'kFeedbackBarrierModes, 0,'),
-    ("fbb-written-classified-compat", REGISTRY, r'\{"written", "experimental",', '{"written", "compat",'),
+    ("fbb-written-classified-compat", REGISTRY, r'\{"written", "experimental",(?=\s+"new default: a draw sampling the bound depth)', '{"written", "compat",'),
     ("fbb-projection-reads-neighbour", REGISTRY, r'static_cast<FeedbackBarrier>\(Sel\(resolution, "feedback_barrier"\)\.mode\)', 'static_cast<FeedbackBarrier>(Sel(resolution, "inline_upload_defer").mode)'),
     ("fbb-depth-write-without-test", FBB, r'return \(depth_test && depth_write\) \|\| stencil_test;', 'return depth_write || stencil_test;'),
     ("fbb-stencil-not-a-write", FBB, r'return \(depth_test && depth_write\) \|\| stencil_test;', 'return (depth_test && depth_write);'),
@@ -659,6 +659,15 @@ MUTATIONS = [
     ("fbb-open-pass-always-clean", FBB, r'return !clear_pending && \(!pass_open \|\| pass_clean\);', 'return !clear_pending;'),
     ("fbb-written-never-ends", FBB, r'return mode == Mode::Always \|\| !reads_loaded_depth;', 'return mode == Mode::Always;'),
     ("fbb-written-always-ends", FBB, r'return mode == Mode::Always \|\| !reads_loaded_depth;', 'return true;'),
+    # color_feedback: written by default, no alias; the registry entry and the pure decisions.
+    ("cfb-default-guest", REGISTRY, r'kColorFeedbackModes, 1,', 'kColorFeedbackModes, 0,'),
+    ("cfb-written-classified-compat", REGISTRY, r'\{"written", "experimental",(?=\s+"new default: a draw sampling one of its colour)', '{"written", "compat",'),
+    ("cfb-projection-reads-neighbour", REGISTRY, r'static_cast<ColorFeedback>\(Sel\(resolution, "color_feedback"\)\.mode\)', 'static_cast<ColorFeedback>(Sel(resolution, "feedback_barrier").mode)'),
+    ("cfb-ignores-pending-clear", FBB, r'return !clear_pending && !pass_open;', 'return (void)clear_pending, !pass_open;'),
+    ("cfb-open-pass-reads-loaded", FBB, r'return !clear_pending && !pass_open;', 'return (void)pass_open, !clear_pending;'),
+    ("cfb-written-never-ends", FBB, r'return mode == ColorMode::Written && !reads_loaded_color;', 'return (void)mode, (void)reads_loaded_color, false;'),
+    ("cfb-written-always-ends", FBB, r'return mode == ColorMode::Written && !reads_loaded_color;', 'return (void)reads_loaded_color, mode == ColorMode::Written;'),
+    ("cfb-guest-ends", FBB, r'return mode == ColorMode::Written && !reads_loaded_color;', 'return (void)mode, !reads_loaded_color;'),
     ("iud-alias-hint-wrong", REGISTRY, r'"EDEN_INLINE_DEFER",\n     InlineUploadDeferAlias,\n     "0, 1 or 2",', '"EDEN_INLINE_DEFER",\n     InlineUploadDeferAlias,\n     "4 or 64",'),
 ]
 

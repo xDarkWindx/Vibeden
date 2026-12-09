@@ -944,11 +944,24 @@ template <class P>
 bool TextureCache<P>::SamplesRenderTarget(std::span<const ImageViewInOut> views,
                                           std::span<const ImageViewId> more_ids,
                                           std::span<const FeedbackBank> banks) {
-    if (rt_active_mask == 0) {
+    return SamplesTarget(views, more_ids, banks, true);
+}
+
+template <class P>
+bool TextureCache<P>::SamplesColorTarget(std::span<const ImageViewInOut> views,
+                                         std::span<const ImageViewId> more_ids,
+                                         std::span<const FeedbackBank> banks) {
+    return SamplesTarget(views, more_ids, banks, false);
+}
+
+template <class P>
+bool TextureCache<P>::SamplesTarget(std::span<const ImageViewInOut> views, std::span<const ImageViewId> more_ids,
+                                    std::span<const FeedbackBank> banks, bool with_depth) {
+    const bool depth_active = with_depth && (rt_active_mask & (1u << NUM_RT)) != 0;
+    const u32 color_mask = rt_active_mask & ((1u << NUM_RT) - 1u);
+    if (!depth_active && color_mask == 0) {
         return false;
     }
-    const bool depth_active = (rt_active_mask & (1u << NUM_RT)) != 0;
-    const u32 color_mask = rt_active_mask & ((1u << NUM_RT) - 1u);
     const auto matches_image = [&](ImageId img) noexcept -> bool {
         if (depth_active && img == rt_depth_image_id) {
             return true;

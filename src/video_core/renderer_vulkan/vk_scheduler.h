@@ -145,6 +145,15 @@ public:
                                                               state.renderpass != VK_NULL_HANDLE, depth_stencil_clean);
     }
 
+    /// Policy color_feedback (video_core/feedback_barrier.h): a draw that samples one of its colour render targets now
+    /// would read only what its render pass loads (no pending clear and no open pass). Recording-thread state, like
+    /// `state`.
+    [[nodiscard]] bool ReadsLoadedColor() const {
+        SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
+        return VideoCommon::FeedbackBarrier::ReadsLoadedColor(deferred_clear.framebuffer != nullptr,
+                                                              state.renderpass != VK_NULL_HANDLE);
+    }
+
     /// Recording-thread command serial (increments on every Record / RecordWithUploadBuffer).
     [[nodiscard]] u64 RecordSerial() const noexcept {
         return record_serial;

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <optional>
 #include <bit>
 #include <cstring>
@@ -448,6 +449,28 @@ ConfigureFuncPtr ConfigureFunc(const std::array<vk::ShaderModule, NUM_STAGES>& m
                                bool replace_fragment) {
     return FindSpec<SimpleVertexSpec, SimpleVertexFragmentSpec, SimpleStorageSpec, SimpleImageSpec,
                     DefaultSpec>(modules, infos, replace_fragment);
+}
+
+// Policy color_feedback (video_core/feedback_barrier.h): whether a draw that samples one of its colour render targets
+// ends the render pass now, when no guest fragment barrier did. The mode is read once per process and logged.
+bool ColorFeedbackEndsPass(const Scheduler& scheduler) {
+    namespace FB = VideoCommon::FeedbackBarrier;
+    static const FB::ColorMode mode = [] {
+        const auto m = static_cast<FB::ColorMode>(Core::Policy::Session().color_feedback);
+        LOG_INFO(Render_Vulkan, "[ColorFeedback] mode {}", FB::Name(m));
+        return m;
+    }();
+    return FB::EndsRenderPassForColor(mode, scheduler.ReadsLoadedColor());
+}
+
+// Counted (5.1): the render passes color_feedback ended, logged at powers of two from 1024.
+void EndPassForColorFeedback(Scheduler& scheduler) {
+    static std::atomic<u64> ended{};
+    const u64 total = ended.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (total >= 1024 && std::has_single_bit(total)) {
+        LOG_INFO(Render_Vulkan, "[ColorFeedback] render passes ended {} so far", total);
+    }
+    scheduler.RequestOutsideRenderPassOperationContext();
 }
 
 } // Anonymous namespace
@@ -2433,6 +2456,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         if (scheduler.HasFragmentBarrier() &&
             (scheduler.RenderPassHasStores() || texture_cache.SamplesRenderTarget(view_span))) {
             scheduler.RequestOutsideRenderPassOperationContext();
+        } else if (ColorFeedbackEndsPass(scheduler) && texture_cache.SamplesColorTarget(view_span)) {
+            EndPassForColorFeedback(scheduler);
         }
     } else {
         // The views outside the blocks and the blocks' lookups (compact_fill), plus every block's
@@ -2452,6 +2477,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             (scheduler.RenderPassHasStores() ||
              texture_cache.SamplesRenderTarget(fill_span, compact_view_ids, feedback_banks))) {
             scheduler.RequestOutsideRenderPassOperationContext();
+        } else if (ColorFeedbackEndsPass(scheduler) &&
+                   texture_cache.SamplesColorTarget(fill_span, compact_view_ids, feedback_banks)) {
+            EndPassForColorFeedback(scheduler);
         }
     }
     if (has_shader_stores) [[unlikely]] {
@@ -3435,6 +3463,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             if (scheduler.HasFragmentBarrier() &&
                 (scheduler.RenderPassHasStores() || texture_cache.SamplesRenderTarget(view_span))) {
                 scheduler.RequestOutsideRenderPassOperationContext();
+            } else if (ColorFeedbackEndsPass(scheduler) && texture_cache.SamplesColorTarget(view_span)) {
+                EndPassForColorFeedback(scheduler);
             }
         } else {
             // The views outside the blocks and the blocks' lookups (compact_fill), plus every block's
@@ -3454,6 +3484,9 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 (scheduler.RenderPassHasStores() ||
                  texture_cache.SamplesRenderTarget(fill_span, compact_view_ids, feedback_banks))) {
                 scheduler.RequestOutsideRenderPassOperationContext();
+            } else if (ColorFeedbackEndsPass(scheduler) &&
+                       texture_cache.SamplesColorTarget(fill_span, compact_view_ids, feedback_banks)) {
+                EndPassForColorFeedback(scheduler);
             }
         }
         if (has_shader_stores) [[unlikely]] {

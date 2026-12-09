@@ -265,6 +265,12 @@ public:
                                            std::span<const ImageViewId> more_ids = {},
                                            std::span<const FeedbackBank> banks = {});
 
+    /// As SamplesRenderTarget, for the colour render targets only (policy color_feedback, video_core/feedback_barrier.h:
+    /// a sampled depth target is CheckFeedbackLoop's).
+    [[nodiscard]] bool SamplesColorTarget(std::span<const ImageViewInOut> views,
+                                          std::span<const ImageViewId> more_ids = {},
+                                          std::span<const FeedbackBank> banks = {});
+
     /// True if [addr, addr + size) may hold an image ever marked GpuModified in this session (lock-free).
     [[nodiscard]] bool MayHaveGpuWrites(DAddr addr, size_t size) const noexcept {
         return gpu_written_pages.Any(addr, size, std::memory_order_acquire);
@@ -410,6 +416,10 @@ public:
     Common::SpinRecursiveMutex mutex;
 
 private:
+    /// SamplesRenderTarget (with_depth) and SamplesColorTarget.
+    [[nodiscard]] bool SamplesTarget(std::span<const ImageViewInOut> views, std::span<const ImageViewId> more_ids,
+                                     std::span<const FeedbackBank> banks, bool with_depth);
+
     /// Iterate over all page indices in a range
     template <typename Func>
     static void ForEachCPUPage(DAddr addr, size_t size, Func&& func) {

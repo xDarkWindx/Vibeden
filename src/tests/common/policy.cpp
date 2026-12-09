@@ -67,11 +67,17 @@ const std::string held_answer_mirror_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap of GPU-modified registered non-list "
     "pages; A/B against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_mirror_text;
-// feedback_barrier at its default (written) is the last on every line.
+// color_feedback at its default (written) is the last on every line.
+const std::string color_feedback_written_text =
+    "experimental: new default: a draw sampling one of its colour render targets ends the open render pass without a "
+    "guest fragment barrier; A/B against guest owed before main; boundary: process)";
+const std::string color_feedback_default = ", color_feedback=written (origin: default; " + color_feedback_written_text;
+// feedback_barrier at its default (written) comes before it.
 const std::string feedback_barrier_written_text =
     "experimental: new default: a draw sampling the bound depth image ends the render pass only when the pass wrote "
     "depth or stencil since it began; A/B against always owed before main; boundary: process)";
-const std::string feedback_barrier_default = ", feedback_barrier=written (origin: default; " + feedback_barrier_written_text;
+const std::string feedback_barrier_default =
+    ", feedback_barrier=written (origin: default; " + feedback_barrier_written_text + color_feedback_default;
 // inline_upload_defer at its default (caches) comes before it.
 const std::string inline_upload_defer_caches_text =
     "experimental: new default: non-quiet fallback inline uploads not uploaded in-place defer buffer and shader cache "
@@ -1178,7 +1184,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock and registered sele
     CHECK(static_cast<int>(P::HeldWriteAnswer::Lock) == 0);
     CHECK(static_cast<int>(P::HeldWriteAnswer::Mirror) == 1);
     CHECK(static_cast<int>(P::HeldWriteAnswer::Registered) == 2);
-    CHECK(P::kEntries.size() == 50);
+    CHECK(P::kEntries.size() == 51);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2229,7 +2235,7 @@ TEST_CASE("policy uniform_keep_reuse: pool by default (10.259), on, off, verify 
     CHECK(entry.default_mode == 3);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 24);
+    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 25);
 }
 
 TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify selectable, said in the effective line; no "
@@ -2302,7 +2308,7 @@ TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify sele
     CHECK(static_cast<int>(P::ExactQueryFlush::Off) == 0);
     CHECK(static_cast<int>(P::ExactQueryFlush::On) == 1);
     CHECK(static_cast<int>(P::ExactQueryFlush::Verify) == 2);
-    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 23);
+    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 24);
 }
 
 TEST_CASE("policy payload_query_on_engine: fence by default (10.259), off, on (10.125) and verify (10.133) "
@@ -2394,7 +2400,7 @@ TEST_CASE("policy payload_query_on_engine: fence by default (10.259), off, on (1
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::On) == 1);
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::Verify) == 2);
     CHECK(static_cast<int>(P::PayloadQueryOnEngine::Fence) == 3);
-    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 22);
+    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 23);
 }
 
 TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectable, said in the effective line; no alias",
@@ -2461,7 +2467,7 @@ TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectab
     CHECK(static_cast<int>(P::ListCutRenderWait::All) == 0);
     CHECK(static_cast<int>(P::ListCutRenderWait::Mark) == 1);
     CHECK(static_cast<int>(P::ListCutRenderWait::Verify) == 2);
-    CHECK(P::IndexOf("list_cut_render_wait") == P::kEntries.size() - 21);
+    CHECK(P::IndexOf("list_cut_render_wait") == P::kEntries.size() - 22);
 }
 
 TEST_CASE("policy list_cut_target: sync by default, writer and verify selectable, said in the effective line; no alias",
@@ -2532,7 +2538,7 @@ TEST_CASE("policy list_cut_target: sync by default, writer and verify selectable
     CHECK(static_cast<int>(P::ListCutTarget::Sync) == 0);
     CHECK(static_cast<int>(P::ListCutTarget::Writer) == 1);
     CHECK(static_cast<int>(P::ListCutTarget::Verify) == 2);
-    CHECK(P::IndexOf("list_cut_target") == P::kEntries.size() - 20);
+    CHECK(P::IndexOf("list_cut_target") == P::kEntries.size() - 21);
 }
 
 TEST_CASE("policy posted_blit: on by default (10.163 item 5), off, verify, proven-verify and proven selectable, "
@@ -2627,7 +2633,7 @@ TEST_CASE("policy posted_blit: on by default (10.163 item 5), off, verify, prove
     CHECK(static_cast<int>(P::PostedBlit::Verify) == 2);
     CHECK(static_cast<int>(P::PostedBlit::ProvenVerify) == 3);
     CHECK(static_cast<int>(P::PostedBlit::Proven) == 4);
-    CHECK(P::IndexOf("posted_blit") == P::kEntries.size() - 19);
+    CHECK(P::IndexOf("posted_blit") == P::kEntries.size() - 20);
 }
 
 TEST_CASE("policy wfi_guest_sync: carry by default (10.163 item 5), refuse and verify selectable, said in the effective "
@@ -2701,7 +2707,7 @@ TEST_CASE("policy wfi_guest_sync: carry by default (10.163 item 5), refuse and v
     CHECK(static_cast<int>(P::WfiGuestSync::Refuse) == 0);
     CHECK(static_cast<int>(P::WfiGuestSync::Carry) == 1);
     CHECK(static_cast<int>(P::WfiGuestSync::Verify) == 2);
-    CHECK(P::IndexOf("wfi_guest_sync") == P::kEntries.size() - 18);
+    CHECK(P::IndexOf("wfi_guest_sync") == P::kEntries.size() - 19);
 }
 
 TEST_CASE("policy coalesced_signal_wait: none by default (10.259), catchup selectable, said in the effective line; no alias",
@@ -2782,7 +2788,7 @@ TEST_CASE("policy coalesced_signal_wait: none by default (10.259), catchup selec
     // The projection takes the mode's index (video_core/render_view.h CoalescedSignalWaitMode has the same values).
     CHECK(static_cast<int>(P::CoalescedSignalWait::Catchup) == 0);
     CHECK(static_cast<int>(P::CoalescedSignalWait::None) == 1);
-    CHECK(P::IndexOf("coalesced_signal_wait") == P::kEntries.size() - 17);
+    CHECK(P::IndexOf("coalesced_signal_wait") == P::kEntries.size() - 18);
 }
 
 TEST_CASE("policy posted_buffer_ops: on by default, off and staged selectable, said in the effective line; no alias",
@@ -2861,7 +2867,7 @@ TEST_CASE("policy posted_buffer_ops: on by default, off and staged selectable, s
     CHECK(static_cast<int>(P::PostedBufferOps::Off) == 0);
     CHECK(static_cast<int>(P::PostedBufferOps::Staged) == 1);
     CHECK(static_cast<int>(P::PostedBufferOps::On) == 2);
-    CHECK(P::IndexOf("posted_buffer_ops") == P::kEntries.size() - 16);
+    CHECK(P::IndexOf("posted_buffer_ops") == P::kEntries.size() - 17);
 }
 
 TEST_CASE("policy cpu_write_texture_notice: map by default, locked and verify selectable, said in the effective line; no "
@@ -2935,7 +2941,7 @@ TEST_CASE("policy cpu_write_texture_notice: map by default, locked and verify se
     CHECK(static_cast<int>(P::CpuWriteTextureNotice::Locked) == 0);
     CHECK(static_cast<int>(P::CpuWriteTextureNotice::Map) == 1);
     CHECK(static_cast<int>(P::CpuWriteTextureNotice::Verify) == 2);
-    CHECK(P::IndexOf("cpu_write_texture_notice") == P::kEntries.size() - 15);
+    CHECK(P::IndexOf("cpu_write_texture_notice") == P::kEntries.size() - 16);
 }
 
 TEST_CASE("policy compute_sides: joint by default, split selectable, said in the effective line; no alias", "[policy-pure]") {
@@ -2993,7 +2999,7 @@ TEST_CASE("policy compute_sides: joint by default, split selectable, said in the
     // The projection takes the mode's index (video_core/render_view.h ComputeSidesMode has the same values).
     CHECK(static_cast<int>(P::ComputeSides::Joint) == 0);
     CHECK(static_cast<int>(P::ComputeSides::Split) == 1);
-    CHECK(P::IndexOf("compute_sides") == P::kEntries.size() - 14);
+    CHECK(P::IndexOf("compute_sides") == P::kEntries.size() - 15);
 }
 
 TEST_CASE("policy posted_fence: on by default, off and post selectable, said in the effective line; no alias", "[policy-pure]") {
@@ -3056,7 +3062,7 @@ TEST_CASE("policy posted_fence: on by default, off and post selectable, said in 
     CHECK(static_cast<int>(P::PostedFence::Off) == 0);
     CHECK(static_cast<int>(P::PostedFence::On) == 1);
     CHECK(static_cast<int>(P::PostedFence::Post) == 2);
-    CHECK(P::IndexOf("posted_fence") == P::kEntries.size() - 13);
+    CHECK(P::IndexOf("posted_fence") == P::kEntries.size() - 14);
 }
 
 TEST_CASE("policy handle_table_read: staged by default (10.259), lend selectable and the retired verify mode is "
@@ -3103,7 +3109,7 @@ TEST_CASE("policy handle_table_read: staged by default (10.259), lend selectable
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::HandleTableRead::Lend) == 0);
     CHECK(static_cast<int>(P::HandleTableRead::Staged) == 1);
-    CHECK(P::IndexOf("handle_table_read") == P::kEntries.size() - 12);
+    CHECK(P::IndexOf("handle_table_read") == P::kEntries.size() - 13);
 }
 
 TEST_CASE("policy uniform_keep_index: sweep by default, page and verify selectable, said in the effective line; no alias",
@@ -3175,7 +3181,7 @@ TEST_CASE("policy uniform_keep_index: sweep by default, page and verify selectab
     CHECK(static_cast<int>(P::UniformKeepIndex::Sweep) == 0);
     CHECK(static_cast<int>(P::UniformKeepIndex::Page) == 1);
     CHECK(static_cast<int>(P::UniformKeepIndex::Verify) == 2);
-    CHECK(P::IndexOf("uniform_keep_index") == P::kEntries.size() - 11);
+    CHECK(P::IndexOf("uniform_keep_index") == P::kEntries.size() - 12);
 }
 
 TEST_CASE("policy render_marks: sticky by default, ledger and verify selectable, said in the effective line; no alias",
@@ -3246,7 +3252,7 @@ TEST_CASE("policy render_marks: sticky by default, ledger and verify selectable,
     CHECK(static_cast<int>(P::RenderMarks::Sticky) == 0);
     CHECK(static_cast<int>(P::RenderMarks::Ledger) == 1);
     CHECK(static_cast<int>(P::RenderMarks::Verify) == 2);
-    CHECK(P::IndexOf("render_marks") == P::kEntries.size() - 10);
+    CHECK(P::IndexOf("render_marks") == P::kEntries.size() - 11);
 }
 
 TEST_CASE("policy read_landing: batch by default (10.171 item 2), entry selectable, said in the effective line; no alias",
@@ -3294,7 +3300,7 @@ TEST_CASE("policy read_landing: batch by default (10.171 item 2), entry selectab
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::ReadLanding::Entry) == 0);
     CHECK(static_cast<int>(P::ReadLanding::Batch) == 1);
-    CHECK(P::IndexOf("read_landing") == P::kEntries.size() - 9);
+    CHECK(P::IndexOf("read_landing") == P::kEntries.size() - 10);
 }
 
 TEST_CASE("policy posted_dispatch: off by default, on selectable, said in the effective line; no verify, no alias",
@@ -3353,7 +3359,7 @@ TEST_CASE("policy posted_dispatch: off by default, on selectable, said in the ef
     // The projection takes the mode's index (video_core/render_view.h PostedDispatchMode has the same values).
     CHECK(static_cast<int>(P::PostedDispatch::Off) == 0);
     CHECK(static_cast<int>(P::PostedDispatch::On) == 1);
-    CHECK(P::IndexOf("posted_dispatch") == P::kEntries.size() - 8);
+    CHECK(P::IndexOf("posted_dispatch") == P::kEntries.size() - 9);
 }
 
 TEST_CASE("policy download_lots: direct by default, positional selectable, said in the effective line; no verify, no alias",
@@ -3405,7 +3411,7 @@ TEST_CASE("policy download_lots: direct by default, positional selectable, said 
     // The projection takes the mode's index (video_core/buffer_cache/download_lots.h Mode has the same values).
     CHECK(static_cast<int>(P::DownloadLots::Direct) == 0);
     CHECK(static_cast<int>(P::DownloadLots::Positional) == 1);
-    CHECK(P::IndexOf("download_lots") == P::kEntries.size() - 7);
+    CHECK(P::IndexOf("download_lots") == P::kEntries.size() - 8);
 }
 
 TEST_CASE("policy submit_in_packet: off by default, on selectable, said in the effective line; no verify, no alias",
@@ -3457,7 +3463,7 @@ TEST_CASE("policy submit_in_packet: off by default, on selectable, said in the e
     // The projection takes the mode's index (video_core/submit_in_packet.h Mode has the same values).
     CHECK(static_cast<int>(P::SubmitInPacket::Off) == 0);
     CHECK(static_cast<int>(P::SubmitInPacket::On) == 1);
-    CHECK(P::IndexOf("submit_in_packet") == P::kEntries.size() - 6);
+    CHECK(P::IndexOf("submit_in_packet") == P::kEntries.size() - 7);
 }
 
 TEST_CASE("policy guest_read_protection: owner by default, blanket and verify selectable, said in the effective line; no "
@@ -3523,7 +3529,7 @@ TEST_CASE("policy guest_read_protection: owner by default, blanket and verify se
     CHECK(static_cast<int>(P::GuestReadProtection::Blanket) == 0);
     CHECK(static_cast<int>(P::GuestReadProtection::Owner) == 1);
     CHECK(static_cast<int>(P::GuestReadProtection::Verify) == 2);
-    CHECK(P::IndexOf("guest_read_protection") == P::kEntries.size() - 5);
+    CHECK(P::IndexOf("guest_read_protection") == P::kEntries.size() - 6);
 }
 
 TEST_CASE("policy cpu_write_buffer_notice: self by default, locked and verify selectable, said in the effective line; "
@@ -3596,7 +3602,7 @@ TEST_CASE("policy cpu_write_buffer_notice: self by default, locked and verify se
     CHECK(static_cast<int>(P::CpuWriteBufferNotice::Locked) == 0);
     CHECK(static_cast<int>(P::CpuWriteBufferNotice::Verify) == 1);
     CHECK(static_cast<int>(P::CpuWriteBufferNotice::Self) == 2);
-    CHECK(P::IndexOf("cpu_write_buffer_notice") == P::kEntries.size() - 4);
+    CHECK(P::IndexOf("cpu_write_buffer_notice") == P::kEntries.size() - 5);
 }
 
 TEST_CASE("policy query_copy_wait: auto by default, wait and last selectable, said in the effective line; no alias",
@@ -3654,7 +3660,7 @@ TEST_CASE("policy query_copy_wait: auto by default, wait and last selectable, sa
     CHECK(static_cast<int>(P::QueryCopyWait::Auto) == 0);
     CHECK(static_cast<int>(P::QueryCopyWait::Wait) == 1);
     CHECK(static_cast<int>(P::QueryCopyWait::Last) == 2);
-    CHECK(P::IndexOf("query_copy_wait") == P::kEntries.size() - 3);
+    CHECK(P::IndexOf("query_copy_wait") == P::kEntries.size() - 4);
 }
 
 TEST_CASE("policy inline_upload_defer: caches by default, immediate and all selectable, EDEN_INLINE_DEFER alias",
@@ -3762,7 +3768,7 @@ TEST_CASE("policy inline_upload_defer: caches by default, immediate and all sele
     CHECK(static_cast<int>(P::InlineUploadDefer::Immediate) == 0);
     CHECK(static_cast<int>(P::InlineUploadDefer::Caches) == 1);
     CHECK(static_cast<int>(P::InlineUploadDefer::All) == 2);
-    CHECK(P::IndexOf("inline_upload_defer") == P::kEntries.size() - 2);
+    CHECK(P::IndexOf("inline_upload_defer") == P::kEntries.size() - 3);
 }
 
 TEST_CASE("policy feedback_barrier: written by default, always selectable, said in the effective line; no alias",
@@ -3779,7 +3785,7 @@ TEST_CASE("policy feedback_barrier: written by default, always selectable, said 
         CHECK(P::Sel(s.resolution, "feedback_barrier").mode == 0);
         CHECK(s.inline_upload_defer == Resolve().inline_upload_defer); // it moves no other policy
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", feedback_barrier=always (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", feedback_barrier=always (origin: EDEN_POLICY; compat; boundary: process)" + color_feedback_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "feedback_barrier=written"}});
@@ -3787,7 +3793,7 @@ TEST_CASE("policy feedback_barrier: written by default, always selectable, said 
         CHECK(s.resolution.problems.empty());
         CHECK(P::Sel(s.resolution, "feedback_barrier").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", feedback_barrier=written (origin: EDEN_POLICY; " + feedback_barrier_written_text));
+            ", feedback_barrier=written (origin: EDEN_POLICY; " + feedback_barrier_written_text + color_feedback_default));
     }
     for (const char* raw : {"feedback_barrier=Written", "feedback_barrier=1", "feedback_barrier=", "feedback_barrier=off",
                             "feedback_barrier=always,feedback_barrier=written"}) {
@@ -3809,5 +3815,57 @@ TEST_CASE("policy feedback_barrier: written by default, always selectable, said 
     CHECK(entry.parse_alias == nullptr);
     CHECK(static_cast<int>(P::FeedbackBarrier::Always) == 0);
     CHECK(static_cast<int>(P::FeedbackBarrier::Written) == 1);
-    CHECK(P::IndexOf("feedback_barrier") == P::kEntries.size() - 1);
+    CHECK(P::IndexOf("feedback_barrier") == P::kEntries.size() - 2);
+}
+
+TEST_CASE("policy color_feedback: written by default, guest selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK(Resolve().color_feedback == P::ColorFeedback::Written);
+    CHECK(P::Sel(Resolve().resolution, "color_feedback").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "color_feedback").mode == 1);
+    CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(color_feedback_default));
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "color_feedback=guest"}});
+        CHECK(s.color_feedback == P::ColorFeedback::Guest);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "color_feedback").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "color_feedback").mode == 0);
+        CHECK(s.feedback_barrier == Resolve().feedback_barrier); // it moves no other policy
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", color_feedback=guest (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "color_feedback=written"}});
+        CHECK(s.color_feedback == P::ColorFeedback::Written);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "color_feedback").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", color_feedback=written (origin: EDEN_POLICY; " + color_feedback_written_text));
+    }
+    {
+        // feedback_barrier moves no colour mode either.
+        const auto s = Resolve({{"EDEN_POLICY", "feedback_barrier=always"}});
+        CHECK(s.color_feedback == P::ColorFeedback::Written);
+    }
+    for (const char* raw : {"color_feedback=Written", "color_feedback=1", "color_feedback=", "color_feedback=off",
+                            "color_feedback=guest,color_feedback=written"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.color_feedback == P::ColorFeedback::Written);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("color_feedback")];
+    CHECK(entry.name == "color_feedback");
+    REQUIRE(entry.modes.size() == 2);
+    CHECK(entry.modes[0].name == "guest");
+    CHECK(entry.modes[0].classification == "compat");
+    CHECK(entry.modes[1].name == "written");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.default_mode == 1);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    CHECK(static_cast<int>(P::ColorFeedback::Guest) == 0);
+    CHECK(static_cast<int>(P::ColorFeedback::Written) == 1);
+    CHECK(P::IndexOf("color_feedback") == P::kEntries.size() - 1);
 }
