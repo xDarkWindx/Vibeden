@@ -588,6 +588,11 @@ private:
     /// after the aliases are registered and before the copies run.
     [[nodiscard]] bool JoinHasWholeAliasCopy(const Image& new_image) const;
 
+    /// Whether the non-alias GPU-modified overlap copies in join_copies_to_do together overwrite
+    /// every subresource slice of new_image (e.g. a layered shadow map or colour array assembled
+    /// from per-layer render targets), making an initial guest upload redundant.
+    [[nodiscard]] bool JoinHasWholeOverlapCopy(const Image& new_image) const;
+
     /// D1 (docs/ocarina-walk-design.md 9.2), statistics only: why the new image of a join was uploaded or not (P-2a:
     /// the covering clear, or a whole alias copy) and whether an alias copy writes it whole. JoinImages calls it with
     /// the statistics on, for 1 MiB or more of guest bytes.
@@ -883,6 +888,8 @@ private:
     u64 minimum_memory;
     u64 expected_memory;
     u64 critical_memory;
+    bool native_thresholds_applied = false;
+    u64 budget_check_frames = 0;
     size_t gpu_unswizzle_maxsize = 0;
     size_t swizzle_chunk_size = 0;
     u32 swizzle_slices_per_batch = 0;

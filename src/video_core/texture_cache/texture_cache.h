@@ -702,6 +702,34 @@ void TextureCache<P>::TickFrame() {
         }
         total_used_memory = used;
     }
+    if constexpr (HAS_DEVICE_MEMORY_INFO && requires { runtime.GetDeviceMemoryBudget(); }) {
+        // Switch 2 native-tiling titles stream far larger working sets (5-9 GiB) than the legacy
+        // 4-6 GiB defaults: follow the Vulkan driver's live heap budget (re-checked every 30
+        // frames, staying a safe margin below budget) so large GPUs do not thrash in critical GC
+        // while smaller GPUs still collect before spilling (ported from zortos293/lichii).
+        if (gpu_memory != nullptr && gpu_memory->UsesNativeTiling() &&
+            (!native_thresholds_applied || budget_check_frames % 30 == 0)) {
+            const u64 budget = runtime.GetDeviceMemoryBudget();
+            if (budget > 2_GiB) {
+                const u64 critical_margin = (std::min)(budget / 6, u64{2_GiB});
+                const u64 expected_margin = (std::min)(budget / 8, u64{1_GiB});
+                critical_memory = budget - (std::min)(critical_margin, budget / 2);
+                expected_memory =
+                    critical_memory - (std::min)(expected_margin, critical_memory / 2);
+                minimum_memory = (expected_memory * 3) / 4;
+                if (!native_thresholds_applied) {
+                    native_thresholds_applied = true;
+                    LOG_INFO(HW_GPU,
+                             "Native tiling texture cache thresholds: expected={} MiB "
+                             "critical={} MiB (driver budget={} MiB)",
+                             expected_memory >> 20, critical_memory >> 20, budget >> 20);
+                }
+            }
+        }
+        if (native_thresholds_applied) {
+            ++budget_check_frames;
+        }
+    }
     if (BackStats::Enabled()) {
         // Statistics (P8, metric 7): the memory the collector decides on, as it sees it this frame.
         BackStats::shared.image_memory_used.store(total_used_memory, std::memory_order_relaxed);
@@ -3580,8 +3608,11 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     // reads it. The covering clear keeps priority. Not when the upload is deferred (an asynchronous decode lands after
     // the copies and overwrites them).
     const bool whole_alias_copy = JoinHasWholeAliasCopy(new_image);
+    const bool whole_overlap_copy =
+        !whole_alias_copy && (!can_rescale || new_image.info.resources.levels == 1) &&
+        new_info.num_samples == 1 && JoinHasWholeOverlapCopy(new_image);
     const AliasCover::Upload upload =
-        AliasCover::DecideUpload(created_by_covering_clear, whole_alias_copy,
+        AliasCover::DecideUpload(created_by_covering_clear, whole_alias_copy || whole_overlap_copy,
                                  True(new_image.flags & ImageFlagBits::AsynchronousDecode));
     if (upload != AliasCover::Upload::Guest) {
         // A render target created for a clear that writes every byte of it, with no overlap or alias to receive
@@ -5563,6 +5594,43 @@ bool TextureCache<P>::JoinHasWholeAliasCopy(const Image& new_image) const {
         });
     }
     return AliasCover::AnyWritesWholeImage(aliases, target_facts, levels, info.resources.layers);
+}
+
+template <class P>
+bool TextureCache<P>::JoinHasWholeOverlapCopy(const Image& new_image) const {
+    const size_t slice_count = WholeImageSliceCount(new_image.info);
+    if (slice_count == 0) {
+        return false;
+    }
+    bool any_gpu_overlap = false;
+    for (const JoinCopy& copy : join_copies_to_do) {
+        if (!copy.is_alias && True(slot_images[copy.id].flags & ImageFlagBits::GpuModified) &&
+            slot_images[copy.id].info.num_samples == 1) {
+            any_gpu_overlap = true;
+            break;
+        }
+    }
+    if (!any_gpu_overlap) {
+        return false;
+    }
+    boost::container::small_vector<u8, 64> written(slice_count, u8{0});
+    for (const JoinCopy& copy : join_copies_to_do) {
+        if (copy.is_alias) {
+            continue;
+        }
+        const Image& overlap = slot_images[copy.id];
+        if (False(overlap.flags & ImageFlagBits::GpuModified) || overlap.info.num_samples != 1) {
+            continue;
+        }
+        const auto base = new_image.TryFindBase(overlap.gpu_addr);
+        if (!base) {
+            continue;
+        }
+        MarkSubresourcesWrittenWhole(
+            new_image, overlap, MakeShrinkImageCopies(new_image.info, overlap.info, *base, 1, 0),
+            written);
+    }
+    return std::ranges::all_of(written, [](u8 whole) { return whole != 0; });
 }
 
 template <class P>

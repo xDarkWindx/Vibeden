@@ -1437,6 +1437,87 @@ boost::container::small_vector<BufferImageCopy, 16> MakeHostLayerUploadCopies(
     return copies;
 }
 
+size_t WholeImageSliceCount(const ImageInfo& info) noexcept {
+    if (info.type == ImageType::e2D) {
+        return static_cast<size_t>(info.resources.levels) *
+               static_cast<size_t>(info.resources.layers);
+    }
+    if (info.type == ImageType::e3D && info.resources.layers == 1) {
+        size_t slices = 0;
+        for (s32 level = 0; level < info.resources.levels; ++level) {
+            slices += MipSize(info.size, static_cast<u32>(level)).depth;
+        }
+        return slices;
+    }
+    return 0;
+}
+
+void MarkSubresourcesWrittenWhole(const ImageBase& dst, const ImageBase& src,
+                                  std::span<const ImageCopy> copies, std::span<u8> written) {
+    constexpr ImageFlagBits excluded = ImageFlagBits::Rescaled | ImageFlagBits::Sparse;
+    const bool both_2d = dst.info.type == ImageType::e2D && src.info.type == ImageType::e2D;
+    const bool both_3d = dst.info.type == ImageType::e3D && src.info.type == ImageType::e3D &&
+                         dst.info.resources.layers == 1;
+    if ((!both_2d && !both_3d) || src.info.format != dst.info.format ||
+        dst.host_level_offset != 0 || src.host_level_offset != 0 ||
+        True((src.flags | dst.flags) & excluded)) {
+        return;
+    }
+    // Block-compressed extents can copy in blocks vs texels across backends; keep plain texel formats.
+    if (DefaultBlockWidth(dst.info.format) != 1 || DefaultBlockHeight(dst.info.format) != 1) {
+        return;
+    }
+    if (both_3d) {
+        for (const ImageCopy& copy : copies) {
+            const s32 level = copy.dst_subresource.base_level;
+            if (level < 0 || level >= dst.info.resources.levels) {
+                continue;
+            }
+            const Extent3D size = MipSize(dst.info.size, static_cast<u32>(level));
+            if (copy.dst_offset.x != 0 || copy.dst_offset.y != 0 || copy.extent.width < size.width ||
+                copy.extent.height < size.height) {
+                continue;
+            }
+            size_t level_base = 0;
+            for (s32 prev = 0; prev < level; ++prev) {
+                level_base += MipSize(dst.info.size, static_cast<u32>(prev)).depth;
+            }
+            const s32 first = (std::max)(copy.dst_offset.z, 0);
+            const s32 last = (std::min)(copy.dst_offset.z + static_cast<s32>(copy.extent.depth),
+                                        static_cast<s32>(size.depth));
+            for (s32 z = first; z < last; ++z) {
+                const size_t idx = level_base + static_cast<size_t>(z);
+                if (idx < written.size()) {
+                    written[idx] = 1;
+                }
+            }
+        }
+        return;
+    }
+    const s32 layers = dst.info.resources.layers;
+    for (const ImageCopy& copy : copies) {
+        const s32 level = copy.dst_subresource.base_level;
+        if (level < 0 || level >= dst.info.resources.levels) {
+            continue;
+        }
+        const Extent3D size = MipSize(dst.info.size, static_cast<u32>(level));
+        if (copy.dst_offset != Offset3D{} || copy.extent.width < size.width ||
+            copy.extent.height < size.height) {
+            continue;
+        }
+        const s32 first = (std::max)(copy.dst_subresource.base_layer, 0);
+        const s32 last =
+            (std::min)(copy.dst_subresource.base_layer + copy.dst_subresource.num_layers, layers);
+        for (s32 layer = first; layer < last; ++layer) {
+            const size_t idx = static_cast<size_t>(level) * static_cast<size_t>(layers) +
+                               static_cast<size_t>(layer);
+            if (idx < written.size()) {
+                written[idx] = 1;
+            }
+        }
+    }
+}
+
 static_assert(CalculateLevelSize(LevelInfo{{1920, 1080, 1}, {0, 2, 0}, {1, 1}, 2, 0, 1}, 0) ==
               0x7f8000);
 static_assert(CalculateLevelSize(LevelInfo{{32, 32, 1}, {0, 0, 4}, {1, 1}, 4, 0, 1}, 0) == 0x40000);

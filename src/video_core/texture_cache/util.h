@@ -143,4 +143,12 @@ void DeduceBlitImages(ImageInfo& dst_info, ImageInfo& src_info, const ImageBase*
 [[nodiscard]] boost::container::small_vector<BufferImageCopy, 16> MakeHostLayerUploadCopies(
     const ImageInfo& layer_info, u32 first_level = 0);
 
+/// Number of level/layer (2D) or level/depth-slice (3D) entries MarkSubresourcesWrittenWhole tracks.
+[[nodiscard]] size_t WholeImageSliceCount(const ImageInfo& info) noexcept;
+
+/// Marks each slice in `written` (size WholeImageSliceCount(dst.info)) that `copies` from `src`
+/// overwrite whole.
+void MarkSubresourcesWrittenWhole(const ImageBase& dst, const ImageBase& src,
+                                  std::span<const ImageCopy> copies, std::span<u8> written);
+
 } // namespace VideoCommon
