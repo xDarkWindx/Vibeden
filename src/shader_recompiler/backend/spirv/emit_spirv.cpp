@@ -428,6 +428,9 @@ void SetupCapabilities(const Profile& profile, const Info& info, EmitContext& ct
     if (info.uses_sampled_1d) {
         ctx.AddCapability(spv::Capability::Sampled1D);
     }
+    if ((info.bindless_heap_types_mask & (1U << static_cast<u32>(TextureType::ColorArrayCube))) != 0) {
+        ctx.AddCapability(spv::Capability::SampledCubeArray);
+    }
     if (info.uses_image_1d) {
         ctx.AddCapability(spv::Capability::Image1D);
     }
@@ -478,6 +481,15 @@ void SetupCapabilities(const Profile& profile, const Info& info, EmitContext& ct
         ctx.AddCapability(spv::Capability::GroupNonUniformShuffle);
     }
     if (info.uses_int64_bit_atomics && profile.support_int64_atomics) {
+        ctx.AddCapability(spv::Capability::Int64Atomics);
+    }
+    if (info.uses_atomic_image_u64) {
+        if (!profile.support_image_int64_atomics) {
+            throw NotImplementedException(
+                "64-bit image atomics require VK_EXT_shader_image_atomic_int64");
+        }
+        ctx.AddExtension("SPV_EXT_shader_image_int64");
+        ctx.AddCapability(spv::Capability::Int64ImageEXT);
         ctx.AddCapability(spv::Capability::Int64Atomics);
     }
     if (info.uses_typeless_image_reads && profile.support_typeless_image_loads) {

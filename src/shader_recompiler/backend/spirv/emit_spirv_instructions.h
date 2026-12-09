@@ -59,6 +59,7 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Inst* inst, IR::Attribute attr, Id ver
 Id EmitGetAttributeU32(EmitContext& ctx, IR::Attribute attr, Id vertex);
 void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, Id value, Id vertex);
 Id EmitIsbeRead(EmitContext& ctx, const IR::Value& address);
+Id EmitIsbeReadOutput(EmitContext& ctx, const IR::Value& address);
 void EmitIsbeWriteAttribute(EmitContext& ctx, const IR::Value& address, Id value);
 void EmitIsbeWriteMapU8(EmitContext& ctx, const IR::Value& address, Id value);
 void EmitIsbeWriteMapU32(EmitContext& ctx, const IR::Value& address, Id value);
@@ -373,6 +374,8 @@ Id EmitStorageAtomicXor32(EmitContext& ctx, const IR::Value& binding, const IR::
                           Id value);
 Id EmitStorageAtomicExchange32(EmitContext& ctx, const IR::Value& binding, const IR::Value& offset,
                                Id value);
+Id EmitStorageAtomicCompareExchange32(EmitContext& ctx, const IR::Value& binding,
+                                      const IR::Value& offset, Id compare, Id value);
 Id EmitStorageAtomicIAdd64(EmitContext& ctx, const IR::Value& binding, const IR::Value& offset,
                            Id value);
 Id EmitStorageAtomicSMin64(EmitContext& ctx, const IR::Value& binding, const IR::Value& offset,
@@ -434,6 +437,7 @@ Id EmitGlobalAtomicAnd32(EmitContext& ctx, Id address, Id value);
 Id EmitGlobalAtomicOr32(EmitContext& ctx, Id address, Id value);
 Id EmitGlobalAtomicXor32(EmitContext& ctx, Id address, Id value);
 Id EmitGlobalAtomicExchange32(EmitContext& ctx, Id address, Id value);
+Id EmitGlobalAtomicCompareExchange32(EmitContext& ctx, Id address, Id compare, Id value);
 Id EmitGlobalAtomicIAdd64(EmitContext& ctx);
 Id EmitGlobalAtomicSMin64(EmitContext& ctx);
 Id EmitGlobalAtomicUMin64(EmitContext& ctx);
@@ -521,16 +525,25 @@ Id EmitConvertU8U32(EmitContext& ctx, Id value);
 Id EmitConvertU32U8(EmitContext& ctx, Id value);
 Id EmitConvertS32S8(EmitContext& ctx, Id value);
 Id EmitConvertS32S16(EmitContext& ctx, Id value);
-Id EmitBindlessImageSampleImplicitLod(EmitContext&);
-Id EmitBindlessImageSampleExplicitLod(EmitContext&);
-Id EmitBindlessImageSampleDrefImplicitLod(EmitContext&);
-Id EmitBindlessImageSampleDrefExplicitLod(EmitContext&);
-Id EmitBindlessImageGather(EmitContext&);
-Id EmitBindlessImageGatherDref(EmitContext&);
-Id EmitBindlessImageFetch(EmitContext&);
-Id EmitBindlessImageQueryDimensions(EmitContext&);
-Id EmitBindlessImageQueryLod(EmitContext&);
-Id EmitBindlessImageGradient(EmitContext&);
+Id EmitBindlessImageSampleImplicitLod(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                                      Id bias_lc, const IR::Value& offset);
+Id EmitBindlessImageSampleExplicitLod(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                                      Id lod, const IR::Value& offset);
+Id EmitBindlessImageSampleDrefImplicitLod(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                                          Id dref, Id bias_lc, const IR::Value& offset);
+Id EmitBindlessImageSampleDrefExplicitLod(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                                          Id dref, Id lod, const IR::Value& offset);
+Id EmitBindlessImageGather(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                           const IR::Value& offset, const IR::Value& offset2);
+Id EmitBindlessImageGatherDref(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                               const IR::Value& offset, const IR::Value& offset2, Id dref);
+Id EmitBindlessImageFetch(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords, Id offset,
+                          Id lod, Id ms);
+Id EmitBindlessImageQueryDimensions(EmitContext& ctx, IR::Inst* inst, Id handle, Id lod,
+                                    const IR::Value& skip_mips_val);
+Id EmitBindlessImageQueryLod(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords);
+Id EmitBindlessImageGradient(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords, Id derivatives,
+                             const IR::Value& offset, Id lod_clamp);
 Id EmitBindlessImageRead(EmitContext&);
 Id EmitBindlessImageWrite(EmitContext&);
 Id EmitBoundImageSampleImplicitLod(EmitContext&);
@@ -611,6 +624,42 @@ Id EmitImageAtomicOr32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index,
 Id EmitImageAtomicXor32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
                         Id value);
 Id EmitImageAtomicExchange32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                             Id value);
+Id EmitBindlessImageAtomicIAdd64(EmitContext&);
+Id EmitBindlessImageAtomicSMin64(EmitContext&);
+Id EmitBindlessImageAtomicUMin64(EmitContext&);
+Id EmitBindlessImageAtomicSMax64(EmitContext&);
+Id EmitBindlessImageAtomicUMax64(EmitContext&);
+Id EmitBindlessImageAtomicAnd64(EmitContext&);
+Id EmitBindlessImageAtomicOr64(EmitContext&);
+Id EmitBindlessImageAtomicXor64(EmitContext&);
+Id EmitBindlessImageAtomicExchange64(EmitContext&);
+Id EmitBoundImageAtomicIAdd64(EmitContext&);
+Id EmitBoundImageAtomicSMin64(EmitContext&);
+Id EmitBoundImageAtomicUMin64(EmitContext&);
+Id EmitBoundImageAtomicSMax64(EmitContext&);
+Id EmitBoundImageAtomicUMax64(EmitContext&);
+Id EmitBoundImageAtomicAnd64(EmitContext&);
+Id EmitBoundImageAtomicOr64(EmitContext&);
+Id EmitBoundImageAtomicXor64(EmitContext&);
+Id EmitBoundImageAtomicExchange64(EmitContext&);
+Id EmitImageAtomicIAdd64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value);
+Id EmitImageAtomicSMin64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value);
+Id EmitImageAtomicUMin64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value);
+Id EmitImageAtomicSMax64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value);
+Id EmitImageAtomicUMax64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value);
+Id EmitImageAtomicAnd64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                        Id value);
+Id EmitImageAtomicOr64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                       Id value);
+Id EmitImageAtomicXor64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                        Id value);
+Id EmitImageAtomicExchange64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
                              Id value);
 Id EmitLaneId(EmitContext& ctx);
 Id EmitVoteAll(EmitContext& ctx, Id pred);

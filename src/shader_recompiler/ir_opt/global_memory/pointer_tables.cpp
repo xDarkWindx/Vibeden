@@ -172,16 +172,11 @@ OffsetForm DynamicArrayForm(const IR::Value& offset) {
     }
     return form;
 }
-} // Anonymous namespace
 
-/// Inventory 7.9.46 point 2, ported from zortos293/lichii 87d84d5 (CollectPointerSlots): the slots a constant buffer
-/// read at a computed offset can take, following phis and selects of the offset. An immediate leaf is one slot when it
-/// can be a pointer word (ours: below MAX_CONST_BUFFER_SIZE too); an array of immediate base declares its ARRAY_SLOTS
-/// slots that fit in a constant buffer and is recorded in `declared`; a base that is a phi or select of immediates
-/// records its pointer-slot leaves in `declared` (7.9.48 point 2; `indirect` says how they are read). A leaf of another
-/// form adds nothing.
-void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<StorageBufferAddr, 16>& slots,
-                         std::unordered_set<const IR::Inst*>& visited, DynamicLeaf& declared, u32 indirect) {
+void CollectPointerSlotsImpl(u32 index, const IR::Value& offset, u64 add_offset,
+                             small_vector<StorageBufferAddr, 16>& slots,
+                             std::unordered_set<const IR::Inst*>& visited, DynamicLeaf& declared,
+                             u32 indirect) {
     const auto add = [&](u64 slot) {
         const StorageBufferAddr pointer{.index = index, .offset = static_cast<u32>(slot)};
         // A predicate, not std::ranges::find: with clang-cl the MSVC STL takes its vectorized find for this 12-byte
@@ -192,32 +187,47 @@ void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<Storag
         }
     };
     if (offset.IsImmediate()) {
-        add(offset.U32());
+        add(u64{offset.U32()} + add_offset);
         return;
     }
     const IR::Inst* const inst{offset.InstRecursive()};
+    if (inst->GetOpcode() == IR::Opcode::IAdd32) {
+        // Peel constant byte offsets added outside a Phi/Select of scaled array indices (e.g.
+        // IAdd32(Phi(Undef, wg << 5), 8) for the second pointer field in a 32-byte copy descriptor).
+        if (inst->Arg(0).IsImmediate()) {
+            CollectPointerSlotsImpl(index, inst->Arg(1), add_offset + inst->Arg(0).U32(), slots,
+                                    visited, declared, indirect);
+            return;
+        }
+        if (inst->Arg(1).IsImmediate()) {
+            CollectPointerSlotsImpl(index, inst->Arg(0), add_offset + inst->Arg(1).U32(), slots,
+                                    visited, declared, indirect);
+            return;
+        }
+    }
     if (!visited.insert(inst).second) {
         return;
     }
     if (const OffsetForm form{DynamicArrayForm(offset)}; form.array || !form.phi_base_leaves.empty()) {
         if (form.array) {
-            for (u32 slot = 0; slot < ARRAY_SLOTS; ++slot) {
-                add(u64{form.array->base} + u64{slot} * form.array->stride);
-            }
-            const DynamicLeaf::Array array{index, form.array->base, form.array->stride};
-            if (std::ranges::none_of(declared.arrays, // as for the slots above
-                                     [&](const DynamicLeaf::Array& other) { return other == array; })) {
-                declared.arrays.push_back(array);
+            const u64 shifted_base{u64{form.array->base} + add_offset};
+            if (IsPointerSlot(shifted_base)) {
+                const DynamicLeaf::Array array{index, static_cast<u32>(shifted_base), form.array->stride, indirect};
+                if (std::ranges::none_of(declared.arrays, // as for the slots above
+                                         [&](const DynamicLeaf::Array& other) { return other == array; })) {
+                    declared.arrays.push_back(array);
+                }
             }
         }
         for (const u32 leaf : form.phi_base_leaves) {
             // 7.9.48 point 2: a leaf that cannot be a pointer word is ignored, and not counted.
-            if (!IsPointerSlot(leaf)) {
+            const u64 shifted_leaf{u64{leaf} + add_offset};
+            if (!IsPointerSlot(shifted_leaf)) {
                 continue;
             }
-            const DynamicLeaf::PhiBase phi_base{index, leaf, form.stride, indirect};
+            const DynamicLeaf::PhiBase phi_base{index, static_cast<u32>(shifted_leaf), form.stride, indirect};
             if (std::ranges::none_of(declared.phi_bases, [&](const DynamicLeaf::PhiBase& other) {
-                    return other.index == index && other.leaf == leaf && other.stride == form.stride &&
+                    return other.index == index && other.leaf == phi_base.leaf && other.stride == form.stride &&
                            other.indirect == indirect;
                 })) {
                 declared.phi_bases.push_back(phi_base);
@@ -228,16 +238,28 @@ void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<Storag
     switch (inst->GetOpcode()) {
     case IR::Opcode::Phi:
         for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
-            CollectPointerSlots(index, inst->Arg(arg), slots, visited, declared, indirect);
+            CollectPointerSlotsImpl(index, inst->Arg(arg), add_offset, slots, visited, declared, indirect);
         }
         break;
     case IR::Opcode::SelectU32:
-        CollectPointerSlots(index, inst->Arg(1), slots, visited, declared, indirect);
-        CollectPointerSlots(index, inst->Arg(2), slots, visited, declared, indirect);
+        CollectPointerSlotsImpl(index, inst->Arg(1), add_offset, slots, visited, declared, indirect);
+        CollectPointerSlotsImpl(index, inst->Arg(2), add_offset, slots, visited, declared, indirect);
         break;
     default:
         break;
     }
+}
+} // Anonymous namespace
+
+/// Inventory 7.9.46 point 2, ported from zortos293/lichii 87d84d5 (CollectPointerSlots): the slots a constant buffer
+/// read at a computed offset can take, following phis and selects of the offset. An immediate leaf is one slot when it
+/// can be a pointer word (ours: below MAX_CONST_BUFFER_SIZE too); an array of immediate base is recorded in `declared`
+/// (expanded to ARRAY_SLOTS static slots or bound via a runtime-coalesced pool in BindPhaseTwoCandidates); a base that
+/// is a phi or select of immediates records its pointer-slot leaves in `declared` (7.9.48 point 2; `indirect` says how
+/// they are read). A leaf of another form adds nothing.
+void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<StorageBufferAddr, 16>& slots,
+                         std::unordered_set<const IR::Inst*>& visited, DynamicLeaf& declared, u32 indirect) {
+    CollectPointerSlotsImpl(index, offset, 0, slots, visited, declared, indirect);
 }
 
 /// Inventory 7.9.46 point 3, ported from zortos293/lichii 87d84d5 (NativePointerCandidates, case LoadGlobal64): the
@@ -386,10 +408,68 @@ void ResolvePhiBases(StorageInfo& info) {
         }
     }
 }
+/// Expand immediate-base arrays into static ARRAY_SLOTS candidates (fallback when the host does not support
+/// runtime-coalesced dynamic pointer pools).
+void ExpandStaticArraySlots(StorageInfo& info) {
+    for (auto& [leaf, declared] : info.dynamic_leaves) {
+        for (const DynamicLeaf::Array& array : declared.arrays) {
+            auto& target{array.indirect == ~0U ? declared.array_slots : declared.table_entries};
+            for (u32 slot = 0; slot < ARRAY_SLOTS; ++slot) {
+                const u64 offset{u64{array.base} + u64{slot} * array.stride};
+                if (!IsPointerSlot(offset)) {
+                    break;
+                }
+                const StorageBufferAddr candidate{
+                    .index = array.index, .offset = static_cast<u32>(offset), .indirect = array.indirect};
+                if (std::ranges::none_of(target,
+                                         [&](const StorageBufferAddr& other) { return other == candidate; })) {
+                    target.push_back(candidate);
+                }
+            }
+        }
+    }
+}
+
+/// Resolve phi-base leaves against declared dynamic pointer arrays (unbounded k >= 0) for the runtime-coalesced pool.
+void ResolvePooledPhiBases(StorageInfo& info) {
+    small_vector<DynamicLeaf::Array, 8> all_arrays;
+    for (const auto& [leaf, declared] : info.dynamic_leaves) {
+        for (const DynamicLeaf::Array& array : declared.arrays) {
+            if (std::ranges::none_of(all_arrays, [&](const DynamicLeaf::Array& other) {
+                    return other.index == array.index && other.base == array.base &&
+                           other.stride == array.stride;
+                })) {
+                all_arrays.push_back(array);
+            }
+        }
+    }
+    for (auto& [leaf, declared] : info.dynamic_leaves) {
+        for (const DynamicLeaf::PhiBase& phi_base : declared.phi_bases) {
+            const auto match{std::ranges::find_if(all_arrays, [&phi_base](const DynamicLeaf::Array& array) {
+                return array.index == phi_base.index && array.stride == phi_base.stride &&
+                       phi_base.leaf >= array.base && (phi_base.leaf - array.base) % array.stride == 0;
+            })};
+            if (match == all_arrays.end()) {
+                ++declared.uncovered_phi_bases;
+                continue;
+            }
+            const DynamicLeaf::Array covered{match->index, match->base, match->stride, phi_base.indirect};
+            if (std::ranges::none_of(declared.arrays,
+                                     [&](const DynamicLeaf::Array& other) { return other == covered; })) {
+                declared.arrays.push_back(covered);
+            }
+        }
+    }
+}
 } // Anonymous namespace
 
-void BindPhaseTwoCandidates(StorageInfo& info, size_t limit, Info& program_info) {
-    ResolvePhiBases(info);
+void BindPhaseTwoCandidates(StorageInfo& info, size_t limit, Info& program_info, bool use_dynamic_pool) {
+    if (use_dynamic_pool) {
+        ResolvePooledPhiBases(info);
+    } else {
+        ExpandStaticArraySlots(info);
+        ResolvePhiBases(info);
+    }
     StorageBufferSet slots;
     StorageBufferSet entries;
     for (const auto& [leaf, declared] : info.dynamic_leaves) {
@@ -420,10 +500,60 @@ void BindPhaseTwoCandidates(StorageInfo& info, size_t limit, Info& program_info)
             ++dropped;
         }
     }
-    const auto leaf_bound = [&info](const IR::Inst* leaf) {
+    if (use_dynamic_pool) {
+        // Collect deduplicated dynamic pointer arrays and mark which ones are written by any PendingAccess.
+        small_vector<DynamicPointerArray, 8> pool_arrays;
+        const auto add_array = [&](const DynamicLeaf::Array& arr, bool is_written) {
+            const auto it{std::ranges::find_if(pool_arrays, [&](const DynamicPointerArray& existing) {
+                return existing.cbuf_index == arr.index && existing.base_offset == arr.base &&
+                       existing.stride == arr.stride && existing.indirect_offset == arr.indirect;
+            })};
+            if (it != pool_arrays.end()) {
+                it->is_written |= is_written;
+            } else {
+                pool_arrays.push_back(DynamicPointerArray{
+                    .cbuf_index = arr.index,
+                    .base_offset = arr.base,
+                    .stride = arr.stride,
+                    .indirect_offset = arr.indirect,
+                    .is_written = is_written,
+                });
+            }
+        };
+        for (const auto& [leaf, declared] : info.dynamic_leaves) {
+            for (const DynamicLeaf::Array& arr : declared.arrays) {
+                add_array(arr, false);
+            }
+        }
+        for (const PendingAccess& access : info.pending) {
+            if (!access.write) {
+                continue;
+            }
+            for (const IR::Inst* const leaf : access.leaves) {
+                const DynamicLeaf& declared{info.dynamic_leaves.at(leaf)};
+                for (const DynamicLeaf::Array& arr : declared.arrays) {
+                    add_array(arr, true);
+                }
+            }
+        }
+        if (!pool_arrays.empty()) {
+            const size_t avail{info.set.size() < limit ? limit - info.set.size() : 0U};
+            if (avail > 0) {
+                program_info.dynamic_storage_pool_size = static_cast<u32>(
+                    (std::min)(avail, size_t{Info::MAX_DYNAMIC_STORAGE_POOL_SLOTS}));
+                program_info.dynamic_pointer_arrays = std::move(pool_arrays);
+            } else {
+                dropped += static_cast<u32>(pool_arrays.size());
+            }
+        }
+    }
+    const bool pool_active{program_info.dynamic_storage_pool_size > 0};
+    const auto leaf_bound = [&info, pool_active](const IR::Inst* leaf) {
         const DynamicLeaf& declared{info.dynamic_leaves.at(leaf)};
         const auto bound = [&info](const StorageBufferAddr& c) { return info.set.contains(c); };
-        return std::ranges::any_of(declared.array_slots, bound) || std::ranges::any_of(declared.table_entries, bound);
+        return std::ranges::any_of(declared.array_slots, bound) ||
+               std::ranges::any_of(declared.table_entries, bound) ||
+               (pool_active && !declared.arrays.empty());
     };
     for (const PendingAccess& access : info.pending) {
         const bool tracked{!access.candidates.empty() || std::ranges::any_of(access.leaves, leaf_bound)};

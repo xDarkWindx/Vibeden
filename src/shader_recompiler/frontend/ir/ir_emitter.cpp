@@ -314,6 +314,10 @@ U32 IREmitter::IsbeRead(const U32& address) {
     return Inst<U32>(Opcode::IsbeRead, address);
 }
 
+U32 IREmitter::IsbeReadOutput(const U32& address) {
+    return Inst<U32>(Opcode::IsbeReadOutput, address);
+}
+
 void IREmitter::IsbeWriteAttribute(const U32& address, const U32& value) {
     Inst(Opcode::IsbeWriteAttribute, address, value);
 }
@@ -1559,6 +1563,11 @@ U32U64 IREmitter::GlobalAtomicExchange(const U64& pointer_offset, const U32U64& 
     }
 }
 
+U32 IREmitter::GlobalAtomicCompareExchange(const U64& pointer_offset, const U32& compare,
+                                           const U32& value) {
+    return Inst<U32>(Opcode::GlobalAtomicCompareExchange32, pointer_offset, compare, value);
+}
+
 F32 IREmitter::GlobalAtomicF32Add(const U64& pointer_offset, const Value& value,
                                   const FpControl control) {
     return Inst<F32>(Opcode::GlobalAtomicAddF32, Flags{control}, pointer_offset, value);
@@ -1980,22 +1989,28 @@ void IREmitter::ImageWrite(const Value& handle, const Value& coords, const Value
 
 Value IREmitter::ImageAtomicIAdd(const Value& handle, const Value& coords, const Value& value,
                                  TextureInstInfo info) {
-    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicIAdd32
-                                         : Opcode::BindlessImageAtomicIAdd32};
+    const bool is_64{value.Type() == Type::U64};
+    const Opcode op{handle.IsImmediate()
+                        ? (is_64 ? Opcode::BoundImageAtomicIAdd64 : Opcode::BoundImageAtomicIAdd32)
+                        : (is_64 ? Opcode::BindlessImageAtomicIAdd64 : Opcode::BindlessImageAtomicIAdd32)};
     return Inst(op, Flags{info}, handle, coords, value);
 }
 
 Value IREmitter::ImageAtomicSMin(const Value& handle, const Value& coords, const Value& value,
                                  TextureInstInfo info) {
-    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicSMin32
-                                         : Opcode::BindlessImageAtomicSMin32};
+    const bool is_64{value.Type() == Type::U64};
+    const Opcode op{handle.IsImmediate()
+                        ? (is_64 ? Opcode::BoundImageAtomicSMin64 : Opcode::BoundImageAtomicSMin32)
+                        : (is_64 ? Opcode::BindlessImageAtomicSMin64 : Opcode::BindlessImageAtomicSMin32)};
     return Inst(op, Flags{info}, handle, coords, value);
 }
 
 Value IREmitter::ImageAtomicUMin(const Value& handle, const Value& coords, const Value& value,
                                  TextureInstInfo info) {
-    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicUMin32
-                                         : Opcode::BindlessImageAtomicUMin32};
+    const bool is_64{value.Type() == Type::U64};
+    const Opcode op{handle.IsImmediate()
+                        ? (is_64 ? Opcode::BoundImageAtomicUMin64 : Opcode::BoundImageAtomicUMin32)
+                        : (is_64 ? Opcode::BindlessImageAtomicUMin64 : Opcode::BindlessImageAtomicUMin32)};
     return Inst(op, Flags{info}, handle, coords, value);
 }
 
@@ -2007,15 +2022,19 @@ Value IREmitter::ImageAtomicIMin(const Value& handle, const Value& coords, const
 
 Value IREmitter::ImageAtomicSMax(const Value& handle, const Value& coords, const Value& value,
                                  TextureInstInfo info) {
-    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicSMax32
-                                         : Opcode::BindlessImageAtomicSMax32};
+    const bool is_64{value.Type() == Type::U64};
+    const Opcode op{handle.IsImmediate()
+                        ? (is_64 ? Opcode::BoundImageAtomicSMax64 : Opcode::BoundImageAtomicSMax32)
+                        : (is_64 ? Opcode::BindlessImageAtomicSMax64 : Opcode::BindlessImageAtomicSMax32)};
     return Inst(op, Flags{info}, handle, coords, value);
 }
 
 Value IREmitter::ImageAtomicUMax(const Value& handle, const Value& coords, const Value& value,
                                  TextureInstInfo info) {
-    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicUMax32
-                                         : Opcode::BindlessImageAtomicUMax32};
+    const bool is_64{value.Type() == Type::U64};
+    const Opcode op{handle.IsImmediate()
+                        ? (is_64 ? Opcode::BoundImageAtomicUMax64 : Opcode::BoundImageAtomicUMax32)
+                        : (is_64 ? Opcode::BindlessImageAtomicUMax64 : Opcode::BindlessImageAtomicUMax32)};
     return Inst(op, Flags{info}, handle, coords, value);
 }
 
@@ -2041,29 +2060,37 @@ Value IREmitter::ImageAtomicDec(const Value& handle, const Value& coords, const 
 
 Value IREmitter::ImageAtomicAnd(const Value& handle, const Value& coords, const Value& value,
                                 TextureInstInfo info) {
-    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicAnd32
-                                         : Opcode::BindlessImageAtomicAnd32};
+    const bool is_64{value.Type() == Type::U64};
+    const Opcode op{handle.IsImmediate()
+                        ? (is_64 ? Opcode::BoundImageAtomicAnd64 : Opcode::BoundImageAtomicAnd32)
+                        : (is_64 ? Opcode::BindlessImageAtomicAnd64 : Opcode::BindlessImageAtomicAnd32)};
     return Inst(op, Flags{info}, handle, coords, value);
 }
 
 Value IREmitter::ImageAtomicOr(const Value& handle, const Value& coords, const Value& value,
                                TextureInstInfo info) {
-    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicOr32
-                                         : Opcode::BindlessImageAtomicOr32};
+    const bool is_64{value.Type() == Type::U64};
+    const Opcode op{handle.IsImmediate()
+                        ? (is_64 ? Opcode::BoundImageAtomicOr64 : Opcode::BoundImageAtomicOr32)
+                        : (is_64 ? Opcode::BindlessImageAtomicOr64 : Opcode::BindlessImageAtomicOr32)};
     return Inst(op, Flags{info}, handle, coords, value);
 }
 
 Value IREmitter::ImageAtomicXor(const Value& handle, const Value& coords, const Value& value,
                                 TextureInstInfo info) {
-    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicXor32
-                                         : Opcode::BindlessImageAtomicXor32};
+    const bool is_64{value.Type() == Type::U64};
+    const Opcode op{handle.IsImmediate()
+                        ? (is_64 ? Opcode::BoundImageAtomicXor64 : Opcode::BoundImageAtomicXor32)
+                        : (is_64 ? Opcode::BindlessImageAtomicXor64 : Opcode::BindlessImageAtomicXor32)};
     return Inst(op, Flags{info}, handle, coords, value);
 }
 
 Value IREmitter::ImageAtomicExchange(const Value& handle, const Value& coords, const Value& value,
                                      TextureInstInfo info) {
-    const Opcode op{handle.IsImmediate() ? Opcode::BoundImageAtomicExchange32
-                                         : Opcode::BindlessImageAtomicExchange32};
+    const bool is_64{value.Type() == Type::U64};
+    const Opcode op{handle.IsImmediate()
+                        ? (is_64 ? Opcode::BoundImageAtomicExchange64 : Opcode::BoundImageAtomicExchange32)
+                        : (is_64 ? Opcode::BindlessImageAtomicExchange64 : Opcode::BindlessImageAtomicExchange32)};
     return Inst(op, Flags{info}, handle, coords, value);
 }
 

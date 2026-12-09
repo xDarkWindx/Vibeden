@@ -47,7 +47,8 @@ public:
                              Common::ThreadWorker* thread_worker,
                              PipelineStatistics* pipeline_statistics,
                              VideoCore::ShaderNotify* shader_notify, const Shader::Info& info,
-                             vk::ShaderModule spv_module, u64 shader_hash);
+                             vk::ShaderModule spv_module, u64 shader_hash,
+                             VkDescriptorSetLayout bindless_set_layout = VK_NULL_HANDLE);
 
     ComputePipeline& operator=(ComputePipeline&&) noexcept = delete;
     ComputePipeline(ComputePipeline&&) noexcept = delete;
@@ -77,6 +78,23 @@ public:
     [[nodiscard]] bool HasByteAddressedImages() const noexcept {
         return std::ranges::any_of(info.image_descriptors,
                                    &Shader::ImageDescriptor::is_byte_addressed);
+    }
+
+    /// Buffer-backed texture handles require synchronous download and decoding from guest buffers.
+    [[nodiscard]] bool HasBufferTextureHandles() const noexcept {
+        return std::ranges::any_of(info.texture_descriptors, [](const auto& desc) {
+            return desc.buffer_source.enabled;
+        });
+    }
+
+    /// Runtime-coalesced dynamic pointer array pool binds directly from guest constant buffers.
+    [[nodiscard]] bool HasDynamicPointerPool() const noexcept {
+        return info.dynamic_storage_pool_size > 0;
+    }
+
+    /// Global Set 1 bindless texture heap requires synchronous TIC/TSC synchronization.
+    [[nodiscard]] bool HasBindlessTextureHeap() const noexcept {
+        return uses_bindless_texture_heap;
     }
 
     /// Whether the asynchronous build finished (relaxed: a census reads it; Configure's wait does not depend on it).
@@ -130,6 +148,11 @@ public:
                 return true;
             }
         }
+        for (const auto& arr : info.dynamic_pointer_arrays) {
+            if (arr.is_written) {
+                return true;
+            }
+        }
         return false;
     }
     /// DC3, E under the buffer cache's lock, inside the slot's command scope: the descriptor queue's Acquire, the buffer
@@ -145,7 +168,10 @@ private:
     // side, each side in two steps, and the texel buffer binds between them) and what they hand each other.
     struct SidesScratch;
     void CaptureHandles(const Tegra::Engines::KeplerCompute& kepler_compute, Tegra::MemoryManager& gpu_memory,
-                        boost::container::small_vector<u32, 64>& handle_words, bool sides_on) const;
+                        boost::container::small_vector<u32, 64>& handle_words, bool sides_on,
+                        BufferCache* buffer_cache = nullptr,
+                        const VideoCommon::RenderView::ComputeTables* tables = nullptr,
+                        boost::container::small_vector<u8, 64>* texture_excluded = nullptr) const;
     void BindBufferSide(BufferCache& buffer_cache, SidesScratch& scratch);
     void SyncTextureTables(TextureCache& texture_cache, SidesScratch& scratch);
     void ResolveTextureSide(bool via_header_index, std::span<const u32> handle_words, TextureCache& texture_cache,
@@ -159,7 +185,8 @@ private:
     void PushTextureSide(TextureCache& texture_cache, SidesScratch& scratch);
     /// The end of Configure, after the sides: the wait for the build, the descriptor buffer and the bind, recorded.
     [[nodiscard]] bool RecordBind(Scheduler& scheduler, const RescalingPushConstant& rescaling,
-                                  const DescriptorUpdateEntry* descriptor_data);
+                                  const DescriptorUpdateEntry* descriptor_data,
+                                  VkDescriptorSet bindless_set = VK_NULL_HANDLE);
 
     const Device& device;
     vk::PipelineCache& pipeline_cache;
@@ -175,6 +202,7 @@ private:
     vk::DescriptorSetLayout descriptor_set_layout;
     bool uses_push_descriptor{false};
     bool uses_descriptor_buffer{false};
+    bool uses_bindless_texture_heap{false};
     DescriptorBufferLayout descriptor_buffer_layout;
     DescriptorAllocator descriptor_allocator;
     vk::PipelineLayout pipeline_layout;

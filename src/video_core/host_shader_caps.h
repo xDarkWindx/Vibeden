@@ -92,6 +92,7 @@ struct DeviceCaps {
     bool demote_to_helper_invocation{};                      ///< IsExtShaderDemoteToHelperInvocationSupported
     bool shader_atomic_int64{};                              ///< IsExtShaderAtomicInt64Supported
     bool shared_int64_atomics{};                             ///< IsSharedInt64AtomicsSupported
+    bool image_int64_atomics{};                              ///< IsExtShaderImageAtomicInt64Supported
     bool nv_geometry_shader_passthrough{};                   ///< IsNvGeometryShaderPassthroughSupported
     bool depth_clip_control{};                               ///< IsExtDepthClipControlSupported
     bool must_emulate_scaled_formats{};                      ///< MustEmulateScaledFormats
@@ -101,6 +102,7 @@ struct DeviceCaps {
     bool storage_image_array_nonuniform_indexing{};          ///< IsStorageImageArrayNonUniformIndexingSupported
     bool uniform_texel_buffer_array_nonuniform_indexing{};   ///< IsUniformTexelBufferArrayNonUniformIndexingSupported
     bool storage_texel_buffer_array_nonuniform_indexing{};   ///< IsStorageTexelBufferArrayNonUniformIndexingSupported
+    bool bindless_texture_heap{};                            ///< IsBindlessTextureHeapSupported
     bool conditional_barriers{};                             ///< SupportsConditionalBarriers
     bool null_descriptor{};                                  ///< HasNullDescriptor
     u64 storage_buffer_alignment{};                          ///< GetStorageBufferAlignment
@@ -190,6 +192,7 @@ struct HostPolicies {
         .support_demote_to_helper_invocation = caps.demote_to_helper_invocation,
         .support_int64_atomics = caps.shader_atomic_int64,
         .support_shared_int64_atomics = caps.shared_int64_atomics,
+        .support_image_int64_atomics = caps.image_int64_atomics,
         .support_derivative_control = true,
         .support_geometry_shader_passthrough = caps.nv_geometry_shader_passthrough,
         .support_native_ndc = caps.depth_clip_control,
@@ -200,6 +203,7 @@ struct HostPolicies {
         .support_storage_image_array_nonuniform_indexing = caps.storage_image_array_nonuniform_indexing,
         .support_uniform_texel_buffer_array_nonuniform_indexing = caps.uniform_texel_buffer_array_nonuniform_indexing,
         .support_storage_texel_buffer_array_nonuniform_indexing = caps.storage_texel_buffer_array_nonuniform_indexing,
+        .support_bindless_texture_heap = caps.bindless_texture_heap,
 
         .warp_size_potentially_larger_than_guest = caps.warp_size_potentially_bigger,
 
@@ -266,6 +270,8 @@ struct HostPolicies {
         // Vulkan; the translator budgets the phase 2 candidates in it and counts what does not fit.
         .max_compute_storage_buffers = policies.max_compute_storage_buffers,
         .support_byte_addressed_r16 = true,
+        .support_dynamic_pointer_pool = true,
+        .support_bindless_texture_heap = caps.bindless_texture_heap,
     };
     host_info.ApplyDescriptorLimitPolicy();
     return host_info;

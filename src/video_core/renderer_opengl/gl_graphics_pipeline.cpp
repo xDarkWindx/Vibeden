@@ -301,7 +301,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 ASSERT(desc.count == 1);
                 // Inventory 7.9.42: a buffer behind a pointer table carries the entry's offset in it.
                 buffer_cache.BindGraphicsStorageBuffer(stage, ssbo_index, desc.cbuf_index,
-                                                       desc.cbuf_offset, desc.is_written, desc.indirect_offset);
+                                                       desc.cbuf_offset, desc.is_written, desc.indirect_offset,
+                                                       desc.is_bindless_cbuf);
                 ++ssbo_index;
             }
         }

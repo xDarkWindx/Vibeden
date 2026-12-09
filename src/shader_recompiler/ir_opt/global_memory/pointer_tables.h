@@ -35,6 +35,7 @@ void DynamicTableEntries(const IR::Inst& load, u32& dropped, DynamicLeaf& declar
 
 size_t StorageBufferLimit(const HostTranslateInfo& host_info, Stage stage);
 
-void BindPhaseTwoCandidates(StorageInfo& info, size_t limit, Info& program_info);
+void BindPhaseTwoCandidates(StorageInfo& info, size_t limit, Info& program_info,
+                            bool use_dynamic_pool = false);
 
 } // namespace Shader::Optimization::GlobalMemory

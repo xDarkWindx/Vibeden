@@ -256,6 +256,15 @@ Id EmitStorageAtomicExchange32(EmitContext& ctx, const IR::Value& binding, const
     return StorageAtomicU32(ctx, binding, offset, value, &Sirit::Module::OpAtomicExchange);
 }
 
+Id EmitStorageAtomicCompareExchange32(EmitContext& ctx, const IR::Value& binding,
+                                      const IR::Value& offset, Id compare, Id value) {
+    const Id pointer{StoragePointer(ctx, ctx.storage_types.U32, &StorageDefinitions::U32, binding,
+                                    offset, sizeof(u32))};
+    const auto [scope, semantics]{AtomicArgs(ctx)};
+    return ctx.OpAtomicCompareExchange(ctx.U32[1], pointer, scope, semantics, semantics, value,
+                                       compare);
+}
+
 Id EmitStorageAtomicIAdd64(EmitContext& ctx, const IR::Value& binding, const IR::Value& offset,
                            Id value) {
     return StorageAtomicU64(ctx, binding, offset, value, &Sirit::Module::OpAtomicIAdd,
@@ -467,6 +476,14 @@ Id EmitGlobalAtomicXor32(EmitContext& ctx, Id address, Id value) {
 
 Id EmitGlobalAtomicExchange32(EmitContext& ctx, Id address, Id value) {
     return GlobalAtomic32(ctx, 8, address, value);
+}
+
+Id EmitGlobalAtomicCompareExchange32(EmitContext& ctx, Id address, Id compare, Id value) {
+    if (!ctx.profile.support_int64) {
+        ctx.Degrade(Degradation::GlobalMemoryWithoutInt64);
+        return ctx.Const(0u);
+    }
+    return ctx.OpFunctionCall(ctx.U32[1], ctx.global_atomic_cas_u32_func, address, compare, value);
 }
 
 Id EmitGlobalAtomicIAdd64(EmitContext&) {

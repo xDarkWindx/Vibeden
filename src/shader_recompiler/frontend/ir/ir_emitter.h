@@ -82,6 +82,7 @@ public:
     void SetAttribute(IR::Attribute attribute, const F32& value, const U32& vertex);
     // Stage buffer of Switch 2 task and mesh programs (B4): linear byte addresses in the region the access names.
     [[nodiscard]] U32 IsbeRead(const U32& address);
+    [[nodiscard]] U32 IsbeReadOutput(const U32& address);
     void IsbeWriteAttribute(const U32& address, const U32& value);
     void IsbeWriteMapU8(const U32& address, const U32& value);
     void IsbeWriteMapU32(const U32& address, const U32& value);
@@ -291,6 +292,8 @@ public:
     [[nodiscard]] U32U64 GlobalAtomicOr(const U64& pointer_offset, const U32U64& value);
     [[nodiscard]] U32U64 GlobalAtomicXor(const U64& pointer_offset, const U32U64& value);
     [[nodiscard]] U32U64 GlobalAtomicExchange(const U64& pointer_offset, const U32U64& value);
+    [[nodiscard]] U32 GlobalAtomicCompareExchange(const U64& pointer_offset, const U32& compare,
+                                                  const U32& value);
 
     [[nodiscard]] F32 GlobalAtomicF32Add(const U64& pointer_offset, const Value& value,
                                          const FpControl control = {});

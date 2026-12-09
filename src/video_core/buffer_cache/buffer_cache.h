@@ -2592,6 +2592,15 @@ template <class P>
 void BufferCache<P>::BindHostComputeBuffers() {
     DrawSides::BufferCacheEntry(DrawSides::Site::BcBindHostComputeBuffers);
     BindHostComputeUniformBuffers();
+    if (channel_state->dynamic_storage_pool_size > 0) {
+        const u32 meta_bytes = channel_state->dynamic_storage_pool_size *
+                               static_cast<u32>(sizeof(BufferCacheChannelInfo::DynamicPoolRange));
+        const u32 ubo_binding =
+            static_cast<u32>(std::popcount(channel_state->enabled_compute_uniform_buffer_mask));
+        const std::span<u8> span =
+            runtime.BindMappedUniformBuffer(NUM_STAGES, ubo_binding, meta_bytes);
+        std::memcpy(span.data(), channel_state->dynamic_storage_pool_meta.data(), meta_bytes);
+    }
     BindHostComputeStorageBuffers();
     BindHostComputeTextureBuffers();
     if (any_buffer_uploaded) {
@@ -2638,7 +2647,8 @@ void BufferCache<P>::UnbindGraphicsStorageBuffers(size_t stage) {
 
 template <class P>
 bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, u32 cbuf_index,
-                                               u32 cbuf_offset, bool is_written, u32 indirect_offset) {
+                                               u32 cbuf_offset, bool is_written, u32 indirect_offset,
+                                               bool is_bindless_cbuf) {
     DrawSides::BufferCacheEntry(DrawSides::Site::BcBindGraphicsStorageBuffer);
     const bool already_enabled =
         ((channel_state->enabled_storage_buffers[stage] >> ssbo_index) & 1U) != 0;
@@ -2671,7 +2681,7 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
         }
         channel_state->storage_buffers[stage][ssbo_index] = StorageBufferBindingFromSlot(
             VideoCommon::ResolveSlotWord(root_word), GPUVAddr{cbuf_offset}, cbuf_index, is_written,
-            true, {}, stage, ssbo_index, indirect_offset);
+            true, {}, stage, ssbo_index, indirect_offset, is_bindless_cbuf);
         return (channel_state->storage_buffers[stage][ssbo_index].buffer_id != NULL_BUFFER_ID);
     }
 
@@ -2679,7 +2689,7 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
     const GPUVAddr ssbo_addr = cbufs.const_buffers[cbuf_index].address + cbuf_offset;
     channel_state->storage_buffers[stage][ssbo_index] =
         StorageBufferBinding(ssbo_addr, cbuf_index, is_written,
-                             native_turing, {}, stage, ssbo_index, indirect_offset);
+                             native_turing, {}, stage, ssbo_index, indirect_offset, is_bindless_cbuf);
     return (channel_state->storage_buffers[stage][ssbo_index].buffer_id != NULL_BUFFER_ID);
 }
 
@@ -2716,12 +2726,14 @@ void BufferCache<P>::UnbindComputeStorageBuffers() {
     }
     channel_state->enabled_compute_storage_buffers.Reset();
     channel_state->written_compute_storage_buffers.Reset();
+    channel_state->dynamic_storage_pool_size = 0;
     channel_state->image_compute_texture_buffers = 0;
 }
 
 template <class P>
 void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset, bool is_written,
-                                              const Shader::StorageWriteExtent& write_extent, u32 indirect_offset) {
+                                              const Shader::StorageWriteExtent& write_extent, u32 indirect_offset,
+                                              bool is_bindless_cbuf) {
     DrawSides::BufferCacheEntry(DrawSides::Site::BcBindComputeStorageBuffer);
     if (ssbo_index >= channel_state->compute_storage_buffers.size()) [[unlikely]] {
         LOG_ERROR(HW_GPU, "Storage buffer index {} exceeds maximum storage buffer count",
@@ -2764,7 +2776,166 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
     const auto& cbufs = launch_desc.const_buffer_config;
     const GPUVAddr ssbo_addr = cbufs[cbuf_index].Address() + cbuf_offset;
     channel_state->compute_storage_buffers[ssbo_index] =
-        ComputeStorageBufferBinding(ssbo_addr, cbuf_index, is_written, write_extent, ssbo_index, indirect_offset);
+        ComputeStorageBufferBinding(ssbo_addr, cbuf_index, is_written, write_extent, ssbo_index,
+                                    indirect_offset, is_bindless_cbuf);
+}
+
+template <class P>
+void BufferCache<P>::BindComputeDynamicPointerPool(
+    size_t base_ssbo_index, u32 pool_size, std::span<const Shader::DynamicPointerArray> arrays) {
+    if (pool_size == 0) {
+        channel_state->dynamic_storage_pool_size = 0;
+        return;
+    }
+    if (pool_size > Shader::Info::MAX_DYNAMIC_STORAGE_POOL_SLOTS ||
+        base_ssbo_index + pool_size > channel_state->compute_storage_buffers.size()) [[unlikely]] {
+        LOG_ERROR(HW_GPU,
+                  "Dynamic storage pool ({}+{}) exceeds compute storage buffer capacity {}",
+                  base_ssbo_index, pool_size, channel_state->compute_storage_buffers.size());
+        channel_state->dynamic_storage_pool_size = 0;
+        return;
+    }
+    channel_state->dynamic_storage_pool_size = pool_size;
+    for (u32 s = 0; s < pool_size; ++s) {
+        const size_t ssbo_idx = base_ssbo_index + s;
+        const bool already_enabled =
+            channel_state->enabled_compute_storage_buffers.Test(static_cast<u32>(ssbo_idx));
+        channel_state->enabled_compute_storage_buffers.Set(static_cast<u32>(ssbo_idx));
+        channel_state->written_compute_storage_buffers.SetIf(static_cast<u32>(ssbo_idx), false);
+        if constexpr (requires { runtime.ShouldLimitDynamicStorageBuffers(); }) {
+            if (runtime.ShouldLimitDynamicStorageBuffers() && !already_enabled) {
+                ++channel_state->total_compute_storage_buffers;
+            }
+        }
+    }
+
+    const auto& launch_desc = kepler_compute->launch_description;
+    const auto& cbufs = launch_desc.const_buffer_config;
+    static thread_local std::vector<u8> cbuf_bytes;
+    static thread_local std::vector<std::pair<GPUVAddr, bool>> ptrs;
+    ptrs.clear();
+
+    u32 loaded_cbuf = ~0U;
+    u32 loaded_size = 0;
+    for (const Shader::DynamicPointerArray& arr : arrays) {
+        if (arr.cbuf_index >= cbufs.size() ||
+            ((launch_desc.const_buffer_enable_mask >> arr.cbuf_index) & 1U) == 0 ||
+            arr.stride == 0) {
+            continue;
+        }
+        if (loaded_cbuf != arr.cbuf_index) {
+            loaded_cbuf = arr.cbuf_index;
+            const GPUVAddr cb_addr = cbufs[arr.cbuf_index].Address();
+            const u32 cb_sz = (std::min)(u32{cbufs[arr.cbuf_index].size}, 0x10000U);
+            const u64 mapped = cb_addr != 0 ? gpu_memory->GetMemoryLayoutSize(cb_addr) : 0ULL;
+            loaded_size = static_cast<u32>((std::min)(u64{cb_sz}, mapped));
+            cbuf_bytes.resize(loaded_size);
+            if (loaded_size > 0) {
+                gpu_memory->ReadBlockUnsafe(cb_addr, cbuf_bytes.data(), loaded_size);
+            }
+        }
+        for (u32 off = arr.base_offset; off + 8U <= loaded_size; off += arr.stride) {
+            u64 raw{};
+            std::memcpy(&raw, cbuf_bytes.data() + off, sizeof(raw));
+            if (raw == 0) {
+                continue;
+            }
+            if (arr.indirect_offset != VideoCommon::NO_TABLE_ENTRY) {
+                const VideoCommon::TableEntry entry = VideoCommon::ResolveTableEntry(
+                    raw, arr.indirect_offset,
+                    [this](GPUVAddr addr) { return gpu_memory->GpuToCpuAddress(addr); },
+                    [this](GPUVAddr addr) { return gpu_memory->Read<u64>(addr); });
+                if (entry.null_reason) {
+                    continue;
+                }
+                raw = entry.pointer;
+            }
+            ptrs.emplace_back(raw, arr.is_written);
+        }
+    }
+
+    std::ranges::sort(ptrs, [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    u32 slot = 0;
+    u32 overflow = 0;
+    size_t idx = 0;
+    constexpr u64 CLIP_HEADROOM = 1ULL << 20;
+    while (idx < ptrs.size()) {
+        const GPUVAddr ptr = ptrs[idx].first;
+        const bool first_written = ptrs[idx].second;
+        VideoCommon::NativeStorageEffects effects;
+        Binding binding = ComputeNativeStorageBinding(
+            ptr, first_written, gpu_memory->GetMemoryLayoutSize(ptr), {}, effects);
+        if (effects.is_null || binding.size == 0) {
+            ++idx;
+            continue;
+        }
+        GPUVAddr range_base = binding.gpu_addr;
+        GPUVAddr range_end = range_base + binding.size;
+        bool any_written = first_written;
+        GPUVAddr max_ptr = ptr;
+        GPUVAddr max_written_ptr = first_written ? ptr : range_base;
+        ++idx;
+        const GPUVAddr coalesce_limit =
+            (effects.clipped && binding.size > CLIP_HEADROOM) ? (range_end - CLIP_HEADROOM) : range_end;
+        while (idx < ptrs.size() && ptrs[idx].first < coalesce_limit) {
+            const auto [next_ptr, next_written] = ptrs[idx];
+            if (next_ptr > max_ptr) {
+                max_ptr = next_ptr;
+            }
+            if (next_written) {
+                any_written = true;
+                if (next_ptr > max_written_ptr) {
+                    max_written_ptr = next_ptr;
+                }
+            }
+            ++idx;
+        }
+        if (any_written && !first_written) {
+            // Recompute with is_written=true so the bound end does not round past the contiguous run.
+            VideoCommon::NativeStorageEffects write_effects;
+            const Binding write_binding = ComputeNativeStorageBinding(
+                ptr, true, gpu_memory->GetMemoryLayoutSize(ptr), {}, write_effects);
+            if (!write_effects.is_null && write_binding.size != 0) {
+                binding = write_binding;
+                range_base = binding.gpu_addr;
+                range_end = range_base + binding.size;
+            }
+        }
+        const u64 needed_sync = (max_ptr - range_base) + native_storage_caps.sync_window_bytes;
+        binding.sync_size = static_cast<u32>(
+            (std::min)(u64{binding.size}, (std::max)(u64{binding.sync_size}, needed_sync)));
+        if (any_written) {
+            const u64 needed_mark =
+                (max_written_ptr - range_base) + native_storage_caps.mark_window_bytes;
+            binding.mark_size = static_cast<u32>(
+                (std::min)(u64{binding.size}, (std::max)(u64{binding.mark_size}, needed_mark)));
+        }
+        if (slot < pool_size) {
+            const size_t ssbo_idx = base_ssbo_index + slot;
+            channel_state->compute_storage_buffers[ssbo_idx] = binding;
+            channel_state->written_compute_storage_buffers.SetIf(static_cast<u32>(ssbo_idx),
+                                                                 any_written);
+            channel_state->dynamic_storage_pool_meta[slot] = {range_base, range_end};
+            ++slot;
+        } else {
+            ++overflow;
+        }
+    }
+    for (; slot < pool_size; ++slot) {
+        const size_t ssbo_idx = base_ssbo_index + slot;
+        channel_state->compute_storage_buffers[ssbo_idx] = NULL_BINDING;
+        channel_state->written_compute_storage_buffers.SetIf(static_cast<u32>(ssbo_idx), false);
+        channel_state->dynamic_storage_pool_meta[slot] = {0ULL, 0ULL};
+    }
+    if (overflow > 0) {
+        static Common::LogBudget overflow_budget{8};
+        if (const auto note = overflow_budget.Next(); note.log) {
+            LOG_WARNING(HW_GPU,
+                        "[DynamicPointerPool] {} coalesced range(s) exceeded pool capacity {} (total {})",
+                        overflow, pool_size, note.total);
+        }
+    }
 }
 
 template <class P>
@@ -6684,7 +6855,8 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
 template <class P>
 Binding BufferCache<P>::ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
                                                     const Shader::StorageWriteExtent& write_extent,
-                                                    size_t memo_index, u32 indirect_offset) const {
+                                                    size_t memo_index, u32 indirect_offset,
+                                                    bool is_bindless_cbuf) const {
     using State = VideoCommon::NativeWriteReach::State;
     const bool native_pointer = kepler_compute->IsNativeMode();
     VideoCommon::NativeWriteReach write_reach;
@@ -6706,20 +6878,20 @@ Binding BufferCache<P>::ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf
     // Inventory 7.9.37 (P2): the compute row of the native storage memo is NUM_STAGES.
     const size_t memo_stage = memo_index == NO_STORAGE_MEMO ? NO_STORAGE_MEMO : NUM_STAGES;
     return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer, write_reach, memo_stage,
-                                memo_index, indirect_offset);
+                                memo_index, indirect_offset, is_bindless_cbuf);
 }
 
 template <class P>
 Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written, bool native_pointer,
                                              const VideoCommon::NativeWriteReach& write_reach, size_t memo_stage,
-                                             size_t memo_index, u32 indirect_offset) const {
+                                             size_t memo_index, u32 indirect_offset, bool is_bindless_cbuf) const {
     // The pointer in the cbuf is read on every binding: it is the input that changes without notice.
     // Inventory 7.9.59: the slot word itself can be unmapped (the slots of M17 phase 2 are declared by the program, not
     // by this draw). TryRead is the same single page lookup as Read, without its assert; no value binds null with its
     // own reason (VideoCommon::ResolveSlotWord), never as a zero word.
     const VideoCommon::SlotWord slot = VideoCommon::ResolveSlotWord(gpu_memory->TryRead<u64>(ssbo_addr));
     return StorageBufferBindingFromSlot(slot, ssbo_addr, cbuf_index, is_written, native_pointer,
-                                        write_reach, memo_stage, memo_index, indirect_offset);
+                                        write_reach, memo_stage, memo_index, indirect_offset, is_bindless_cbuf);
 }
 
 template <class P>
@@ -6727,7 +6899,7 @@ Binding BufferCache<P>::StorageBufferBindingFromSlot(VideoCommon::SlotWord slot,
                                                      bool is_written, bool native_pointer,
                                                      const VideoCommon::NativeWriteReach& write_reach,
                                                      size_t memo_stage, size_t memo_index,
-                                                     u32 indirect_offset) const {
+                                                     u32 indirect_offset, bool is_bindless_cbuf) const {
     if (slot.null_reason) {
         VideoCommon::NativeStorageEffects effects{
             .gpu_addr = ssbo_addr,
@@ -6738,6 +6910,30 @@ Binding BufferCache<P>::StorageBufferBindingFromSlot(VideoCommon::SlotWord slot,
         };
         ApplyNativeStorageEffects(effects, cbuf_index);
         return NULL_BINDING;
+    }
+    if (is_bindless_cbuf) {
+        // Ampere cx[URn] bindless constant-buffer descriptor: bits [44:0] = (gpu_va >> 4),
+        // bits [63:45] = (size_bytes >> 4). Always read-only; clamp binding size and sync window
+        // to the descriptor's declared byte size plus alignment prefix.
+        const GPUVAddr bindless_addr = (slot.value & ((u64{1} << 45) - 1)) << 4;
+        const u64 bindless_size = (slot.value >> 45) << 4;
+        if (bindless_addr == 0 || bindless_size == 0) {
+            return NULL_BINDING;
+        }
+        Binding binding = NativeStorageBindingAt(memo_stage, memo_index, bindless_addr, cbuf_index,
+                                                 false, {});
+        if (binding.buffer_id != NULL_BUFFER_ID) {
+            const u32 alignment = runtime.GetStorageBufferAlignment();
+            const u64 prefix = bindless_addr - Common::AlignDown(bindless_addr, alignment);
+            const u64 capped = prefix + bindless_size;
+            if (capped < binding.size) {
+                binding.size = static_cast<u32>(capped);
+            }
+            if (capped < binding.sync_size) {
+                binding.sync_size = static_cast<u32>(capped);
+            }
+        }
+        return binding;
     }
     const GPUVAddr gpu_addr = slot.value;
 

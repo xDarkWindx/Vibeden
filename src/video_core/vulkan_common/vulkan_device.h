@@ -71,6 +71,7 @@ VK_DEFINE_HANDLE(VmaAllocator)
             primitive_topology_list_restart)                                                       \
     FEATURE(EXT, ProvokingVertex, PROVOKING_VERTEX, provoking_vertex)                              \
     FEATURE(EXT, Robustness2, ROBUSTNESS_2, robustness2)                                           \
+    FEATURE(EXT, ShaderImageAtomicInt64, SHADER_IMAGE_ATOMIC_INT64, shader_image_atomic_int64)     \
     FEATURE(EXT, TransformFeedback, TRANSFORM_FEEDBACK, transform_feedback)                        \
     FEATURE(EXT, VertexInputDynamicState, VERTEX_INPUT_DYNAMIC_STATE, vertex_input_dynamic_state)  \
     FEATURE(KHR, Maintenance5, MAINTENANCE_5, maintenance5)                                        \
@@ -945,6 +946,12 @@ FN_MAX_LIMIT_LIST
                features.shader_atomic_int64.shaderSharedInt64Atomics;
     }
 
+    /// Returns true if the device supports VK_EXT_shader_image_atomic_int64.
+    bool IsExtShaderImageAtomicInt64Supported() const {
+        return extensions.shader_image_atomic_int64 &&
+               features.shader_image_atomic_int64.shaderImageInt64Atomics;
+    }
+
     bool IsExtConditionalRendering() const {
         return extensions.conditional_rendering;
     }
@@ -956,6 +963,19 @@ FN_MAX_LIMIT_LIST
     /// Returns true if descriptor bindings is partially bound.
     bool IsDescriptorBindingPartiallyBoundSupported() const {
         return features.descriptor_indexing.descriptorBindingPartiallyBound;
+    }
+
+    bool IsBindlessTextureHeapSupported() const {
+        return HasNullDescriptor() && IsDescriptorBindingPartiallyBoundSupported() &&
+               IsSampledImageArrayNonUniformIndexingSupported() &&
+               features.descriptor_indexing.descriptorBindingSampledImageUpdateAfterBind &&
+               features.descriptor_indexing.descriptorBindingUpdateUnusedWhilePending &&
+               properties.descriptor_indexing.maxDescriptorSetUpdateAfterBindSamplers >= 4096U &&
+               properties.descriptor_indexing.maxPerStageDescriptorUpdateAfterBindSamplers >= 4096U &&
+               properties.descriptor_indexing.maxDescriptorSetUpdateAfterBindSampledImages >=
+                   7U * 32768U &&
+               properties.descriptor_indexing.maxPerStageDescriptorUpdateAfterBindSampledImages >=
+                   7U * 32768U;
     }
 
     bool HasTimelineSemaphore() const;
@@ -1259,6 +1279,7 @@ private:
         VkPhysicalDeviceFloatControlsProperties float_controls{};
         VkPhysicalDevicePushDescriptorPropertiesKHR push_descriptor{};
         VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_buffer{};
+        VkPhysicalDeviceDescriptorIndexingProperties descriptor_indexing{};
         VkPhysicalDeviceSubgroupSizeControlProperties subgroup_size_control{};
         VkPhysicalDeviceTransformFeedbackPropertiesEXT transform_feedback{};
         VkPhysicalDeviceMeshShaderPropertiesEXT mesh_shader{};

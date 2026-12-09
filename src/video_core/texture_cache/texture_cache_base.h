@@ -57,6 +57,7 @@
 #include "video_core/texture_cache/superseded_target.h"
 #include "video_core/texture_cache/video_memory_census.h"
 #include "video_core/texture_cache/texture_bank_reuse.h"
+#include "shader_recompiler/shader_info.h"
 #include "video_core/texture_cache/types.h"
 #include "video_core/texture_cache/view_descriptor_index.h"
 #include "video_core/textures/texture.h"
@@ -131,6 +132,17 @@ public:
 
     TextureCacheGPUMap* gpu_page_table = nullptr;
     TextureCacheGPUMap* sparse_page_table = nullptr;
+};
+
+template <typename R>
+struct BindlessHeapDescriptorSetType {
+    using type = void*;
+};
+
+template <typename R>
+    requires requires(const R& r) { r.BindlessHeapDescriptorSet(); }
+struct BindlessHeapDescriptorSetType<R> {
+    using type = decltype(std::declval<const R&>().BindlessHeapDescriptorSet());
 };
 
 template <class P>
@@ -294,6 +306,26 @@ public:
     /// Refresh the state for compute image view and sampler descriptors from the tables the caller read from the engine
     /// (docs/critical-path-study.md 10.141 DC2: the cache reads no compute engine state)
     void SynchronizeComputeDescriptors(const RenderView::ComputeTables& tables);
+
+    /// Returns the global Set 1 bindless texture heap layout when supported by the runtime.
+    [[nodiscard]] auto BindlessHeapSetLayout() const noexcept {
+        if constexpr (requires { runtime.BindlessHeapSetLayout(); }) {
+            return runtime.BindlessHeapSetLayout();
+        } else {
+            return nullptr;
+        }
+    }
+
+    /// Marks the global Set 1 bindless texture heap for incremental TIC/TSC rescan on next use.
+    /// Thread-safe: may be called without holding `mutex`.
+    void MarkBindlessHeapDirty() noexcept {
+        bindless_heap_dirty.store(true, std::memory_order_relaxed);
+    }
+
+    /// Synchronizes the global Set 1 bindless texture heap against active guest TIC/TSC tables
+    /// and prepares active bindless images. Returns the Set 1 descriptor set handle.
+    using BindlessDescriptorSet = typename BindlessHeapDescriptorSetType<Runtime>::type;
+    [[nodiscard]] BindlessDescriptorSet SyncBindlessTextureHeap(bool compute);
 
     /// Updates the Render Targets if they can be rescaled
     /// @retval True if the Render Targets have been rescaled.
@@ -522,6 +554,9 @@ private:
 
     /// Find or create an image view in the guest descriptor table
     ImageViewId VisitImageView(u32 index, bool compute);
+
+    /// Invalidates any global Set 1 bindless texture heap slots referencing `image_view_id`.
+    void OnBindlessImageViewDeleted(ImageViewId image_view_id);
 
     /// Find or create a framebuffer with the given render target parameters
     FramebufferId GetFramebufferId(const RenderTargets& key);
@@ -995,6 +1030,28 @@ private:
     bool confirmed_gpu_images_active{false};
     VideoCommon::ConfirmedGpuImages::Table confirmed_gpu_images;
     std::atomic<u64> blit_proof_revoke_epoch{1};
+
+    // Global Set 1 bindless texture heap tracking state (zero overhead when unused).
+    std::atomic<bool> bindless_heap_dirty{true};
+    bool bindless_heap_ever_used{false};
+    bool bindless_active_slots_dirty{false};
+    GPUVAddr bindless_tic_addr{0};
+    u32 bindless_tic_limit{0};
+    GPUVAddr bindless_tsc_addr{0};
+    u32 bindless_tsc_limit{0};
+    size_t bindless_channel_id{~size_t{0}};
+    u64 bindless_heap_bank_gen{0};
+    u64 bindless_heap_mod_tick{0};
+    u64 bindless_heap_lru_frame{~u64{0}};
+    std::vector<TICEntry> bindless_shadow_tics;
+    std::vector<u8> bindless_tic_page_nonzero;
+    std::vector<TSCEntry> bindless_shadow_tscs;
+    std::vector<u8> bindless_tsc_page_nonzero;
+    std::vector<ImageViewId> bindless_slot_views;
+    std::vector<u32> bindless_active_slots;
+    std::vector<u32> bindless_pending_null_slots;
+    ::Common::unordered_map<ImageViewId, boost::container::small_vector<u32, 2>>
+        bindless_view_to_slots;
 };
 
 } // namespace VideoCommon

@@ -58,6 +58,7 @@
 #endif
 
 namespace Vulkan {
+
 namespace {
 using boost::container::small_vector;
 using boost::container::static_vector;
@@ -646,14 +647,18 @@ GraphicsPipeline::GraphicsPipeline(
         }
         legacy_under_split_reason = !ranges_agree ? VideoCommon::DrawSides::LegacyReason::RangesDisagree
                                                   : VideoCommon::DrawSides::LegacyReason::TextureBuffers;
-        split_body = ranges_agree && !texture_buffers;
+        uses_bindless_texture_heap = std::ranges::any_of(stage_infos, [](const Shader::Info& info) {
+            return info.uses_bindless_texture_heap;
+        });
+        split_body = ranges_agree && !texture_buffers && !uses_bindless_texture_heap;
     }
 
     DescriptorLayoutBuilder builder{MakeBuilder(device, stage_infos)};
     uses_push_descriptor = builder.CanUsePushDescriptor();
-    uses_descriptor_buffer = builder.CanUseDescriptorBuffer() && descriptor_buffer_ring.IsValid();
-    descriptor_set_layout =
-        builder.CreateDescriptorSetLayout(uses_push_descriptor, uses_descriptor_buffer);
+    uses_descriptor_buffer = !uses_bindless_texture_heap && builder.CanUseDescriptorBuffer() &&
+                             descriptor_buffer_ring.IsValid();
+    descriptor_set_layout = builder.CreateDescriptorSetLayout(
+        uses_push_descriptor, uses_descriptor_buffer, uses_bindless_texture_heap);
     if (uses_descriptor_buffer) {
         descriptor_buffer_layout = builder.MakeDescriptorBufferLayout(*descriptor_set_layout);
         if (!descriptor_buffer_ring.CanAllocate(descriptor_buffer_layout.size)) {
@@ -668,12 +673,16 @@ GraphicsPipeline::GraphicsPipeline(
     }
 
     const VkDescriptorSetLayout set_layout{*descriptor_set_layout};
+    const VkDescriptorSetLayout bindless_set_layout =
+        uses_bindless_texture_heap ? texture_cache.BindlessHeapSetLayout() : VK_NULL_HANDLE;
+    ASSERT(!uses_bindless_texture_heap || bindless_set_layout != VK_NULL_HANDLE);
     pipeline_layout = builder.CreatePipelineLayout(
-        set_layout, is_mesh_pipeline ? VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT : 0);
+        set_layout, is_mesh_pipeline ? VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT : 0,
+        bindless_set_layout);
     if (!uses_descriptor_buffer) {
         descriptor_update_template =
             builder.CreateTemplate(set_layout, *pipeline_layout, uses_push_descriptor);
-        if (!uses_push_descriptor) {
+        if (!uses_push_descriptor && descriptor_update_template) {
             descriptor_allocator =
                 descriptor_pool.Allocator(device, scheduler, set_layout, stage_infos);
         }
@@ -1054,10 +1063,19 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
         const size_t stage = static_cast<size_t>(std::countr_zero(stage_bits));
         const Shader::Info& info{stage_infos[stage]};
         const auto& cbufs{engine.state.shader_stages[stage].const_buffers};
+        const bool native_turing{engine.GetNativeMacroEngine().native_turing};
+        const auto is_root = [&](u32 bank) noexcept {
+            return native_turing && Tegra::NativeRootTables::IsBank(bank);
+        };
+        const auto read_root_u64 = [&](u32 bank, u32 offset) noexcept -> u64 {
+            const u64 lo = engine.native_root_tables.Read(bank, offset);
+            const u64 hi = engine.native_root_tables.Read(bank, offset + 4);
+            return lo | (hi << 32);
+        };
         // The address read_handle computes for element `index` of a descriptor (a word past the bound buffer reads as 0
         // there without a memory read, so it is not captured).
         const auto add = [&](u32 bank, u32 base_offset, u32 size_shift, u32 index) {
-            if (bank >= cbufs.size() || !cbufs[bank].enabled) {
+            if (is_root(bank) || bank >= cbufs.size() || !cbufs[bank].enabled) {
                 return;
             }
             const u32 offset{base_offset + (index << size_shift)};
@@ -1067,7 +1085,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
             const GPUVAddr address{cbufs[bank].address + offset};
             capture.Add(address, read_u32(address));
         };
-        const auto bound = [&](u32 bank) { return bank < cbufs.size() && cbufs[bank].enabled; };
+        const auto bound = [&](u32 bank) {
+            return is_root(bank) || (bank < cbufs.size() && cbufs[bank].enabled);
+        };
         for (size_t desc_index = 0; desc_index < info.texture_descriptors.size(); ++desc_index) {
             const auto& desc = info.texture_descriptors[desc_index];
             const u32 desc_key = RV::DescriptorKey(stage, desc_index);
@@ -1079,6 +1099,19 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 RV::RecordCapture resolved;
                 WordSource unbound_source{WordSource::Bound};
                 const auto index{Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
+                    if (is_root(bank)) {
+                        const WordSource source = VideoCommon::ClassifyIndexWord(
+                            true, Tegra::NativeRootTables::Size, offset);
+                        if (source != WordSource::Bound) {
+                            if (!resolved.unbound) {
+                                resolved.unbound_bank = bank;
+                                unbound_source = source;
+                            }
+                            resolved.unbound = true;
+                            return 0U;
+                        }
+                        return engine.native_root_tables.Read(bank, offset);
+                    }
                     const WordSource source = bank < cbufs.size()
                                                   ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
                                                   : WordSource::NotBound;
@@ -1104,7 +1137,10 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 const RV::LendReason taken = RV::CaptureCleanRange(
                     map_generation, [] { return RV::LendReason::Posted; },
                     [&] {
-                        if (bound(desc.cbuf_index)) {
+                        if (is_root(desc.cbuf_index)) {
+                            base = read_root_u64(desc.cbuf_index, desc.cbuf_offset);
+                            size = read_root_u64(desc.cbuf_index, desc.cbuf_offset + 8);
+                        } else if (bound(desc.cbuf_index)) {
                             const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
                             base = read_u64(root);
                             size = read_u64(root + 8);
@@ -1150,7 +1186,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
             }
             if (!desc.buffer_source.enabled && desc.count >= 16) {
                 // ConfigureSplitImpl's cbuf_handles: the same limits, then the block of words.
-                if (!bound(desc.cbuf_index) || (desc.has_secondary && !bound(desc.secondary_cbuf_index))) {
+                if (is_root(desc.cbuf_index) || !bound(desc.cbuf_index) ||
+                    (desc.has_secondary &&
+                     (is_root(desc.secondary_cbuf_index) || !bound(desc.secondary_cbuf_index)))) {
                     return refuse();
                 }
                 const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
@@ -1214,9 +1252,16 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                     map_generation,
                     [&] {
                         matched_snap = nullptr;
-                        const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-                        base = read_u64(root);
-                        if (read_u64(root + 8) != source.size || !base || base + source.size < base) {
+                        u64 live_size{};
+                        if (is_root(desc.cbuf_index)) {
+                            base = read_root_u64(desc.cbuf_index, desc.cbuf_offset);
+                            live_size = read_root_u64(desc.cbuf_index, desc.cbuf_offset + 8);
+                        } else {
+                            const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                            base = read_u64(root);
+                            live_size = read_u64(root + 8);
+                        }
+                        if (live_size != source.size || !base || base + source.size < base) {
                             return RV::LendReason::HandleTables;
                         }
                         if (staged && handle_snap_ptr != nullptr && page_bits_fed && fast_read &&
@@ -1754,7 +1799,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 ASSERT(desc.count == 1);
                 // Inventory 7.9.42: a buffer behind a pointer table carries the entry's offset in it.
                 buffer_cache.BindGraphicsStorageBuffer(stage, ssbo_index, desc.cbuf_index,
-                                                       desc.cbuf_offset, desc.is_written, desc.indirect_offset);
+                                                       desc.cbuf_offset, desc.is_written, desc.indirect_offset,
+                                                       desc.is_bindless_cbuf);
                 ++ssbo_index;
             }
         }
@@ -1764,20 +1810,61 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         // buffer cache from here: a crossing by construction).
         const VideoCommon::BackStats::SideScope texture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
+        const bool native_turing{maxwell3d->GetNativeMacroEngine().native_turing};
+        const auto is_root = [&](u32 bank) noexcept {
+            return native_turing && Tegra::NativeRootTables::IsBank(bank);
+        };
+        const auto read_root_u64 = [&](u32 bank, u32 offset) noexcept -> u64 {
+            const u64 lo = maxwell3d->native_root_tables.Read(bank, offset);
+            const u64 hi = maxwell3d->native_root_tables.Read(bank, offset + 4);
+            return lo | (hi << 32);
+        };
         // Buffer-backed texture array: validates the root, the size and the mapping, downloads the bytes the GPU wrote (when
         // `download`, the first element of the descriptor) and reads the records into buffer_texture_bytes, with the base in
         // buffer_texture_base. It reads no record: what the elements are is decided after it (S13.43, S13d-D4).
-        const auto prepare_buffer_table{[&](const Shader::TextureDescriptor& desc, bool download) {
-            ASSERT(cbufs[desc.cbuf_index].enabled);
+        const auto prepare_buffer_table{[&](const Shader::TextureDescriptor& desc, bool download) -> u64 {
             const auto& source = desc.buffer_source;
-            const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-            const GPUVAddr base = gpu_memory->Read<u64>(root);
-            if (gpu_memory->Read<u64>(root + 8) != source.size || !base ||
-                base + source.size < base || !gpu_memory->IsFullyMappedRange(base, source.size))
+            GPUVAddr base{};
+            u64 live_size{};
+            if (is_root(desc.cbuf_index)) {
+                base = read_root_u64(desc.cbuf_index, desc.cbuf_offset);
+                live_size = read_root_u64(desc.cbuf_index, desc.cbuf_offset + 8);
+            } else if (!cbufs[desc.cbuf_index].enabled) {
+                static Common::LogBudget unbound_budget;
+                if (const auto note = unbound_budget.Next(); note.log) {
+                    LOG_WARNING(Render_Vulkan,
+                                "Buffer-backed texture table root CB{}+{:#x} (stage {}, count {}) is "
+                                "disabled; binding null views (total {})",
+                                desc.cbuf_index, desc.cbuf_offset, stage, desc.count, note.total);
+                }
+                buffer_texture_desc = &desc;
+                buffer_texture_base = 0;
+                buffer_texture_bytes.clear();
+                return 0;
+            } else {
+                const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                base = gpu_memory->Read<u64>(root);
+                live_size = gpu_memory->Read<u64>(root + 8);
+            }
+            if (!base || live_size == 0) {
+                static Common::LogBudget empty_budget;
+                if (const auto note = empty_budget.Next(); note.log) {
+                    LOG_WARNING(Render_Vulkan,
+                                "Buffer-backed texture table root CB{}+{:#x} (stage {}, count {}) is "
+                                "empty (base={:#x}, size={:#x}); binding null views (total {})",
+                                desc.cbuf_index, desc.cbuf_offset, stage, desc.count, base,
+                                live_size, note.total);
+                }
+                buffer_texture_desc = &desc;
+                buffer_texture_base = 0;
+                buffer_texture_bytes.clear();
+                return 0;
+            }
+            if (base + live_size < base || !gpu_memory->IsFullyMappedRange(base, live_size))
                 throw Shader::RuntimeError("Buffer-backed texture array changed or is unmapped");
             if (download) {
                 GPUVAddr expected = base;
-                for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(base, source.size)) {
+                for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(base, live_size)) {
                     const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
                     if (range_address != expected || !range_size || !device_address)
                         throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
@@ -1793,12 +1880,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                     }
                     expected += range_size;
                 }
-                if (expected != base + source.size)
+                if (expected != base + live_size)
                     throw Shader::RuntimeError("Incomplete texture-handle buffer mapping");
             }
             buffer_texture_desc = &desc;
             buffer_texture_base = base;
-            const u64 span = (std::min)(u64{source.size},
+            const u64 span = (std::min)(live_size,
                 u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
             buffer_texture_bytes.resize(span);
             gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
@@ -1806,48 +1893,57 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             if (download && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                 NoteHandleTableBytes(base, buffer_texture_bytes);
             }
+            return live_size;
         }};
         const auto read_handle{[&](const auto& desc, u32 index) {
-            ASSERT(cbufs[desc.cbuf_index].enabled);
             if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&>) {
                 if (desc.buffer_source.enabled) {
                     const auto& source = desc.buffer_source;
                     if (index == 0 || buffer_texture_desc != &desc) {
-                        prepare_buffer_table(desc, index == 0);
+                        const u64 live_size = prepare_buffer_table(desc, index == 0);
+                        if (live_size == 0) {
+                            return std::pair<u32, u32>{0U, 0U};
+                        }
+                    }
+                    if (buffer_texture_base == 0) {
+                        return std::pair<u32, u32>{0U, 0U};
                     }
                     const u64 offset = source.offset + u64{index} * source.stride;
-                    if (offset + sizeof(u32) > source.size)
-                        throw Shader::RuntimeError("Texture-handle record outside buffer");
-                    const auto pair = TexturePair(read_buffer_texture_word(offset), via_header_index);
+                    if (offset + sizeof(u32) > buffer_texture_bytes.size())
+                        return std::pair<u32, u32>{0U, 0U};
+                    const auto pair = TexturePair(source.TransformHandle(read_buffer_texture_word(offset)),
+                                                  via_header_index);
                     if (pair.first > regs.tex_header.limit || pair.second > regs.tex_sampler.limit)
                         throw Shader::RuntimeError("Buffer-backed texture handle outside descriptor tables");
                     return pair;
                 }
             }
+            ASSERT(is_root(desc.cbuf_index) || cbufs[desc.cbuf_index].enabled);
             const u32 index_offset{index << desc.size_shift};
             const u32 offset{desc.cbuf_offset + index_offset};
-            const GPUVAddr addr{cbufs[desc.cbuf_index].address + offset};
             // S18 D1: a word past the bound constant buffer reads as 0, as the hardware's out-of-range constant
             // read (and the SPIR-V backend's bounded dynamic read) gives; an array index never reads past it.
-            const auto word_in = [&](u32 bank, u32 word_offset, GPUVAddr word_addr) -> u32 {
-                return VideoCommon::CbufArrayRead::WordInside(word_offset, cbufs[bank].size) ? read_handle_word(word_addr)
-                                                                                           : 0U;
+            const auto word_in = [&](u32 bank, u32 word_offset) -> u32 {
+                if (is_root(bank)) {
+                    return maxwell3d->native_root_tables.Read(bank, word_offset);
+                }
+                return VideoCommon::CbufArrayRead::WordInside(word_offset, cbufs[bank].size)
+                           ? read_handle_word(cbufs[bank].address + word_offset)
+                           : 0U;
             };
             if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
                           std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
                 if (desc.has_secondary) {
-                    ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
+                    ASSERT(is_root(desc.secondary_cbuf_index) || cbufs[desc.secondary_cbuf_index].enabled);
                     const u32 second_offset{desc.secondary_cbuf_offset};
-                    const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
-                                                 second_offset};
-                    const u32 lhs_raw{word_in(desc.cbuf_index, offset, addr) << desc.shift_left};
-                    const u32 rhs_raw{word_in(desc.secondary_cbuf_index, second_offset, separate_addr)
+                    const u32 lhs_raw{word_in(desc.cbuf_index, offset) << desc.shift_left};
+                    const u32 rhs_raw{word_in(desc.secondary_cbuf_index, second_offset)
                                       << desc.secondary_shift_left};
                     const u32 raw{lhs_raw | rhs_raw};
                     return TexturePair(raw, via_header_index);
                 }
             }
-            return TexturePair(word_in(desc.cbuf_index, offset, addr), via_header_index);
+            return TexturePair(word_in(desc.cbuf_index, offset), via_header_index);
         }};
         // Buffer-backed texture array: validates, downloads and reads the records (prepare_buffer_table, as read_handle at
         // index 0 did), then reuses the handles and exclusions decoded at the last draw when the records and every other
@@ -1857,13 +1953,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         // and logged, and the draw goes on (S13.43, item 2). Only an exclusion field outside the record throws.
         static VideoCommon::TableElementWarnings table_element_warnings;
         const auto buffer_handles{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable& {
-            const auto& source = desc.buffer_source;
-            prepare_buffer_table(desc, true);
+            auto live_source = desc.buffer_source;
+            const u64 live_size = prepare_buffer_table(desc, true);
+            live_source.size = static_cast<u32>((std::min)(live_size, u64{(std::numeric_limits<u32>::max)()}));
             const u32 tic_limit = regs.tex_header.limit;
             const u32 tsc_limit = regs.tex_sampler.limit;
             // TC-M1 (docs/draw-path-plan.md 32.96): four tables per descriptor, the last one tested first without hashing.
             const std::span<const u8> view{buffer_texture_bytes};
-            const VideoCommon::HandleTableKey table_key{source, desc.count, via_header_index, tic_limit, tsc_limit};
+            const VideoCommon::HandleTableKey table_key{live_source, desc.count, via_header_index, tic_limit, tsc_limit};
             auto& group = buffer_texture_handles.GroupOf(&desc);
             const auto probe = buffer_texture_handles.Find(group, table_key, view);
             if (probe.hit != nullptr) {
@@ -1881,18 +1978,18 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             static thread_local std::vector<u8> decode_excluded;
             using Outcome = VideoCommon::TableElementOutcome;
             const auto decode = VideoCommon::DecodeTableElementsFromBytes(
-                desc.count, source, source.size, tic_limit, tsc_limit, view,
+                desc.count, live_source, live_size, tic_limit, tsc_limit, view,
                 [&](u64 offset) { return read_buffer_texture_word(offset); },
                 [&](u32 raw) { return TexturePair(raw, via_header_index); }, decode_handles, decode_excluded,
                 [&](u32 index, Outcome outcome) {
                     if (!table_element_warnings.Take(outcome)) return;
                     // The handle word is read only when it is inside the table (it is, for every outcome but OutsideBuffer).
-                    const u64 offset = u64{index} * source.stride + source.offset;
+                    const u64 offset = u64{index} * live_source.stride + live_source.offset;
                     const bool readable = outcome != Outcome::OutsideBuffer;
                     LOG_WARNING(Render_Vulkan,
                                 "Buffer-backed texture table {:#x} (CB{}+{:#x}, field {:#x}, stride {}, {} bytes, {} elements): element {} is {}; handle {}; sampling a null view",
-                                buffer_texture_base, desc.cbuf_index, desc.cbuf_offset, source.offset, source.stride,
-                                source.size, desc.count, index, VideoCommon::TableElementOutcomeName(outcome),
+                                buffer_texture_base, desc.cbuf_index, desc.cbuf_offset, live_source.offset, live_source.stride,
+                                live_size, desc.count, index, VideoCommon::TableElementOutcomeName(outcome),
                                 readable ? fmt::format("{:#010x}", read_buffer_texture_word(offset))
                                          : std::string{"not read"});
                 });
@@ -1909,8 +2006,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
             // Reusable when the bytes held are everything the table reads (the exact bound, not the shader's widest
             // reading: a table over a smaller buffer than the shader's array reads no more than it has).
-            const VideoCommon::TableLayout layout = VideoCommon::PrepareTableLayout(desc.count, source, source.size);
-            const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, source, layout.element_end) <= view.size();
+            const VideoCommon::TableLayout layout = VideoCommon::PrepareTableLayout(desc.count, live_source, live_size);
+            const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, live_source, layout.element_end) <= view.size();
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
             // BC4-B2: the entry is valid only once the table is built; a failure inside Fill leaves it a miss.
             auto& entry = buffer_texture_handles.Fill(
@@ -1943,6 +2040,19 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             u32 unbound_bank{};
             WordSource unbound_source{WordSource::Bound};
             const auto index{Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
+                if (is_root(bank)) {
+                    const WordSource source = VideoCommon::ClassifyIndexWord(
+                        true, Tegra::NativeRootTables::Size, offset);
+                    if (source != WordSource::Bound) {
+                        if (!unbound) {
+                            unbound_bank = bank;
+                            unbound_source = source;
+                        }
+                        unbound = true;
+                        return 0U;
+                    }
+                    return maxwell3d->native_root_tables.Read(bank, offset);
+                }
                 const WordSource source = bank < cbufs.size()
                                               ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
                                               : WordSource::NotBound;
@@ -1958,7 +2068,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             })};
             if (unbound) count_case(BackStats::shared.single_record_cbuf_unbound);
             u64 base{}, size{};
-            if (desc.cbuf_index < cbufs.size() && cbufs[desc.cbuf_index].enabled) {
+            if (is_root(desc.cbuf_index)) {
+                base = read_root_u64(desc.cbuf_index, desc.cbuf_offset);
+                size = read_root_u64(desc.cbuf_index, desc.cbuf_offset + 8);
+            } else if (desc.cbuf_index < cbufs.size() && cbufs[desc.cbuf_index].enabled) {
                 const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
                 base = gpu_memory->Read<u64>(root);
                 size = gpu_memory->Read<u64>(root + 8);
@@ -2105,6 +2218,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         // unchanged, as for buffer-backed arrays. Decoding matches read_handle word for word.
         static thread_local std::vector<u8> cbuf_words;
         const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable* {
+            if (is_root(desc.cbuf_index) ||
+                (desc.has_secondary && is_root(desc.secondary_cbuf_index))) {
+                return nullptr;
+            }
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
             const u64 s_span = sizeof(u32);
@@ -2449,12 +2566,16 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     // PD-2 E1: the end of the buffer side; the render targets, the descriptors and the draw are recorded after it.
     buffer_commands.End();
     VideoCommon::BackStats::SideScope targets_side{sides_on, VideoCommon::DrawSides::Side::Texture};
+    if (uses_bindless_texture_heap) {
+        (void)texture_cache.SyncBindlessTextureHeap(false);
+    }
     texture_cache.UpdateRenderTargets(false);
     if (blocks_expanded) {
         const std::span<const VideoCommon::ImageViewInOut> view_span{views.data(), view_count};
         texture_cache.CheckFeedbackLoop(view_span);
         if (scheduler.HasFragmentBarrier() &&
-            (scheduler.RenderPassHasStores() || texture_cache.SamplesRenderTarget(view_span))) {
+            (uses_bindless_texture_heap || scheduler.RenderPassHasStores() ||
+             texture_cache.SamplesRenderTarget(view_span))) {
             scheduler.RequestOutsideRenderPassOperationContext();
         } else if (ColorFeedbackEndsPass(scheduler) && texture_cache.SamplesColorTarget(view_span)) {
             EndPassForColorFeedback(scheduler);
@@ -2474,7 +2595,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         const std::span<const VideoCommon::ImageViewInOut> fill_span{compact_fill.data(), compact_fill.size()};
         texture_cache.CheckFeedbackLoop(fill_span, compact_view_ids, feedback_banks);
         if (scheduler.HasFragmentBarrier() &&
-            (scheduler.RenderPassHasStores() ||
+            (uses_bindless_texture_heap || scheduler.RenderPassHasStores() ||
              texture_cache.SamplesRenderTarget(fill_span, compact_view_ids, feedback_banks))) {
             scheduler.RequestOutsideRenderPassOperationContext();
         } else if (ColorFeedbackEndsPass(scheduler) &&
@@ -2591,6 +2712,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     struct PreStep {
         const SingleRecordHandle* record;
         GPUVAddr base;
+        u64 size;
     };
     // Kept between draws (ConfigureImpl does not nest): buffer-backed arrays add hundreds of records per draw, past the
     // inline capacity of a small_vector, which then allocated on the heap for every draw. Sized up front and written in
@@ -2785,6 +2907,15 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     const auto texture_stage{[&](size_t stage, bool pre_step) LAMBDA_FORCEINLINE {
         const Shader::Info& info{stage_infos[stage]};
         const auto& cbufs{engine->state.shader_stages[stage].const_buffers};
+        const bool native_turing{engine->GetNativeMacroEngine().native_turing};
+        const auto is_root = [&](u32 bank) noexcept {
+            return native_turing && Tegra::NativeRootTables::IsBank(bank);
+        };
+        const auto read_root_u64 = [&](u32 bank, u32 offset) noexcept -> u64 {
+            const u64 lo = engine->native_root_tables.Read(bank, offset);
+            const u64 hi = engine->native_root_tables.Read(bank, offset + 4);
+            return lo | (hi << 32);
+        };
         // docs/draw-path-plan.md 31 (PD-2 E4e): what E captured for a table, an array or a record of this stage (CaptureHandles,
         // same key). Posted (Read): used in place of memory; a table or record not captured is a miss that throws (R never
         // downloads: the draw is not drawn, counted and logged). Verify (Compare): memory is read and compared with it.
@@ -2806,23 +2937,42 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 throw Shader::RuntimeError("Posted draw without the captured handle table or record");
             }
         }};
-        // Buffer-backed texture array, pre-step part: validates the root, the size and the mapping and returns the base of
-        // the table (the legacy prepare_buffer_table did this first, before its download).
-        const auto table_base{[&](const Shader::TextureDescriptor& desc) -> GPUVAddr {
-            ASSERT(cbufs[desc.cbuf_index].enabled);
-            const auto& source = desc.buffer_source;
-            const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-            const GPUVAddr base = gpu_memory->Read<u64>(root);
-            if (gpu_memory->Read<u64>(root + 8) != source.size || !base ||
-                base + source.size < base || !gpu_memory->IsFullyMappedRange(base, source.size))
+        // Buffer-backed texture array, pre-step part: validates the root, the size and the mapping and returns the base and
+        // live byte size of the table (0, 0 when the constant buffer is disabled or empty).
+        const auto table_base{[&](const Shader::TextureDescriptor& desc) -> std::pair<GPUVAddr, u64> {
+            GPUVAddr base{};
+            u64 live_size{};
+            if (is_root(desc.cbuf_index)) {
+                base = read_root_u64(desc.cbuf_index, desc.cbuf_offset);
+                live_size = read_root_u64(desc.cbuf_index, desc.cbuf_offset + 8);
+            } else if (!cbufs[desc.cbuf_index].enabled) {
+                static Common::LogBudget unbound_budget;
+                if (const auto note = unbound_budget.Next(); note.log) {
+                    LOG_WARNING(Render_Vulkan,
+                                "Buffer-backed texture table root CB{}+{:#x} (stage {}, count {}) is "
+                                "disabled; binding null views (total {})",
+                                desc.cbuf_index, desc.cbuf_offset, stage, desc.count, note.total);
+                }
+                return {0, 0};
+            } else {
+                const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                base = gpu_memory->Read<u64>(root);
+                live_size = gpu_memory->Read<u64>(root + 8);
+            }
+            if (!base || live_size == 0) {
+                return {0, 0};
+            }
+            if (base + live_size < base || !gpu_memory->IsFullyMappedRange(base, live_size))
                 throw Shader::RuntimeError("Buffer-backed texture array changed or is unmapped");
-            return base;
+            return {base, live_size};
         }};
         // Pre-step part: downloads the bytes the GPU wrote (the buffer cache), so that the texture side only reads memory.
-        const auto download_table{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) {
-            const auto& source = desc.buffer_source;
+        const auto download_table{[&](const Shader::TextureDescriptor& desc, GPUVAddr base, u64 live_size) {
+            if (!base || live_size == 0) {
+                return;
+            }
             GPUVAddr expected = base;
-            for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(base, source.size)) {
+            for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(base, live_size)) {
                 const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
                 if (range_address != expected || !range_size || !device_address)
                     throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
@@ -2838,16 +2988,23 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 }
                 expected += range_size;
             }
-            if (expected != base + source.size)
+            if (expected != base + live_size)
                 throw Shader::RuntimeError("Incomplete texture-handle buffer mapping");
         }};
         // Texture side part: reads the records into buffer_texture_bytes, with the base (validated and downloaded in the
         // pre-step) in buffer_texture_base. It reads no record: what the elements are is decided after it (S13.43, S13d-D4).
-        const auto prepare_buffer_table{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) {
+        const auto prepare_buffer_table{[&](const Shader::TextureDescriptor& desc, GPUVAddr base, u64 live_size) {
             buffer_texture_base = base;
             buffer_texture_captured = false;
             buffer_texture_shared_id = 0;
-            const u64 span = HandleTableSpan(desc);
+            if (!base || live_size == 0) {
+                buffer_texture_bytes.clear();
+                buffer_texture_view = {};
+                return;
+            }
+            const auto& source = desc.buffer_source;
+            const u64 span = (std::min)(live_size,
+                u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
             const RV::BlockCapture* const captured = captured_block(desc);
             if (reading_capture) {
                 require_captured(captured);
@@ -2868,7 +3025,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             }
         }};
         const auto read_handle{[&](const auto& desc, u32 index) {
-            ASSERT(cbufs[desc.cbuf_index].enabled);
+            ASSERT(is_root(desc.cbuf_index) || cbufs[desc.cbuf_index].enabled);
             if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&>) {
                 // A texture descriptor with a buffer source is a table or a record, resolved before the elements (PreStep
                 // below); one read here would be a descriptor classified wrongly.
@@ -2876,28 +3033,29 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             }
             const u32 index_offset{index << desc.size_shift};
             const u32 offset{desc.cbuf_offset + index_offset};
-            const GPUVAddr addr{cbufs[desc.cbuf_index].address + offset};
             // S18 D1: a word past the bound constant buffer reads as 0, as the hardware's out-of-range constant
             // read (and the SPIR-V backend's bounded dynamic read) gives; an array index never reads past it.
-            const auto word_in = [&](u32 bank, u32 word_offset, GPUVAddr word_addr) -> u32 {
-                return VideoCommon::CbufArrayRead::WordInside(word_offset, cbufs[bank].size) ? read_handle_word(word_addr)
-                                                                                           : 0U;
+            const auto word_in = [&](u32 bank, u32 word_offset) -> u32 {
+                if (is_root(bank)) {
+                    return engine->native_root_tables.Read(bank, word_offset);
+                }
+                return VideoCommon::CbufArrayRead::WordInside(word_offset, cbufs[bank].size)
+                           ? read_handle_word(cbufs[bank].address + word_offset)
+                           : 0U;
             };
             if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
                           std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
                 if (desc.has_secondary) {
-                    ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
+                    ASSERT(is_root(desc.secondary_cbuf_index) || cbufs[desc.secondary_cbuf_index].enabled);
                     const u32 second_offset{desc.secondary_cbuf_offset};
-                    const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
-                                                 second_offset};
-                    const u32 lhs_raw{word_in(desc.cbuf_index, offset, addr) << desc.shift_left};
-                    const u32 rhs_raw{word_in(desc.secondary_cbuf_index, second_offset, separate_addr)
+                    const u32 lhs_raw{word_in(desc.cbuf_index, offset) << desc.shift_left};
+                    const u32 rhs_raw{word_in(desc.secondary_cbuf_index, second_offset)
                                       << desc.secondary_shift_left};
                     const u32 raw{lhs_raw | rhs_raw};
                     return TexturePair(raw, via_header_index);
                 }
             }
-            return TexturePair(word_in(desc.cbuf_index, offset, addr), via_header_index);
+            return TexturePair(word_in(desc.cbuf_index, offset), via_header_index);
         }};
         // Buffer-backed texture array: reads the records (prepare_buffer_table, after the validation and the download of the
         // pre-step), then reuses the handles and exclusions decoded at the last draw when the records and every other
@@ -2906,14 +3064,15 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         // handle (outside the buffer, excluded, past the TIC or TSC table) is a null element with the pair (0, 0), counted
         // and logged, and the draw goes on (S13.43, item 2). Only an exclusion field outside the record throws.
         static VideoCommon::TableElementWarnings table_element_warnings;
-        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) -> const VideoCommon::CompactTextureTable& {
-            const auto& source = desc.buffer_source;
-            prepare_buffer_table(desc, base);
+        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc, GPUVAddr base, u64 live_size) -> const VideoCommon::CompactTextureTable& {
+            auto live_source = desc.buffer_source;
+            live_source.size = static_cast<u32>((std::min)(live_size, u64{(std::numeric_limits<u32>::max)()}));
+            prepare_buffer_table(desc, base, live_size);
             const u32 tic_limit = regs.tex_header.limit;
             const u32 tsc_limit = regs.tex_sampler.limit;
             // TC-M1 (docs/draw-path-plan.md 32.96): four tables per descriptor, the last one tested first without hashing.
             const std::span<const u8> view{buffer_texture_view};
-            const VideoCommon::HandleTableKey table_key{source, desc.count, via_header_index, tic_limit, tsc_limit};
+            const VideoCommon::HandleTableKey table_key{live_source, desc.count, via_header_index, tic_limit, tsc_limit};
             auto& group = buffer_texture_handles.GroupOf(&desc);
             const auto probe = buffer_texture_handles.Find(group, table_key, view, buffer_texture_shared_id);
             if (probe.hit != nullptr) {
@@ -2931,18 +3090,18 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             static thread_local std::vector<u8> decode_excluded;
             using Outcome = VideoCommon::TableElementOutcome;
             const auto decode = VideoCommon::DecodeTableElementsFromBytes(
-                desc.count, source, source.size, tic_limit, tsc_limit, view,
+                desc.count, live_source, live_size, tic_limit, tsc_limit, view,
                 [&](u64 offset) { return read_buffer_texture_word(offset); },
                 [&](u32 raw) { return TexturePair(raw, via_header_index); }, decode_handles, decode_excluded,
                 [&](u32 index, Outcome outcome) {
                     if (!table_element_warnings.Take(outcome)) return;
                     // The handle word is read only when it is inside the table (it is, for every outcome but OutsideBuffer).
-                    const u64 offset = u64{index} * source.stride + source.offset;
+                    const u64 offset = u64{index} * live_source.stride + live_source.offset;
                     const bool readable = outcome != Outcome::OutsideBuffer;
                     LOG_WARNING(Render_Vulkan,
                                 "Buffer-backed texture table {:#x} (CB{}+{:#x}, field {:#x}, stride {}, {} bytes, {} elements): element {} is {}; handle {}; sampling a null view",
-                                buffer_texture_base, desc.cbuf_index, desc.cbuf_offset, source.offset, source.stride,
-                                source.size, desc.count, index, VideoCommon::TableElementOutcomeName(outcome),
+                                buffer_texture_base, desc.cbuf_index, desc.cbuf_offset, live_source.offset, live_source.stride,
+                                live_size, desc.count, index, VideoCommon::TableElementOutcomeName(outcome),
                                 readable ? fmt::format("{:#010x}", read_buffer_texture_word(offset))
                                          : std::string{"not read"});
                 });
@@ -2959,8 +3118,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             }
             // Reusable when the bytes held are everything the table reads (the exact bound, not the shader's widest
             // reading: a table over a smaller buffer than the shader's array reads no more than it has).
-            const VideoCommon::TableLayout layout = VideoCommon::PrepareTableLayout(desc.count, source, source.size);
-            const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, source, layout.element_end) <= view.size();
+            const VideoCommon::TableLayout layout = VideoCommon::PrepareTableLayout(desc.count, live_source, live_size);
+            const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, live_source, layout.element_end) <= view.size();
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
             // BC4-B2: the entry is valid only once the table is built; a failure inside Fill leaves it a miss.
             auto& entry = buffer_texture_handles.Fill(
@@ -3012,6 +3171,19 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             } else {
                 const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
                 index = Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
+                    if (is_root(bank)) {
+                        const WordSource source = VideoCommon::ClassifyIndexWord(
+                            true, Tegra::NativeRootTables::Size, offset);
+                        if (source != WordSource::Bound) {
+                            if (!unbound) {
+                                unbound_bank = bank;
+                                unbound_source = source;
+                            }
+                            unbound = true;
+                            return 0U;
+                        }
+                        return engine->native_root_tables.Read(bank, offset);
+                    }
                     const WordSource source = bank < cbufs.size()
                                                   ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
                                                   : WordSource::NotBound;
@@ -3025,7 +3197,10 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                     }
                     return read_handle_word(cbufs[bank].address + offset);
                 });
-                if (desc.cbuf_index < cbufs.size() && cbufs[desc.cbuf_index].enabled) {
+                if (is_root(desc.cbuf_index)) {
+                    base = read_root_u64(desc.cbuf_index, desc.cbuf_offset);
+                    size = read_root_u64(desc.cbuf_index, desc.cbuf_offset + 8);
+                } else if (desc.cbuf_index < cbufs.size() && cbufs[desc.cbuf_index].enabled) {
                     const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
                     base = gpu_memory->Read<u64>(root);
                     size = gpu_memory->Read<u64>(root + 8);
@@ -3188,6 +3363,10 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         // unchanged, as for buffer-backed arrays. Decoding matches read_handle word for word.
         auto& cbuf_words = scratch.cbuf_words;
         const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable* {
+            if (is_root(desc.cbuf_index) ||
+                (desc.has_secondary && is_root(desc.secondary_cbuf_index))) {
+                return nullptr;
+            }
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
             const RV::BlockCapture* const captured = captured_block(desc);
@@ -3260,19 +3439,19 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             for (const auto& desc : info.texture_descriptors) {
                 switch (classify(desc)) {
                 case Kind::Record:
-                    pre_steps.push_back({&single_record(desc), 0});
+                    pre_steps.push_back({&single_record(desc), 0, 0});
                     break;
                 case Kind::Table: {
                     if (reading_capture) {
                         // E4e: E validated the root and found the table clean: nothing to download, the base is E's.
                         const RV::BlockCapture* const captured = captured_block(desc);
                         require_captured(captured);
-                        pre_steps.push_back({nullptr, captured->base});
+                        pre_steps.push_back({nullptr, captured->base, desc.buffer_source.size});
                         break;
                     }
-                    const GPUVAddr base = table_base(desc);
-                    download_table(desc, base);
-                    pre_steps.push_back({nullptr, base});
+                    const auto [base, live_size] = table_base(desc);
+                    download_table(desc, base, live_size);
+                    pre_steps.push_back({nullptr, base, live_size});
                     break;
                 }
                 case Kind::CbufArray:
@@ -3298,7 +3477,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 }
                 break;
             case Kind::Table: {
-                const VideoCommon::CompactTextureTable& decoded = buffer_handles(desc, pre_steps.at(pre_next++).base);
+                const auto& step = pre_steps.at(pre_next++);
+                const VideoCommon::CompactTextureTable& decoded = buffer_handles(desc, step.base, step.size);
                 // Samplers resolve here, in binding order, one per distinct TSC; views resolve with
                 // the draw's other views (FillImageViews), one per distinct TIC.
                 add_compact_block(decoded, desc.count, TableBlock);
@@ -3506,7 +3686,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                     ASSERT(desc.count == 1);
                     // Inventory 7.9.42: a buffer behind a pointer table carries the entry's offset in it.
                     buffer_cache.BindGraphicsStorageBuffer(stage, ssbo_index, desc.cbuf_index,
-                                                           desc.cbuf_offset, desc.is_written, desc.indirect_offset);
+                                                           desc.cbuf_offset, desc.is_written, desc.indirect_offset,
+                                                           desc.is_bindless_cbuf);
                     ++ssbo_index;
                 }
             }
@@ -3726,7 +3907,8 @@ bool GraphicsPipeline::ConfigureEHalf(bool is_indexed) {
             for (const auto& desc : stage_infos[stage].storage_buffers_descriptors) {
                 DEBUG_ASSERT(desc.count == 1);
                 buffer_cache.BindGraphicsStorageBuffer(stage, ssbo_index, desc.cbuf_index,
-                                                       desc.cbuf_offset, desc.is_written, desc.indirect_offset);
+                                                       desc.cbuf_offset, desc.is_written, desc.indirect_offset,
+                                                       desc.is_bindless_cbuf);
                 ++ssbo_index;
             }
         }
@@ -3847,6 +4029,8 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         }
     }
 
+    const VkDescriptorSet bindless_set =
+        uses_bindless_texture_heap ? texture_cache.SyncBindlessTextureHeap(false) : VK_NULL_HANDLE;
     scheduler.RequestRenderpass(texture_cache.GetFramebuffer(), writes_depth_stencil);
     if (!is_built.load(std::memory_order::relaxed)) {
         // Wait for the pipeline to be built
@@ -3885,7 +4069,8 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     }
 
     bool update_descriptors = true;
-    if (descriptor_set_layout && !uses_push_descriptor && !uses_descriptor_buffer) {
+    if (descriptor_set_layout && !uses_push_descriptor && !uses_descriptor_buffer &&
+        descriptor_update_template) {
         const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
         // The comparison runs only when the pipeline stays bound and the ring generation still holds.
         const bool compares = !bind_pipeline && has_last_payload;
@@ -3919,7 +4104,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     rescale_wanted.known = true;
     const bool push_rescaling = scheduler.UpdateRescalePush(rescale_wanted);
     const bool check_rescaling = scheduler.DrawShortcutsCheck();
-    scheduler.Record([this, descriptor_data, bind_pipeline, update_descriptors,
+    scheduler.Record([this, descriptor_data, bind_pipeline, update_descriptors, bindless_set,
                       descriptor_buffer_offset, descriptor_buffer_chunk, bind_descriptor_buffer,
                       rescaling_data = rescaling.Data(), is_rescaling, update_rescaling,
                       uses_render_area = render_area.uses_render_area,
@@ -3975,22 +4160,28 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                  RENDERAREA_LAYOUT_OFFSET, sizeof(render_area_data),
                                  &render_area_data);
         }
-        if (!descriptor_set_layout) {
-            return;
+        if (descriptor_set_layout) {
+            if (uses_descriptor_buffer) {
+                const u32 buffer_index{};
+                cmdbuf.SetDescriptorBufferOffsetsEXT(VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                                     *pipeline_layout, 0, buffer_index,
+                                                     descriptor_buffer_offset);
+            } else if (uses_push_descriptor) {
+                if (descriptor_update_template) {
+                    cmdbuf.PushDescriptorSetWithTemplateKHR(*descriptor_update_template,
+                                                            *pipeline_layout, 0, descriptor_data);
+                }
+            } else if (update_descriptors && descriptor_update_template) {
+                const VkDescriptorSet descriptor_set{descriptor_allocator.Commit()};
+                const vk::Device& dev{device.GetLogical()};
+                dev.UpdateDescriptorSet(descriptor_set, *descriptor_update_template, descriptor_data);
+                cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_layout, 0,
+                                          descriptor_set, nullptr);
+            }
         }
-        if (uses_descriptor_buffer) {
-            const u32 buffer_index{};
-            cmdbuf.SetDescriptorBufferOffsetsEXT(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_layout,
-                                                 0, buffer_index, descriptor_buffer_offset);
-        } else if (uses_push_descriptor) {
-            cmdbuf.PushDescriptorSetWithTemplateKHR(*descriptor_update_template, *pipeline_layout,
-                                                    0, descriptor_data);
-        } else if (update_descriptors) {
-            const VkDescriptorSet descriptor_set{descriptor_allocator.Commit()};
-            const vk::Device& dev{device.GetLogical()};
-            dev.UpdateDescriptorSet(descriptor_set, *descriptor_update_template, descriptor_data);
-            cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_layout, 0,
-                                      descriptor_set, nullptr);
+        if (bindless_set != VK_NULL_HANDLE) {
+            cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_layout,
+                                      Shader::Info::BINDLESS_HEAP_SET, bindless_set, nullptr);
         }
     });
     BackStats::Mark(BackStats::DescRecord);

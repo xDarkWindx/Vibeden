@@ -924,8 +924,10 @@ VkViewport GetViewportState(const Device& device, const Maxwell& regs, size_t in
                           src.swizzle.y == Maxwell::ViewportSwizzle::NegativeY;
 
     if (lower_left) {
-        // Flip by surface clip height
-        y += conv(static_cast<f32>(regs.surface_clip.height));
+        // Flip by surface clip height: Y_vk = H - Y_hw, so viewport.y = H - (translate_y - scale_y)
+        // and viewport.height = -2 * scale_y. This agrees with y + H when y == 0 and keeps
+        // sub-viewports and negative-height LowerLeft viewports inside the render area.
+        y = conv(static_cast<f32>(regs.surface_clip.height)) - y;
         height = -height;
     }
 
@@ -5921,7 +5923,10 @@ bool RasterizerVulkan::TryPostDispatch() {
     ComputePipeline* const pipeline = pipeline_cache.CurrentComputePipeline();
     facts.pipeline_ready = pipeline != nullptr && pipeline->IsBuilt();
     facts.texel_buffers =
-        pipeline != nullptr && (pipeline->HasTexelBuffers() || pipeline->HasByteAddressedImages());
+        pipeline != nullptr && (pipeline->HasTexelBuffers() || pipeline->HasByteAddressedImages() ||
+                                pipeline->HasBufferTextureHandles() ||
+                                pipeline->HasDynamicPointerPool() ||
+                                pipeline->HasBindlessTextureHeap());
     const auto& qmd = kepler_compute->launch_description;
     const std::array<u32, 3> grid{qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z};
     const std::array<u32, 3> max_grid{device.GetMaxComputeWorkGroupCount()};
@@ -6343,7 +6348,10 @@ void RasterizerVulkan::DispatchCompute() {
     std::optional<VideoCommon::RenderView::DispatchCensusFacts> census;
     if (split_sides && BackStats::Enabled()) {
         census.emplace();
-        census->texel_buffers = pipeline->HasTexelBuffers() || pipeline->HasByteAddressedImages();
+        census->texel_buffers = pipeline->HasTexelBuffers() || pipeline->HasByteAddressedImages() ||
+                                pipeline->HasBufferTextureHandles() ||
+                                pipeline->HasDynamicPointerPool() ||
+                                pipeline->HasBindlessTextureHeap();
         census->pipeline_not_built = !pipeline->IsBuilt();
         census->buffer_sync = Settings::IsGPUFenceBehaviorAccurate();
         // The posted draw's set (TryPostDraw): what reads E's state from the body, or a statistic that reaches the
@@ -6368,6 +6376,7 @@ void RasterizerVulkan::DispatchCompute() {
             texture_cache_runtime.RetireByteAddressedShadow(*byte_addressed_shadow);
         }
         if (dispatched) {
+            texture_cache.MarkBindlessHeapDirty();
             buffer_cache.runtime.FlushStorageWrites();
         }
         buffer_cache.EndListCopyProducer();
@@ -6398,7 +6407,9 @@ void RasterizerVulkan::DispatchCompute() {
     // buffers stays joint.
     const VideoCommon::RenderView::ComputeSidesPlan sides_plan = VideoCommon::RenderView::DecideComputeSides(
         static_cast<VideoCommon::RenderView::ComputeSidesMode>(Core::Policy::Session().compute_sides),
-        pipeline->HasTexelBuffers() || pipeline->HasByteAddressedImages());
+        pipeline->HasTexelBuffers() || pipeline->HasByteAddressedImages() ||
+            pipeline->HasBufferTextureHandles() || pipeline->HasDynamicPointerPool() ||
+            pipeline->HasBindlessTextureHeap());
     if (census) {
         VideoCommon::RenderView::compute_sides_counters.NotePlan(sides_plan.reason);
     }
@@ -7803,6 +7814,7 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
     if (writes.empty()) {
         return;
     }
+    texture_cache.MarkBindlessHeapDirty();
     // Async posted fast path: when none of the held guest writes overlap any live texture, any page marked
     // for an unplayed packet on R, or any shader cache entry, run buffer_cache.CachedWriteMemory detached
     // into a PacketKind::BufferOp on GPURender without catching R up or locking texture_cache.mutex.
@@ -8247,6 +8259,7 @@ bool RasterizerVulkan::TryCacheInvalidation(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::InvalidateGPUCache() {
+    texture_cache.MarkBindlessHeapDirty();
     gpu.InvalidateGPUCache();
 }
 
@@ -8814,6 +8827,7 @@ bool RasterizerVulkan::TryPostFragmentBarrier() {
 }
 
 void RasterizerVulkan::FragmentBarrier() {
+    texture_cache.MarkBindlessHeapDirty();
     // PD2-E5-B5: with render_thread=on the barrier is a packet R plays in order, instead of E catching R up for it.
     if (render_thread_on && TryPostFragmentBarrier()) {
         return;
@@ -8832,6 +8846,7 @@ void RasterizerVulkan::FragmentBarrier() {
 }
 
 void RasterizerVulkan::TiledCacheBarrier() {
+    texture_cache.MarkBindlessHeapDirty();
     // PD2-E5-B5: a declared no-op, so it does not catch R up either (nothing is recorded that R's order could change).
     // TODO: Implementing tiled barriers requires rewriting a good chunk of the Vulkan backend
 }

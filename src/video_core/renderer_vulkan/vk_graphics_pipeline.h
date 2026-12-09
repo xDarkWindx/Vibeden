@@ -472,6 +472,7 @@ private:
     std::atomic_bool is_built{false};
     bool uses_push_descriptor{false};
     bool uses_descriptor_buffer{false};
+    bool uses_bindless_texture_heap{false};
     /// The pipeline takes the split body (docs/draw-path-plan.md 24.3): the entry ranges tile the layout and no stage has
     /// texture or image buffer descriptors (their view and their binding need both caches). Set by the constructor.
     bool split_body{false};

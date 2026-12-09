@@ -201,6 +201,23 @@ void TranslatorVisitor::ATOM(u64 insn) {
     GlobalAtomic(*this, atom.dest_reg, atom.operand_reg, offset, atom.size, atom.op, true);
 }
 
+void TranslatorVisitor::ATOM_cas(u64 insn) {
+    union {
+        u64 raw;
+        BitField<0, 8, IR::Reg> dest_reg;
+        BitField<20, 8, IR::Reg> operand_reg;
+        BitField<49, 3, AtomSize> size;
+    } const atom{insn};
+    if (atom.size != AtomSize::U32 && atom.size != AtomSize::S32) {
+        throw NotImplementedException("ATOM.CAS Size {}", atom.size.Value());
+    }
+    const IR::U64 offset{AtomOffset(*this, insn)};
+    const IR::U32 cmp{X(atom.operand_reg)};
+    const IR::U32 swap{X(atom.operand_reg + 1)};
+    const IR::U32 result{ir.GlobalAtomicCompareExchange(offset, cmp, swap)};
+    X(atom.dest_reg, result);
+}
+
 void TranslatorVisitor::RED(u64 insn) {
     union {
         u64 raw;

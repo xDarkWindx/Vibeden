@@ -36,6 +36,9 @@ struct BufferTextureAddress {
     IR::U32 base_index;
     u32 index_bias{};
     u32 forms{};
+    u32 handle_and_mask{0xffffffffu};
+    u32 handle_umin{};
+    u32 handle_or_bits{};
 };
 
 namespace BufferTexture {
@@ -203,8 +206,8 @@ inline std::optional<LoadShape> ParseLoad(IR::Value value, const Info& info) {
     const auto binding = Constant(load->Arg(0));
     if (!binding || *binding >= info.storage_buffers_descriptors.size()) return {};
     const auto& buffer = info.storage_buffers_descriptors[*binding];
-    // Inventory 7.9.42: a table entry's pointer is not the constant buffer word CbufLow compares with.
-    if (buffer.count != 1 || buffer.is_written || buffer.indirect_offset != ~0U) return {};
+    // Inventory 7.9.42: a table entry's pointer or bindless cbuf is not the constant buffer word CbufLow compares with.
+    if (buffer.count != 1 || buffer.is_written || buffer.indirect_offset != ~0U || buffer.is_bindless_cbuf) return {};
     const auto* subtract = load->Arg(1).TryInstRecursive();
     if (!subtract || subtract->GetOpcode() != IR::Opcode::ISub32) return {};
     const auto* align = subtract->Arg(1).TryInstRecursive();
@@ -213,11 +216,16 @@ inline std::optional<LoadShape> ParseLoad(IR::Value value, const Info& info) {
     const auto mask = Constant(align->Arg(1));
     if (!mask || !*mask || ((~*mask + 1U) & ~*mask) != 0) return {};
     const auto* address = subtract->Arg(0).TryInstRecursive();
-    if (!address || address->GetOpcode() != IR::Opcode::IAdd32) return {};
     IR::Value relative;
-    if (CbufLow(address->Arg(0), buffer.cbuf_index, buffer.cbuf_offset)) relative = address->Arg(1);
-    else if (CbufLow(address->Arg(1), buffer.cbuf_index, buffer.cbuf_offset)) relative = address->Arg(0);
-    else return {};
+    if (CbufLow(subtract->Arg(0), buffer.cbuf_index, buffer.cbuf_offset)) {
+        relative = IR::Value{0U};
+    } else if (address && address->GetOpcode() == IR::Opcode::IAdd32) {
+        if (CbufLow(address->Arg(0), buffer.cbuf_index, buffer.cbuf_offset)) relative = address->Arg(1);
+        else if (CbufLow(address->Arg(1), buffer.cbuf_index, buffer.cbuf_offset)) relative = address->Arg(0);
+        else return {};
+    } else {
+        return {};
+    }
     return LoadShape{buffer.cbuf_index, buffer.cbuf_offset, component, relative};
 }
 
@@ -243,8 +251,16 @@ inline std::optional<BufferTextureAddress> MakeAddress(const LoadShape& shape, I
 }
 
 /// `relative` as index * stride + field: the optional constant on the right is the field, the rest must be a product.
+/// A constant `relative` addresses a single fixed field in record 0 (stride = total + 4).
 inline std::optional<BufferTextureAddress> ResolveRelative(const LoadShape& shape, IR::Value relative) {
     u64 offset = shape.component;
+    if (const auto fixed = Constant(relative)) {
+        const u64 total = offset + *fixed;
+        if ((total & 3) || total > 0xfffffff0ULL) return {};
+        return BufferTextureAddress{shape.cbuf_index, shape.cbuf_offset, static_cast<u32>(total),
+                                    static_cast<u32>(total + 4), IR::U32{IR::Value{0U}},
+                                    IR::U32{IR::Value{0U}}, 0, 0};
+    }
     const auto* add = relative.TryInstRecursive();
     if (add && add->GetOpcode() == IR::Opcode::IAdd32) {
         if (const auto right_constant = Constant(add->Arg(1))) { offset += *right_constant; relative = add->Arg(0); }
@@ -267,7 +283,9 @@ inline bool SameRecord(const BufferTextureAddress& field, const BufferTextureAdd
 }
 inline bool SameArray(const BufferTextureAddress& a, const BufferTextureAddress& b) {
     return a.cbuf_index == b.cbuf_index && a.cbuf_offset == b.cbuf_offset &&
-           a.offset == b.offset && a.stride == b.stride && a.index_bias == b.index_bias;
+           a.offset == b.offset && a.stride == b.stride && a.index_bias == b.index_bias &&
+           a.handle_and_mask == b.handle_and_mask && a.handle_umin == b.handle_umin &&
+           a.handle_or_bits == b.handle_or_bits;
 }
 
 /// How many handle uses each form of S13 acted on in one pass, and how many B wrappers were refused for lack of the
@@ -500,6 +518,34 @@ private:
         auto result = Track(value, program.info);
         if (!result && (inst->GetOpcode() == IR::Opcode::BitCastU32F32 || inst->GetOpcode() == IR::Opcode::BitCastF32U32))
             result = FindRaw(inst->Arg(0));
+        // Unwrap constant word transforms applied to a buffer-loaded handle:
+        // BitwiseOr32(UMax32(BitwiseAnd32(load, mask), umin), or_bits).
+        if (!result && (inst->GetOpcode() == IR::Opcode::BitwiseOr32 ||
+                        inst->GetOpcode() == IR::Opcode::UMax32 ||
+                        inst->GetOpcode() == IR::Opcode::BitwiseAnd32)) {
+            for (u32 side = 0; side < 2; ++side) {
+                const auto imm = Constant(inst->Arg(1 - side));
+                if (!imm) continue;
+                auto inner = FindRaw(inst->Arg(side));
+                if (!inner) continue;
+                if (inst->GetOpcode() == IR::Opcode::BitwiseOr32) {
+                    inner->handle_or_bits |= *imm;
+                    result = std::move(inner);
+                    break;
+                }
+                if (inst->GetOpcode() == IR::Opcode::UMax32 && inner->handle_or_bits == 0) {
+                    inner->handle_umin = (std::max)(inner->handle_umin, *imm);
+                    result = std::move(inner);
+                    break;
+                }
+                if (inst->GetOpcode() == IR::Opcode::BitwiseAnd32 &&
+                    inner->handle_or_bits == 0 && inner->handle_umin == 0) {
+                    inner->handle_and_mask &= *imm;
+                    result = std::move(inner);
+                    break;
+                }
+            }
+        }
         if (!result && inst->GetOpcode() == IR::Opcode::SelectU32) {
             const auto a = FindRaw(inst->Arg(1)), b = FindRaw(inst->Arg(2));
             if (a && b && SameArray(*a, *b)) {

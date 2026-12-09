@@ -80,10 +80,22 @@
 //     preserves un-clamped value on false, and SPIR-V Clamp/FPMin/FPMax use NaN-defined OpNMin/OpNMax.
 //   Translation 18 (records unchanged): native LDG.CG propagates coherent global memory to SPIR-V SSBO Coherent
 //     decoration, and OpControlBarrier carries UniformMemory/ImageMemory when global/image memory is written or coherent.
-//   Record 14 / Translation 19: Ampere USEL scans back up to 8 non-uniform non-branching instructions to fold
+//   Record 15 / Translation 20: Ampere USEL scans back up to 8 non-uniform non-branching instructions to fold
 //     UISETP + USEL into IMNMX.U32 for indirect jump-table tracking (ported from Djihads80/eglantine cefcf3a9);
 //     ProgramCapture recognizes IMAD.SHL.U32 (0x824 * 4) beside SHF.L for BRX jump-table capture.
+//   Record 16 / Translation 21: Ampere lowering adds cx[URn][offset] bindless constant-buffer operands decoded from
+//     URn:UR(n+1) into read-only storage descriptors; BufferTexture supports constant And/UMax/Or handle transforms
+//     and compute-stage buffer-backed texture arrays.
+//   Record 16 / Translation 22: CollectPointerSlots peels constant IAdd32 offsets over Phi/Select of scaled
+//     array indices; Vulkan compute dynamic pointer arrays bind via a runtime-coalesced SSBO pool with exact
+//     [base, end) range metadata; SPIR-V native global bounds rejects null (0) base addresses.
+//   Record 17 / Translation 23: Ampere lowering adds LDC cx[URn][Ra+imm] (0x582), bindless ULDC cx[URn][imm] (0xab9),
+//     PIXLD.MY_INDEX (0x925), ISBERD.O mesh output reads (0x923), ATOMG integer ops (0x3a8/0x9a8), DEPBAR SB0..SB5
+//     (0x91a), 0xf60 1D/AOFFI uniform-handle sampling, and 64-bit SURED/image atomics (ImageFormat::R64_UINT).
+//   Record 18 / Translation 24: Ampere lowering adds MATCH.ANY (0x3a1), TXD.B (0x36d), ATOMG.E.CAS (0x3a9),
+//     SHF cbuf high word (0x619), FMNMX register shadowing, and persistent-loop BRA self-loop termination;
+//     SPIR-V adds packed mesh EmitIsbeWriteMapU32 and Set 1 global bindless texture heap routing.
 namespace Shader {
-inline constexpr u32 RECORD_REVISION = 15;
-inline constexpr u32 TRANSLATION_REVISION = 20;
+inline constexpr u32 RECORD_REVISION = 18;
+inline constexpr u32 TRANSLATION_REVISION = 24;
 } // namespace Shader

@@ -90,7 +90,7 @@ void ComputePipeline::Configure() {
         ASSERT(desc.count == 1);
         // No proven write extent here ({}); inventory 7.9.42: the offset of the entry behind a pointer table.
         buffer_cache.BindComputeStorageBuffer(ssbo_index, desc.cbuf_index, desc.cbuf_offset,
-                                              desc.is_written, {}, desc.indirect_offset);
+                                              desc.is_written, {}, desc.indirect_offset, desc.is_bindless_cbuf);
         ++ssbo_index;
     }
     // docs/critical-path-study.md 10.141 DC2: the tables are read from the engine here, not by the texture cache.

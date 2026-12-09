@@ -132,6 +132,7 @@ bool Inst::MayHaveSideEffects() const noexcept {
     case Opcode::GlobalAtomicOr32:
     case Opcode::GlobalAtomicXor32:
     case Opcode::GlobalAtomicExchange32:
+    case Opcode::GlobalAtomicCompareExchange32:
     case Opcode::GlobalAtomicIAdd64:
     case Opcode::GlobalAtomicSMin64:
     case Opcode::GlobalAtomicUMin64:
@@ -168,6 +169,7 @@ bool Inst::MayHaveSideEffects() const noexcept {
     case Opcode::StorageAtomicOr32:
     case Opcode::StorageAtomicXor32:
     case Opcode::StorageAtomicExchange32:
+    case Opcode::StorageAtomicCompareExchange32:
     case Opcode::StorageAtomicIAdd64:
     case Opcode::StorageAtomicSMin64:
     case Opcode::StorageAtomicUMin64:
@@ -229,6 +231,33 @@ bool Inst::MayHaveSideEffects() const noexcept {
     case IR::Opcode::ImageAtomicOr32:
     case IR::Opcode::ImageAtomicXor32:
     case IR::Opcode::ImageAtomicExchange32:
+    case IR::Opcode::BindlessImageAtomicIAdd64:
+    case IR::Opcode::BindlessImageAtomicSMin64:
+    case IR::Opcode::BindlessImageAtomicUMin64:
+    case IR::Opcode::BindlessImageAtomicSMax64:
+    case IR::Opcode::BindlessImageAtomicUMax64:
+    case IR::Opcode::BindlessImageAtomicAnd64:
+    case IR::Opcode::BindlessImageAtomicOr64:
+    case IR::Opcode::BindlessImageAtomicXor64:
+    case IR::Opcode::BindlessImageAtomicExchange64:
+    case IR::Opcode::BoundImageAtomicIAdd64:
+    case IR::Opcode::BoundImageAtomicSMin64:
+    case IR::Opcode::BoundImageAtomicUMin64:
+    case IR::Opcode::BoundImageAtomicSMax64:
+    case IR::Opcode::BoundImageAtomicUMax64:
+    case IR::Opcode::BoundImageAtomicAnd64:
+    case IR::Opcode::BoundImageAtomicOr64:
+    case IR::Opcode::BoundImageAtomicXor64:
+    case IR::Opcode::BoundImageAtomicExchange64:
+    case IR::Opcode::ImageAtomicIAdd64:
+    case IR::Opcode::ImageAtomicSMin64:
+    case IR::Opcode::ImageAtomicUMin64:
+    case IR::Opcode::ImageAtomicSMax64:
+    case IR::Opcode::ImageAtomicUMax64:
+    case IR::Opcode::ImageAtomicAnd64:
+    case IR::Opcode::ImageAtomicOr64:
+    case IR::Opcode::ImageAtomicXor64:
+    case IR::Opcode::ImageAtomicExchange64:
         return true;
     default:
         return false;

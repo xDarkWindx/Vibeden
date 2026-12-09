@@ -74,6 +74,8 @@ spv::ImageFormat GetImageFormat(ImageFormat format) {
         return spv::ImageFormat::Rg32ui;
     case ImageFormat::R32G32B32A32_UINT:
         return spv::ImageFormat::Rgba32ui;
+    case ImageFormat::R64_UINT:
+        return spv::ImageFormat::R64ui;
     }
     throw InvalidArgument("Invalid image format {}", format);
 }
@@ -335,6 +337,18 @@ void DefineSsbos(EmitContext& ctx, StorageTypeDefinition& type_def,
         index += desc.count;
         binding += desc.count;
     }
+    for (u32 slot = 0; slot < info.dynamic_storage_pool_size; ++slot) {
+        const Id id{ctx.AddGlobalVariable(struct_pointer, spv::StorageClass::StorageBuffer)};
+        ctx.Decorate(id, spv::Decoration::Binding, binding);
+        ctx.Decorate(id, spv::Decoration::DescriptorSet, 0U);
+        ctx.Name(id, fmt::format("ssbo_pool{}", slot));
+        if (ctx.profile.supported_spirv >= 0x00010400) {
+            ctx.interfaces.push_back(id);
+        }
+        ctx.ssbos[index].*member_type = id;
+        ++index;
+        ++binding;
+    }
 }
 
 Id CasFunction(EmitContext& ctx, Operation operation, Id value_type) {
@@ -496,7 +510,8 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
     const Info& written{program.info};
     writes_global_memory =
         written.stores_global_memory ||
-        std::ranges::any_of(written.storage_buffers_descriptors, [](const auto& desc) { return desc.is_written; });
+        std::ranges::any_of(written.storage_buffers_descriptors, [](const auto& desc) { return desc.is_written; }) ||
+        std::ranges::any_of(written.dynamic_pointer_arrays, [](const auto& arr) { return arr.is_written; });
     writes_image_memory =
         std::ranges::any_of(written.image_descriptors, [](const auto& desc) { return desc.is_written; }) ||
         std::ranges::any_of(written.image_buffer_descriptors, [](const auto& desc) { return desc.is_written; });
@@ -522,6 +537,7 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
     DefineTextureBuffers(program.info, texture_binding);
     DefineImageBuffers(program.info, image_binding);
     DefineTextures(program.info, texture_binding, bindings.texture_scaling_index);
+    DefineBindlessTextureHeap(program.info);
     DefineImages(program.info, image_binding, bindings.image_scaling_index);
     DefineAttributeMemAccess(program.info);
     DefineWriteStorageCasLoopFunction(program.info);
@@ -1133,7 +1149,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         const auto table_entry_address{[&](const StorageBufferDescriptor& ssbo) {
             const auto holder{std::ranges::find_if(info.storage_buffers_descriptors, [&ssbo](const auto& desc) {
                 return desc.cbuf_index == ssbo.cbuf_index && desc.cbuf_offset == ssbo.cbuf_offset &&
-                       desc.indirect_offset == ~0U;
+                       desc.indirect_offset == ~0U && !desc.is_bindless_cbuf;
             })};
             if (holder == info.storage_buffers_descriptors.end()) {
                 return Constant(U64, ~u64{0});
@@ -1168,7 +1184,12 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 words = OpCompositeConstruct(U32[2], cbuf_word(ssbo.cbuf_index, ssbo.cbuf_offset),
                                              cbuf_word(ssbo.cbuf_index, ssbo.cbuf_offset + 4));
             }
-            const Id unaligned_addr{OpBitcast(U64, words)};
+            Id unaligned_addr{OpBitcast(U64, words)};
+            if (ssbo.is_bindless_cbuf) {
+                unaligned_addr = OpShiftLeftLogical(
+                    U64, OpBitwiseAnd(U64, unaligned_addr, Constant(U64, (u64{1} << 45) - 1)),
+                    Constant(U64, 4U));
+            }
             return OpBitwiseAnd(U64, unaligned_addr, Constant(U64, ssbo_align_mask));
         }};
         const auto access{[&](size_t index, Id ssbo_addr, Id cond) {
@@ -1184,17 +1205,42 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             callback(ssbo_pointer, ssbo_id, ssbo_index);
             AddLabel(else_label);
         }};
+        if (info.dynamic_storage_pool_size > 0) {
+            // Runtime-coalesced dynamic pointer array pool: exact [base, end) range check per slot.
+            // Unused slots carry {0, 0} so addr < end is always false.
+            for (u32 slot = 0; slot < info.dynamic_storage_pool_size; ++slot) {
+                const Id range_ptr{OpAccessChain(dynamic_storage_meta_elem_ptr, dynamic_storage_meta,
+                                                 zero, Const(slot))};
+                const Id range_vec{OpLoad(U32[4], range_ptr)};
+                const Id base_words{OpCompositeConstruct(
+                    U32[2], OpCompositeExtract(U32[1], range_vec, 0U),
+                    OpCompositeExtract(U32[1], range_vec, 1U))};
+                const Id end_words{OpCompositeConstruct(
+                    U32[2], OpCompositeExtract(U32[1], range_vec, 2U),
+                    OpCompositeExtract(U32[1], range_vec, 3U))};
+                const Id pool_base{OpBitcast(U64, base_words)};
+                const Id pool_end{OpBitcast(U64, end_words)};
+                const Id cond{OpLogicalAnd(U1, OpUGreaterThanEqual(U1, addr, pool_base),
+                                           OpULessThan(U1, addr, pool_end))};
+                access(num_buffers + slot, pool_base, cond);
+            }
+        }
+        if (num_buffers == 0) {
+            return;
+        }
         if (info.native_global_bounds) {
             // Native pointers carry no NVN size word. The address belongs to the candidate buffer
-            // whose base is the closest one at or below it (bounds are enforced by the binding).
+            // whose non-zero base is the closest one at or below it (bounds are enforced by the binding).
             std::vector<Id> bases(num_buffers);
             Id best_index{Const(~0U)};
             Id best_distance{Constant(U64, ~u64{0})};
+            const Id zero_u64{Constant(U64, u64{0})};
             for (size_t index = 0; index < num_buffers; ++index) {
                 bases[index] = base_address(index);
                 const Id distance{OpISub(U64, addr, bases[index])};
-                const Id better{OpLogicalAnd(U1, OpUGreaterThanEqual(U1, addr, bases[index]),
-                                             OpULessThan(U1, distance, best_distance))};
+                const Id nonzero{OpINotEqual(U1, bases[index], zero_u64)};
+                const Id in_order{OpLogicalAnd(U1, nonzero, OpUGreaterThanEqual(U1, addr, bases[index]))};
+                const Id better{OpLogicalAnd(U1, in_order, OpULessThan(U1, distance, best_distance))};
                 best_distance = OpSelect(U64, better, distance, best_distance);
                 best_index = OpSelect(U32[1], better, Const(static_cast<u32>(index)), best_index);
             }
@@ -1333,6 +1379,19 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             OpFunctionEnd();
         }
         body_needs_cas_var = false;
+        {
+            const Id function_type{TypeFunction(U32[1], U64, U32[1], U32[1])};
+            global_atomic_cas_u32_func = OpFunction(U32[1], spv::FunctionControlMask::MaskNone, function_type);
+            const Id addr{OpFunctionParameter(U64)};
+            const Id compare{OpFunctionParameter(U32[1])};
+            const Id value{OpFunctionParameter(U32[1])};
+            define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2, [&](Id ssbo_pointer, Id, Id) {
+                OpReturnValue(OpAtomicCompareExchange(U32[1], ssbo_pointer, scope, u32_zero_value,
+                                                      u32_zero_value, value, compare));
+            });
+            OpReturnValue(u32_zero_value);
+            OpFunctionEnd();
+        }
     }
     if (info.uses_global_subword_write) {
         // 8 and 16 bit stores through a raw address replace the field inside the containing aligned
@@ -1530,49 +1589,67 @@ void EmitContext::DefineOcclFlag() {
 }
 
 void EmitContext::DefineConstantBuffers(const Info& info, u32& binding) {
-    if (info.constant_buffer_descriptors.empty()) {
-        return;
-    }
-    if (!profile.support_descriptor_aliasing) {
-        DefineConstBuffers(*this, info, &UniformDefinitions::U32x4, binding, U32[4], 'u',
-                           sizeof(u32[4]));
-        for (const ConstantBufferDescriptor& desc : info.constant_buffer_descriptors) {
-            binding += desc.count;
-        }
-        return;
-    }
-    IR::Type types{info.used_constant_buffer_types | info.used_indirect_cbuf_types};
-    if (True(types & IR::Type::U8)) {
-        if (profile.support_int8 && profile.support_uniform_and_storage_buffer_8bit) {
-            DefineConstBuffers(*this, info, &UniformDefinitions::U8, binding, U8, 'u', sizeof(u8));
-            DefineConstBuffers(*this, info, &UniformDefinitions::S8, binding, S8, 's', sizeof(s8));
+    if (!info.constant_buffer_descriptors.empty()) {
+        if (!profile.support_descriptor_aliasing) {
+            DefineConstBuffers(*this, info, &UniformDefinitions::U32x4, binding, U32[4], 'u',
+                               sizeof(u32[4]));
+            for (const ConstantBufferDescriptor& desc : info.constant_buffer_descriptors) {
+                binding += desc.count;
+            }
         } else {
-            types |= IR::Type::U32;
+            IR::Type types{info.used_constant_buffer_types | info.used_indirect_cbuf_types};
+            if (True(types & IR::Type::U8)) {
+                if (profile.support_int8 && profile.support_uniform_and_storage_buffer_8bit) {
+                    DefineConstBuffers(*this, info, &UniformDefinitions::U8, binding, U8, 'u', sizeof(u8));
+                    DefineConstBuffers(*this, info, &UniformDefinitions::S8, binding, S8, 's', sizeof(s8));
+                } else {
+                    types |= IR::Type::U32;
+                }
+            }
+            if (True(types & IR::Type::U16)) {
+                if (profile.support_int16 && profile.support_uniform_and_storage_buffer_16bit) {
+                    DefineConstBuffers(*this, info, &UniformDefinitions::U16, binding, U16, 'u',
+                                       sizeof(u16));
+                    DefineConstBuffers(*this, info, &UniformDefinitions::S16, binding, S16, 's',
+                                       sizeof(s16));
+                } else {
+                    types |= IR::Type::U32;
+                }
+            }
+            if (True(types & IR::Type::U32)) {
+                DefineConstBuffers(*this, info, &UniformDefinitions::U32, binding, U32[1], 'u',
+                                   sizeof(u32));
+            }
+            if (True(types & IR::Type::F32)) {
+                DefineConstBuffers(*this, info, &UniformDefinitions::F32, binding, F32[1], 'f',
+                                   sizeof(f32));
+            }
+            if (True(types & IR::Type::U32x2)) {
+                DefineConstBuffers(*this, info, &UniformDefinitions::U32x2, binding, U32[2], 'u',
+                                   sizeof(u32[2]));
+            }
+            binding += static_cast<u32>(info.constant_buffer_descriptors.size());
         }
     }
-    if (True(types & IR::Type::U16)) {
-        if (profile.support_int16 && profile.support_uniform_and_storage_buffer_16bit) {
-            DefineConstBuffers(*this, info, &UniformDefinitions::U16, binding, U16, 'u',
-                               sizeof(u16));
-            DefineConstBuffers(*this, info, &UniformDefinitions::S16, binding, S16, 's',
-                               sizeof(s16));
-        } else {
-            types |= IR::Type::U32;
+    if (info.dynamic_storage_pool_size > 0) {
+        const Id array_type{TypeArray(U32[4], Const(info.dynamic_storage_pool_size))};
+        Decorate(array_type, spv::Decoration::ArrayStride, 16U);
+        const Id struct_type{TypeStruct(array_type)};
+        Name(struct_type, fmt::format("{}_dyn_pool_meta", StageName(stage)));
+        Decorate(struct_type, spv::Decoration::Block);
+        MemberName(struct_type, 0, "ranges");
+        MemberDecorate(struct_type, 0, spv::Decoration::Offset, 0U);
+        const Id struct_ptr{TypePointer(spv::StorageClass::Uniform, struct_type)};
+        dynamic_storage_meta_elem_ptr = TypePointer(spv::StorageClass::Uniform, U32[4]);
+        dynamic_storage_meta = AddGlobalVariable(struct_ptr, spv::StorageClass::Uniform);
+        Decorate(dynamic_storage_meta, spv::Decoration::Binding, binding);
+        Decorate(dynamic_storage_meta, spv::Decoration::DescriptorSet, 0U);
+        Name(dynamic_storage_meta, "dyn_pool_meta");
+        if (profile.supported_spirv >= 0x00010400) {
+            interfaces.push_back(dynamic_storage_meta);
         }
+        ++binding;
     }
-    if (True(types & IR::Type::U32)) {
-        DefineConstBuffers(*this, info, &UniformDefinitions::U32, binding, U32[1], 'u',
-                           sizeof(u32));
-    }
-    if (True(types & IR::Type::F32)) {
-        DefineConstBuffers(*this, info, &UniformDefinitions::F32, binding, F32[1], 'f',
-                           sizeof(f32));
-    }
-    if (True(types & IR::Type::U32x2)) {
-        DefineConstBuffers(*this, info, &UniformDefinitions::U32x2, binding, U32[2], 'u',
-                           sizeof(u32[2]));
-    }
-    binding += static_cast<u32>(info.constant_buffer_descriptors.size());
 }
 
 void EmitContext::DefineConstantBufferIndirectFunctions(const Info& info) {
@@ -1641,7 +1718,7 @@ void EmitContext::DefineConstantBufferIndirectFunctions(const Info& info) {
 }
 
 void EmitContext::DefineStorageBuffers(const Info& info, u32& binding) {
-    if (info.storage_buffers_descriptors.empty()) {
+    if (info.storage_buffers_descriptors.empty() && info.dynamic_storage_pool_size == 0) {
         return;
     }
     AddExtension("SPV_KHR_storage_buffer_storage_class");
@@ -1686,6 +1763,7 @@ void EmitContext::DefineStorageBuffers(const Info& info, u32& binding) {
     for (const StorageBufferDescriptor& desc : info.storage_buffers_descriptors) {
         binding += desc.count;
     }
+    binding += info.dynamic_storage_pool_size;
     const bool needs_function{
         info.uses_global_increment || info.uses_global_decrement || info.uses_atomic_f32_add ||
         info.uses_atomic_f16x2_add || info.uses_atomic_f16x2_min || info.uses_atomic_f16x2_max ||
@@ -1763,7 +1841,7 @@ void EmitContext::DefineImageBuffers(const Info& info, u32& binding) {
     image_buffers.reserve(info.image_buffer_descriptors.size());
     for (const ImageBufferDescriptor& desc : info.image_buffer_descriptors) {
         const spv::ImageFormat format{GetImageFormat(desc.format)};
-        const Id sampled_type{desc.is_integer ? U32[1] : F32[1]};
+        const Id sampled_type{desc.format == ImageFormat::R64_UINT ? U64 : desc.is_integer ? U32[1] : F32[1]};
         const Id image_type{
             TypeImage(sampled_type, spv::Dim::Buffer, false, false, false, 2, format)};
         const Id pointer_type{TypePointer(spv::StorageClass::UniformConstant, image_type)};
@@ -1817,12 +1895,83 @@ void EmitContext::DefineTextures(const Info& info, u32& binding, u32& scaling_in
     if (info.uses_atomic_image_u32) {
         image_u32 = TypePointer(spv::StorageClass::Image, U32[1]);
     }
+    if (info.uses_atomic_image_u64) {
+        image_u64 = TypePointer(spv::StorageClass::Image, U64);
+    }
+}
+
+void EmitContext::DefineBindlessTextureHeap(const Info& info) {
+    if (!info.uses_bindless_texture_heap) {
+        return;
+    }
+    if (!profile.support_bindless_texture_heap) {
+        throw NotImplementedException("Global bindless texture heap is not supported by host");
+    }
+    if (info.uses_bindless_heap_samplers) {
+        bindless_sampler_type = TypeSampler();
+        bindless_sampler_pointer_type =
+            TypePointer(spv::StorageClass::UniformConstant, bindless_sampler_type);
+        const Id array_type{TypeArray(bindless_sampler_type, Const(Info::BINDLESS_SAMPLER_COUNT))};
+        const Id ptr_array_type{TypePointer(spv::StorageClass::UniformConstant, array_type)};
+        bindless_samplers_id = AddGlobalVariable(ptr_array_type, spv::StorageClass::UniformConstant);
+        Decorate(bindless_samplers_id, spv::Decoration::DescriptorSet, Info::BINDLESS_HEAP_SET);
+        Decorate(bindless_samplers_id, spv::Decoration::Binding, 0U);
+        Name(bindless_samplers_id, "bindless_samplers");
+        if (profile.supported_spirv >= 0x00010400) {
+            interfaces.push_back(bindless_samplers_id);
+        }
+    }
+    struct BindingSpec {
+        TextureType type;
+        u32 binding;
+        spv::Dim dim;
+        bool arrayed;
+        const char* name;
+    };
+    static constexpr std::array<BindingSpec, Info::BINDLESS_TEXTURE_BINDINGS> SPECS{{
+        {TextureType::Color1D, 1U, spv::Dim::Dim1D, false, "bindless_tex_1d"},
+        {TextureType::Color2D, 2U, spv::Dim::Dim2D, false, "bindless_tex_2d"},
+        {TextureType::Color3D, 3U, spv::Dim::Dim3D, false, "bindless_tex_3d"},
+        {TextureType::ColorCube, 4U, spv::Dim::Cube, false, "bindless_tex_cube"},
+        {TextureType::ColorArray1D, 5U, spv::Dim::Dim1D, true, "bindless_tex_1d_array"},
+        {TextureType::ColorArray2D, 6U, spv::Dim::Dim2D, true, "bindless_tex_2d_array"},
+        {TextureType::ColorArrayCube, 7U, spv::Dim::Cube, true, "bindless_tex_cube_array"},
+    }};
+    for (const auto& spec : SPECS) {
+        if ((info.bindless_heap_types_mask & (1U << static_cast<u32>(spec.type))) == 0) {
+            continue;
+        }
+        // Depth = 2 ("unknown") allows both normal color sampling and shadow Dref sampling.
+        const Id image_type{
+            TypeImage(F32[1], spec.dim, 2, spec.arrayed, false, 1, spv::ImageFormat::Unknown)};
+        const Id sampled_type{TypeSampledImage(image_type)};
+        const Id pointer_type{TypePointer(spv::StorageClass::UniformConstant, image_type)};
+        const Id array_type{TypeArray(image_type, Const(Info::BINDLESS_TEXTURE_COUNT))};
+        const Id ptr_array_type{TypePointer(spv::StorageClass::UniformConstant, array_type)};
+        const Id id{AddGlobalVariable(ptr_array_type, spv::StorageClass::UniformConstant)};
+        Decorate(id, spv::Decoration::DescriptorSet, Info::BINDLESS_HEAP_SET);
+        Decorate(id, spv::Decoration::Binding, spec.binding);
+        Name(id, spec.name);
+        if (profile.supported_spirv >= 0x00010400) {
+            interfaces.push_back(id);
+        }
+        bindless_heap_images[static_cast<size_t>(spec.type)] = {
+            .id = id,
+            .image_type = image_type,
+            .pointer_type = pointer_type,
+            .sampled_type = sampled_type,
+        };
+        if (spec.type == TextureType::Color2D) {
+            bindless_heap_images[static_cast<size_t>(TextureType::Color2DRect)] =
+                bindless_heap_images[static_cast<size_t>(TextureType::Color2D)];
+        }
+    }
 }
 
 void EmitContext::DefineImages(const Info& info, u32& binding, u32& scaling_index) {
     images.reserve(info.image_descriptors.size());
     for (const ImageDescriptor& desc : info.image_descriptors) {
-        const Id sampled_type{desc.is_integer ? U32[1] : F32[1]};
+        const Id sampled_type{desc.format == ImageFormat::R64_UINT ? U64 : desc.is_integer ? U32[1] : F32[1]};
         const Id image_type{ImageType(*this, desc, sampled_type)};
         const Id pointer_type{TypePointer(spv::StorageClass::UniformConstant, image_type)};
         const Id id{AddGlobalVariable(pointer_type, spv::StorageClass::UniformConstant)};

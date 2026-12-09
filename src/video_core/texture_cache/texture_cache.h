@@ -756,6 +756,7 @@ void TextureCache<P>::TickFrame() {
 
     runtime.TickFrame();
     ++frame_tick;
+    MarkBindlessHeapDirty();
 
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
         for (auto& buffer : async_buffers_death_ring) {
@@ -1113,6 +1114,7 @@ void TextureCache<P>::SynchronizeComputeDescriptors(const RenderView::ComputeTab
         bindings_changed = true;
     if (bindings_changed) {
         ++texture_bindings_serial;
+        MarkBindlessHeapDirty();
     }
 }
 
@@ -1129,6 +1131,7 @@ void TextureCache<P>::SynchronizeGraphicsDescriptors() {
         bindings_changed = true;
     if (bindings_changed) {
         ++texture_bindings_serial;
+        MarkBindlessHeapDirty();
     }
 }
 
@@ -1836,6 +1839,8 @@ std::pair<typename P::ImageView*, bool> TextureCache<P>::TryFindFramebufferImage
             return PixelFormat::R5G6B5_UNORM;
         case Service::android::PixelFormat::Bgra8888:
             return PixelFormat::B8G8R8A8_UNORM;
+        case Service::android::PixelFormat::Rgba1010102:
+            return PixelFormat::A2B10G10R10_UNORM;
         default:
             return PixelFormat::A8B8G8R8_UNORM;
         }
@@ -3065,6 +3070,7 @@ void TextureCache<P>::InvalidateScale(Image& image) {
     RemoveImageViewReferences(image_view_ids);
     RemoveFramebuffers(image_view_ids);
     for (const ImageViewId image_view_id : image_view_ids) {
+        OnBindlessImageViewDeleted(image_view_id);
         sentenced_image_view.Push(std::move(slot_image_views[image_view_id]));
         slot_image_views.erase(image_view_id);
     }
@@ -3381,8 +3387,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     // stand-in address mirrors GPUVA 1:1) and small non-sparse surfaces on the regular CPU
     // overlap path so mip/subresource joins and aliases continue to work.
     const bool use_sparse_segments =
-        !is_continuous &&
-        (new_info.is_sparse || (cpu_addr < ~(1ULL << 40) && size_bytes >= 16_MiB));
+        !is_continuous && (new_info.is_sparse || cpu_addr < ~(1ULL << 40));
     const bool this_is_linear = info.type == ImageType::Linear;
     const auto region_check = [&](ImageId overlap_id, ImageBase& overlap) {
         if (join_overlaps_found.contains(overlap_id) ||
@@ -3528,8 +3533,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     new_image.allocation_tick = frame_tick;
 
     if (!gpu_memory->IsContinuousRange(new_image.gpu_addr, new_image.guest_size_bytes) &&
-        (new_info.is_sparse ||
-         (new_image.cpu_addr < ~(1ULL << 40) && new_image.guest_size_bytes >= 16_MiB))) {
+        (new_info.is_sparse || new_image.cpu_addr < ~(1ULL << 40))) {
         // Large backed non-contiguous GPU ranges (e.g. Switch 2 NativeRemap sparse pools whose
         // TIC descriptors omit Maxwell's legacy is_sparse bit) must register and track only their
         // actual mapped physical segments instead of a bogus multi-GB contiguous CPU span.
@@ -4553,6 +4557,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, Frame
     }
     DropOverlapLinks(image_id);
     for (const ImageViewId image_view_id : image_view_ids) {
+        OnBindlessImageViewDeleted(image_view_id);
         if (!immediate_delete) {
             sentenced_image_view.Push(std::move(slot_image_views[image_view_id]));
         }
@@ -5812,6 +5817,434 @@ template <class P>
 void TextureCache<P>::OnGPUASRegister([[maybe_unused]] size_t map_id) {
     gpu_page_table_storage.emplace_back();
     gpu_page_table_storage.emplace_back();
+}
+
+template <class P>
+void TextureCache<P>::OnBindlessImageViewDeleted(ImageViewId image_view_id) {
+    if (!bindless_heap_ever_used || !image_view_id) {
+        return;
+    }
+    const auto it = bindless_view_to_slots.find(image_view_id);
+    if (it == bindless_view_to_slots.end()) {
+        return;
+    }
+    for (const u32 slot : it->second) {
+        if (slot < bindless_slot_views.size() && bindless_slot_views[slot] == image_view_id) {
+            bindless_slot_views[slot] = ImageViewId{};
+        }
+        if (slot < bindless_shadow_tics.size()) {
+            std::memset(&bindless_shadow_tics[slot], 0, sizeof(TICEntry));
+        }
+        bindless_pending_null_slots.push_back(slot);
+    }
+    bindless_view_to_slots.erase(it);
+    bindless_active_slots_dirty = true;
+    bindless_heap_dirty.store(true, std::memory_order_relaxed);
+}
+
+template <class P>
+typename TextureCache<P>::BindlessDescriptorSet TextureCache<P>::SyncBindlessTextureHeap(
+    bool compute) {
+    if constexpr (requires { runtime.BindlessHeapDescriptorSet(); }) {
+        using Runtime = typename P::Runtime;
+        using ImageUpdate = typename Runtime::BindlessImageUpdate;
+        using SamplerUpdate = typename Runtime::BindlessSamplerUpdate;
+
+        const auto heap_set = runtime.BindlessHeapDescriptorSet();
+        if (!heap_set || channel_state == nullptr || gpu_memory == nullptr) {
+            return decltype(heap_set){};
+        }
+        bindless_heap_ever_used = true;
+
+        const auto& tic_table =
+            compute ? channel_state->compute_image_table : channel_state->graphics_image_table;
+        const auto& tsc_table =
+            compute ? channel_state->compute_sampler_table : channel_state->graphics_sampler_table;
+        const GPUVAddr tic_addr = tic_table.current_gpu_addr;
+        const u32 tic_count =
+            tic_addr != 0 ? (std::min)(tic_table.current_limit + 1U,
+                                       Shader::Info::BINDLESS_TEXTURE_COUNT)
+                          : 0U;
+        const GPUVAddr tsc_addr = tsc_table.current_gpu_addr;
+        const u32 tsc_count =
+            tsc_addr != 0 ? (std::min)(tsc_table.current_limit + 1U,
+                                       Shader::Info::BINDLESS_SAMPLER_COUNT)
+                          : 0U;
+
+        const bool channel_changed = bindless_channel_id != current_channel_id;
+        const bool tic_changed =
+            channel_changed || bindless_tic_addr != tic_addr || bindless_tic_limit != tic_count;
+        const bool tsc_changed =
+            channel_changed || bindless_tsc_addr != tsc_addr || bindless_tsc_limit != tsc_count;
+
+        if (tic_changed) {
+            if (channel_changed || bindless_tic_addr != tic_addr) {
+                for (const u32 slot : bindless_active_slots) {
+                    if (slot < bindless_slot_views.size() && bindless_slot_views[slot]) {
+                        bindless_pending_null_slots.push_back(slot);
+                    }
+                }
+                bindless_slot_views.clear();
+                bindless_active_slots.clear();
+                bindless_view_to_slots.clear();
+                bindless_active_slots_dirty = false;
+                bindless_shadow_tics.clear();
+                bindless_tic_page_nonzero.clear();
+            } else if (tic_count < bindless_slot_views.size()) {
+                for (u32 slot = tic_count; slot < bindless_slot_views.size(); ++slot) {
+                    if (const ImageViewId old_id = bindless_slot_views[slot]; old_id) {
+                        if (auto vit = bindless_view_to_slots.find(old_id);
+                            vit != bindless_view_to_slots.end()) {
+                            auto& slots = vit->second;
+                            slots.erase(std::remove(slots.begin(), slots.end(), slot), slots.end());
+                            if (slots.empty()) {
+                                bindless_view_to_slots.erase(vit);
+                            }
+                        }
+                        bindless_slot_views[slot] = ImageViewId{};
+                        bindless_pending_null_slots.push_back(slot);
+                        bindless_active_slots_dirty = true;
+                    }
+                }
+            }
+            bindless_tic_addr = tic_addr;
+            bindless_tic_limit = tic_count;
+            bindless_shadow_tics.resize(tic_count);
+            bindless_slot_views.resize(tic_count);
+            bindless_heap_dirty.store(true, std::memory_order_relaxed);
+        }
+        if (tsc_changed) {
+            if (channel_changed || bindless_tsc_addr != tsc_addr) {
+                bindless_shadow_tscs.clear();
+                bindless_tsc_page_nonzero.clear();
+            }
+            bindless_tsc_addr = tsc_addr;
+            bindless_tsc_limit = tsc_count;
+            bindless_shadow_tscs.resize(tsc_count);
+            bindless_heap_dirty.store(true, std::memory_order_relaxed);
+        }
+        bindless_channel_id = current_channel_id;
+
+        const auto is_all_zero32 = [](const void* ptr) noexcept -> bool {
+            std::array<u64, 4> words;
+            std::memcpy(words.data(), ptr, sizeof(words));
+            return (words[0] | words[1] | words[2] | words[3]) == 0;
+        };
+
+        const auto is_candidate_tic = [&](const TICEntry& tic) noexcept -> bool {
+            if (is_all_zero32(&tic) || static_cast<u32>(tic.format.Value()) == 0) {
+                return false;
+            }
+            if (tic.IsBuffer() || (!tic.IsBlockLinear() && !tic.IsPitchLinear())) {
+                return false;
+            }
+            if (tic.msaa_mode != Tegra::Texture::MsaaMode::Msaa1x1) {
+                return false;
+            }
+            const GPUVAddr addr = tic.Address();
+            if (addr == 0 || addr >= (1ULL << 40)) {
+                return false;
+            }
+            const u32 width = tic.Width();
+            const u32 height = tic.Height();
+            const u32 depth = tic.Depth();
+            if (width == 0 || height == 0 || depth == 0 || width > 16384 || height > 16384 ||
+                depth > 2048) {
+                return false;
+            }
+            using Tegra::Texture::TextureType;
+            if (tic.IsPitchLinear()) {
+                if ((tic.texture_type != TextureType::Texture2D &&
+                     tic.texture_type != TextureType::Texture2DNoMipmap) ||
+                    tic.Pitch() == 0) {
+                    return false;
+                }
+            }
+            TextureType tex_type = tic.texture_type;
+            if (depth > 1 || tic.BaseLayer() != 0) {
+                switch (tex_type) {
+                case TextureType::Texture1D:
+                    tex_type = TextureType::Texture1DArray;
+                    break;
+                case TextureType::Texture2D:
+                    tex_type = TextureType::Texture2DArray;
+                    break;
+                case TextureType::TextureCubemap:
+                    tex_type = TextureType::TextureCubeArray;
+                    break;
+                default:
+                    break;
+                }
+            }
+            switch (tex_type) {
+            case TextureType::Texture1D:
+                return tic.BaseLayer() == 0 && height == 1 && depth == 1;
+            case TextureType::Texture1DArray:
+                return height == 1;
+            case TextureType::Texture2D:
+            case TextureType::Texture2DNoMipmap:
+            case TextureType::TextureCubemap:
+                return depth == 1;
+            case TextureType::Texture2DArray:
+                return true;
+            case TextureType::Texture3D:
+                return tic.BaseLayer() == 0;
+            case TextureType::TextureCubeArray:
+                return tic.load_store_hint == 0;
+            default:
+                return false;
+            }
+        };
+
+        const auto assign_slot_view = [&](u32 slot, ImageViewId new_id) {
+            const ImageViewId old_id = bindless_slot_views[slot];
+            if (old_id == new_id) {
+                return;
+            }
+            if (old_id) {
+                if (auto vit = bindless_view_to_slots.find(old_id);
+                    vit != bindless_view_to_slots.end()) {
+                    auto& slots = vit->second;
+                    slots.erase(std::remove(slots.begin(), slots.end(), slot), slots.end());
+                    if (slots.empty()) {
+                        bindless_view_to_slots.erase(vit);
+                    }
+                }
+            }
+            bindless_slot_views[slot] = new_id;
+            if (new_id) {
+                bindless_view_to_slots[new_id].push_back(slot);
+                if (!old_id) {
+                    bindless_active_slots.push_back(slot);
+                }
+            } else if (old_id) {
+                bindless_active_slots_dirty = true;
+            }
+        };
+
+        if (bindless_heap_dirty.exchange(false, std::memory_order_acq_rel) ||
+            !bindless_pending_null_slots.empty()) {
+            std::vector<SamplerUpdate> sampler_updates;
+            std::vector<u32> updated_tic_slots;
+
+            // Scan TSC pool page-by-page.
+            if (tsc_count > 0) {
+                const size_t num_chunks =
+                    Common::DivCeil<size_t>(tsc_count, Core::Memory::YUZU_PAGESIZE / sizeof(TSCEntry)) +
+                    1;
+                if (bindless_tsc_page_nonzero.size() < num_chunks) {
+                    bindless_tsc_page_nonzero.resize(num_chunks, 0);
+                }
+                u32 slot = 0;
+                size_t chunk_idx = 0;
+                while (slot < tsc_count) {
+                    const GPUVAddr chunk_gpu = tsc_addr + u64{slot} * sizeof(TSCEntry);
+                    const u64 page_rem =
+                        Core::Memory::YUZU_PAGESIZE - (chunk_gpu & Core::Memory::YUZU_PAGEMASK);
+                    const u32 chunk_entries = (std::min)(
+                        tsc_count - slot,
+                        (std::max)(1U, static_cast<u32>(page_rem / sizeof(TSCEntry))));
+                    const size_t chunk_bytes = size_t{chunk_entries} * sizeof(TSCEntry);
+                    const u8* const host = gpu_memory->GetPointer(chunk_gpu);
+                    if (host == nullptr) {
+                        if (bindless_tsc_page_nonzero[chunk_idx] != 0) {
+                            for (u32 i = 0; i < chunk_entries; ++i) {
+                                const u32 s = slot + i;
+                                if (!is_all_zero32(&bindless_shadow_tscs[s])) {
+                                    std::memset(&bindless_shadow_tscs[s], 0, sizeof(TSCEntry));
+                                    sampler_updates.push_back({.slot = s, .sampler = {}});
+                                }
+                            }
+                            bindless_tsc_page_nonzero[chunk_idx] = 0;
+                        }
+                    } else if (std::memcmp(host, &bindless_shadow_tscs[slot], chunk_bytes) != 0) {
+                        bool any_nonzero = false;
+                        for (u32 i = 0; i < chunk_entries; ++i) {
+                            const u32 s = slot + i;
+                            TSCEntry live_tsc;
+                            std::memcpy(&live_tsc, host + size_t{i} * sizeof(TSCEntry),
+                                        sizeof(TSCEntry));
+                            const bool live_zero = is_all_zero32(&live_tsc);
+                            any_nonzero |= !live_zero;
+                            if (std::memcmp(&live_tsc, &bindless_shadow_tscs[s], sizeof(TSCEntry)) ==
+                                0) {
+                                continue;
+                            }
+                            bindless_shadow_tscs[s] = live_tsc;
+                            if (live_zero) {
+                                sampler_updates.push_back({.slot = s, .sampler = {}});
+                            } else {
+                                const SamplerId sampler_id = FindSampler(live_tsc, compute);
+                                sampler_updates.push_back(
+                                    {.slot = s, .sampler = slot_samplers[sampler_id].Handle()});
+                            }
+                        }
+                        bindless_tsc_page_nonzero[chunk_idx] = any_nonzero ? 1 : 0;
+                    }
+                    slot += chunk_entries;
+                    ++chunk_idx;
+                }
+            }
+
+            // Scan TIC pool page-by-page. Repeat up to 4 passes if JoinImages deletes an earlier
+            // view during this scan (OnBindlessImageViewDeleted zeroes its shadow and re-sets dirty).
+            if (tic_count > 0) {
+                const size_t num_chunks =
+                    Common::DivCeil<size_t>(tic_count, Core::Memory::YUZU_PAGESIZE / sizeof(TICEntry)) +
+                    1;
+                if (bindless_tic_page_nonzero.size() < num_chunks) {
+                    bindless_tic_page_nonzero.resize(num_chunks, 0);
+                }
+                for (u32 pass = 0; pass < 4; ++pass) {
+                    u32 slot = 0;
+                    size_t chunk_idx = 0;
+                    while (slot < tic_count) {
+                        const GPUVAddr chunk_gpu = tic_addr + u64{slot} * sizeof(TICEntry);
+                        const u64 page_rem =
+                            Core::Memory::YUZU_PAGESIZE - (chunk_gpu & Core::Memory::YUZU_PAGEMASK);
+                        const u32 chunk_entries = (std::min)(
+                            tic_count - slot,
+                            (std::max)(1U, static_cast<u32>(page_rem / sizeof(TICEntry))));
+                        const size_t chunk_bytes = size_t{chunk_entries} * sizeof(TICEntry);
+                        const u8* const host = gpu_memory->GetPointer(chunk_gpu);
+                        if (host == nullptr) {
+                            if (bindless_tic_page_nonzero[chunk_idx] != 0) {
+                                for (u32 i = 0; i < chunk_entries; ++i) {
+                                    const u32 s = slot + i;
+                                    if (!is_all_zero32(&bindless_shadow_tics[s])) {
+                                        std::memset(&bindless_shadow_tics[s], 0, sizeof(TICEntry));
+                                        if (bindless_slot_views[s]) {
+                                            assign_slot_view(s, ImageViewId{});
+                                            updated_tic_slots.push_back(s);
+                                        }
+                                    }
+                                }
+                                bindless_tic_page_nonzero[chunk_idx] = 0;
+                            }
+                        } else if (std::memcmp(host, &bindless_shadow_tics[slot], chunk_bytes) !=
+                                   0) {
+                            bool any_nonzero = false;
+                            for (u32 i = 0; i < chunk_entries; ++i) {
+                                const u32 s = slot + i;
+                                TICEntry live_tic;
+                                std::memcpy(&live_tic, host + size_t{i} * sizeof(TICEntry),
+                                            sizeof(TICEntry));
+                                const bool live_zero = is_all_zero32(&live_tic);
+                                any_nonzero |= !live_zero;
+                                if (std::memcmp(&live_tic, &bindless_shadow_tics[s],
+                                                sizeof(TICEntry)) == 0) {
+                                    continue;
+                                }
+                                bindless_shadow_tics[s] = live_tic;
+                                ImageViewId new_view_id{};
+                                if (is_candidate_tic(live_tic) &&
+                                    IsValidEntry(*gpu_memory, live_tic)) {
+                                    const auto [pair, is_new_tc] =
+                                        channel_state->image_views.try_emplace(live_tic);
+                                    if (is_new_tc) {
+                                        pair->second = CreateImageView(live_tic);
+                                        if (pair->second != NULL_IMAGE_VIEW_ID) {
+                                            image_view_descriptors.Record(
+                                                pair->second, current_channel_id, live_tic);
+                                        }
+                                    }
+                                    const ImageViewId candidate_id = pair->second;
+                                    if (candidate_id && candidate_id != NULL_IMAGE_VIEW_ID) {
+                                        const ImageView& view = slot_image_views[candidate_id];
+                                        if (!view.IsBuffer() && view.image_id &&
+                                            slot_images[view.image_id].info.num_samples == 1) {
+                                            PrepareImageView(candidate_id, false, false);
+                                            if (slot_image_views.contains(candidate_id)) {
+                                                new_view_id = candidate_id;
+                                            }
+                                        }
+                                    }
+                                }
+                                if (bindless_slot_views[s] != new_view_id || new_view_id) {
+                                    assign_slot_view(s, new_view_id);
+                                    updated_tic_slots.push_back(s);
+                                }
+                            }
+                            bindless_tic_page_nonzero[chunk_idx] = any_nonzero ? 1 : 0;
+                        }
+                        slot += chunk_entries;
+                        ++chunk_idx;
+                    }
+                    if (!bindless_heap_dirty.exchange(false, std::memory_order_acq_rel)) {
+                        break;
+                    }
+                }
+            }
+
+            // Merge any deleted slots pending nullification and deduplicate before writing descriptors.
+            for (const u32 slot : bindless_pending_null_slots) {
+                updated_tic_slots.push_back(slot);
+            }
+            bindless_pending_null_slots.clear();
+
+            std::vector<ImageUpdate> image_updates;
+            if (!updated_tic_slots.empty()) {
+                std::ranges::sort(updated_tic_slots);
+                updated_tic_slots.erase(std::ranges::unique(updated_tic_slots).begin(),
+                                        updated_tic_slots.end());
+                image_updates.reserve(updated_tic_slots.size());
+                for (const u32 s : updated_tic_slots) {
+                    ImageUpdate upd{.slot = s};
+                    if (s < bindless_slot_views.size() && bindless_slot_views[s]) {
+                        const ImageView& view = slot_image_views[bindless_slot_views[s]];
+                        for (size_t b = 0; b < Runtime::BindlessTextureTypes.size(); ++b) {
+                            upd.views[b] = view.Handle(Runtime::BindlessTextureTypes[b]);
+                        }
+                    }
+                    image_updates.push_back(upd);
+                }
+            }
+            if (!image_updates.empty() || !sampler_updates.empty()) {
+                runtime.UpdateBindlessHeap(image_updates, sampler_updates);
+            }
+        }
+
+        if (bindless_active_slots_dirty) {
+            std::erase_if(bindless_active_slots, [&](u32 s) {
+                return s >= bindless_slot_views.size() || !bindless_slot_views[s];
+            });
+            bindless_active_slots_dirty = false;
+        }
+
+        const bool need_prepare = bank_generation != bindless_heap_bank_gen ||
+                                  modification_tick != bindless_heap_mod_tick;
+        const bool need_lru = frame_tick != bindless_heap_lru_frame;
+        if (need_prepare || need_lru) {
+            for (const u32 s : bindless_active_slots) {
+                if (s >= bindless_slot_views.size()) {
+                    continue;
+                }
+                const ImageViewId view_id = bindless_slot_views[s];
+                if (!view_id) {
+                    continue;
+                }
+                const ImageView& view = slot_image_views[view_id];
+                if (!view.image_id) {
+                    continue;
+                }
+                Image& img = slot_images[view.image_id];
+                if (need_lru) {
+                    lru_cache.Touch(img.lru_index, frame_tick);
+                }
+                if (need_prepare && (True(img.flags & ImageFlagBits::CpuModified) ||
+                                     !img.aliased_images.empty())) {
+                    PrepareImageView(view_id, false, false);
+                }
+            }
+            bindless_heap_bank_gen = bank_generation;
+            bindless_heap_mod_tick = modification_tick;
+            bindless_heap_lru_frame = frame_tick;
+        }
+
+        return heap_set;
+    } else {
+        return BindlessDescriptorSet{};
+    }
 }
 
 } // namespace VideoCommon

@@ -95,6 +95,131 @@ std::optional<LowAddrInfo> TrackLowAddress(IR::Inst* inst) {
 }
 
 namespace {
+/// Extracts (cbuf_index, cbuf_offset) from a direct 32-bit constant buffer read, either
+/// GetCbufU32(bank, off) or CompositeExtractU32x2(GetCbufU32x2(bank, off), lane).
+std::optional<std::pair<u32, u32>> DirectCbufWord(const IR::Value& value) {
+    const IR::Value resolved{value.Resolve()};
+    if (resolved.IsImmediate()) {
+        return std::nullopt;
+    }
+    const IR::Inst* inst{resolved.InstRecursive()};
+    u32 lane_bytes{0};
+    if (inst->GetOpcode() == IR::Opcode::CompositeExtractU32x2) {
+        if (!inst->Arg(1).IsImmediate() || inst->Arg(0).IsImmediate()) {
+            return std::nullopt;
+        }
+        lane_bytes = inst->Arg(1).U32() * 4;
+        inst = inst->Arg(0).InstRecursive();
+        if (inst->GetOpcode() != IR::Opcode::GetCbufU32x2) {
+            return std::nullopt;
+        }
+    } else if (inst->GetOpcode() != IR::Opcode::GetCbufU32) {
+        return std::nullopt;
+    }
+    if (!inst->Arg(0).IsImmediate() || !inst->Arg(1).IsImmediate()) {
+        return std::nullopt;
+    }
+    return std::pair{inst->Arg(0).U32(), inst->Arg(1).U32() + lane_bytes};
+}
+
+/// Recognizes the 64-bit address decode emitted by Ampere cx[URn][offset] lowering:
+///   lo = ShiftLeftLogical32(cbuf[bank][off], 4)
+///   hi = BitwiseOr32(ShiftLeftLogical32(BitwiseAnd32(cbuf[bank][off + 4], 0x1fff), 4),
+///                    ShiftRightLogical32(cbuf[bank][off], 28))
+std::optional<StorageBufferAddr> MatchBindlessCbuf(IR::Inst* inst) {
+    const IR::Value addr{inst->Arg(0)};
+    if (addr.IsImmediate()) {
+        return std::nullopt;
+    }
+    IR::Inst* addr_inst{addr.InstRecursive()};
+    if (addr_inst->GetOpcode() == IR::Opcode::IAdd64) {
+        if (!addr_inst->Arg(1).IsImmediate() || addr_inst->Arg(0).IsImmediate()) {
+            return std::nullopt;
+        }
+        addr_inst = addr_inst->Arg(0).InstRecursive();
+    }
+    if (addr_inst->GetOpcode() == IR::Opcode::PackUint2x32) {
+        if (addr_inst->Arg(0).IsImmediate()) {
+            return std::nullopt;
+        }
+        addr_inst = addr_inst->Arg(0).InstRecursive();
+    }
+    if (addr_inst->GetOpcode() != IR::Opcode::CompositeConstructU32x2) {
+        return std::nullopt;
+    }
+    const IR::Value lo_val{addr_inst->Arg(0).Resolve()};
+    const IR::Value hi_val{addr_inst->Arg(1).Resolve()};
+    if (lo_val.IsImmediate() || hi_val.IsImmediate()) {
+        return std::nullopt;
+    }
+    const IR::Inst* const lo_inst{lo_val.InstRecursive()};
+    if (lo_inst->GetOpcode() != IR::Opcode::ShiftLeftLogical32 ||
+        !lo_inst->Arg(1).IsImmediate() || lo_inst->Arg(1).U32() != 4) {
+        return std::nullopt;
+    }
+    const auto lo_cbuf = DirectCbufWord(lo_inst->Arg(0));
+    if (!lo_cbuf || !Common::IsAligned(lo_cbuf->second, 8U)) {
+        return std::nullopt;
+    }
+    const IR::Inst* const hi_inst{hi_val.InstRecursive()};
+    if (hi_inst->GetOpcode() != IR::Opcode::BitwiseOr32) {
+        return std::nullopt;
+    }
+    const auto match_shr28 = [&](const IR::Value& v) -> bool {
+        const IR::Value r{v.Resolve()};
+        if (r.IsImmediate()) return false;
+        const IR::Inst* const n{r.InstRecursive()};
+        return n->GetOpcode() == IR::Opcode::ShiftRightLogical32 &&
+               n->Arg(1).IsImmediate() && n->Arg(1).U32() == 28 &&
+               DirectCbufWord(n->Arg(0)) == lo_cbuf;
+    };
+    const std::pair<u32, u32> expected_hi{lo_cbuf->first, lo_cbuf->second + 4};
+    const auto match_hi_shift = [&](const IR::Value& v) -> bool {
+        const IR::Value r{v.Resolve()};
+        if (r.IsImmediate()) return false;
+        const IR::Inst* const n{r.InstRecursive()};
+        // ShiftLeftLogical32(BitwiseAnd32(hi, 0x1fff), 4)
+        if (n->GetOpcode() == IR::Opcode::ShiftLeftLogical32 &&
+            n->Arg(1).IsImmediate() && n->Arg(1).U32() == 4 && !n->Arg(0).IsImmediate()) {
+            const IR::Inst* const masked{n->Arg(0).InstRecursive()};
+            if (masked->GetOpcode() != IR::Opcode::BitwiseAnd32) return false;
+            if (masked->Arg(1).IsImmediate() && masked->Arg(1).U32() == 0x1fff &&
+                DirectCbufWord(masked->Arg(0)) == expected_hi) return true;
+            if (masked->Arg(0).IsImmediate() && masked->Arg(0).U32() == 0x1fff &&
+                DirectCbufWord(masked->Arg(1)) == expected_hi) return true;
+            return false;
+        }
+        // BitwiseAnd32(ShiftLeftLogical32(hi, 4), 0x1fff0)
+        if (n->GetOpcode() == IR::Opcode::BitwiseAnd32) {
+            for (u32 side = 0; side < 2; ++side) {
+                if (n->Arg(1 - side).IsImmediate() && n->Arg(1 - side).U32() == 0x1fff0 &&
+                    !n->Arg(side).IsImmediate()) {
+                    const IR::Inst* const shifted{n->Arg(side).InstRecursive()};
+                    if (shifted->GetOpcode() == IR::Opcode::ShiftLeftLogical32 &&
+                        shifted->Arg(1).IsImmediate() && shifted->Arg(1).U32() == 4 &&
+                        DirectCbufWord(shifted->Arg(0)) == expected_hi) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    };
+    const bool matched = (match_hi_shift(hi_inst->Arg(0)) && match_shr28(hi_inst->Arg(1))) ||
+                         (match_hi_shift(hi_inst->Arg(1)) && match_shr28(hi_inst->Arg(0)));
+    if (!matched) {
+        return std::nullopt;
+    }
+    return StorageBufferAddr{
+        .index = lo_cbuf->first,
+        .offset = lo_cbuf->second,
+        .indirect = ~0U,
+        .bindless_cbuf = true,
+    };
+}
+} // Anonymous namespace
+
+namespace {
 /// Tries to track the storage buffer address used by a global memory instruction
 /// Native searches (inventory 7.9.46): with `leaves`, the dynamic pointer leaves the search reaches are recorded in
 /// `info` (as `leaves` of the result); with `phase_two` as well, they declare the slots and entries of phase 2, and
@@ -282,6 +407,17 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
         return;
     }
     const bool native = env.HasNativeRegisterCopies();
+    if (native && !IsGlobalMemoryWrite(inst)) {
+        if (const auto bindless = MatchBindlessCbuf(&inst)) {
+            info.set.insert(*bindless);
+            info.to_replace.push_back(StorageInst{
+                .storage_buffer = *bindless,
+                .inst = &inst,
+                .block = &block,
+            });
+            return;
+        }
+    }
     // First try to find storage buffers in the NVN address
     const IR::U32 low_addr{low_addr_info->value};
     // Native kernels use eight-byte pointer arguments, without NVN descriptor spacing.

@@ -62,6 +62,7 @@ inline constexpr std::array ROWS{
     Row{IR::Opcode::GlobalAtomicOr32, IR::Opcode::StorageAtomicOr32, Kind::Atomic, 4},
     Row{IR::Opcode::GlobalAtomicXor32, IR::Opcode::StorageAtomicXor32, Kind::Atomic, 4},
     Row{IR::Opcode::GlobalAtomicExchange32, IR::Opcode::StorageAtomicExchange32, Kind::Atomic, 4},
+    Row{IR::Opcode::GlobalAtomicCompareExchange32, IR::Opcode::StorageAtomicCompareExchange32, Kind::Atomic, 4},
     Row{IR::Opcode::GlobalAtomicIAdd64, IR::Opcode::StorageAtomicIAdd64, Kind::Atomic, 8},
     Row{IR::Opcode::GlobalAtomicSMin64, IR::Opcode::StorageAtomicSMin64, Kind::Atomic, 8},
     Row{IR::Opcode::GlobalAtomicUMin64, IR::Opcode::StorageAtomicUMin64, Kind::Atomic, 8},

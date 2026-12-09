@@ -398,6 +398,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::GlobalAtomicOr32:
     case IR::Opcode::GlobalAtomicXor32:
     case IR::Opcode::GlobalAtomicExchange32:
+    case IR::Opcode::GlobalAtomicCompareExchange32:
     case IR::Opcode::GlobalAtomicIAdd64:
     case IR::Opcode::GlobalAtomicSMin64:
     case IR::Opcode::GlobalAtomicUMin64:
@@ -437,7 +438,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
         if (const IR::Opcode op{inst.GetOpcode()};
             op >= IR::Opcode::LoadGlobalU8 && op <= IR::Opcode::LoadGlobal128) {
             info.requires_coherent_global_memory |= inst.Flags<bool>();
-        } else if ((op >= IR::Opcode::GlobalAtomicIAdd32 && op <= IR::Opcode::GlobalAtomicExchange32) ||
+        } else if ((op >= IR::Opcode::GlobalAtomicIAdd32 && op <= IR::Opcode::GlobalAtomicCompareExchange32) ||
                    op == IR::Opcode::GlobalAtomicAddF32) {
             info.uses_global_atomics = true;
         }
@@ -556,7 +557,23 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::BindlessImageFetch:
     case IR::Opcode::BindlessImageQueryDimensions:
     case IR::Opcode::BindlessImageQueryLod:
-    case IR::Opcode::BindlessImageGradient:
+    case IR::Opcode::BindlessImageGradient: {
+        const auto flags{inst.Flags<IR::TextureInstInfo>()};
+        const TextureType type{flags.type};
+        info.uses_sampled_1d |= type == TextureType::Color1D || type == TextureType::ColorArray1D;
+        info.uses_shadow_lod |= flags.is_depth != 0;
+        info.uses_sparse_residency |=
+            inst.GetAssociatedPseudoOperation(IR::Opcode::GetSparseFromOp) != nullptr;
+        info.uses_bindless_texture_heap = true;
+        const TextureType heap_type =
+            type == TextureType::Color2DRect ? TextureType::Color2D : type;
+        info.bindless_heap_types_mask |= 1U << static_cast<u32>(heap_type);
+        const IR::Opcode op{inst.GetOpcode()};
+        if (op != IR::Opcode::BindlessImageFetch && op != IR::Opcode::BindlessImageQueryDimensions) {
+            info.uses_bindless_heap_samplers = true;
+        }
+        break;
+    }
     case IR::Opcode::BoundImageSampleImplicitLod:
     case IR::Opcode::BoundImageSampleExplicitLod:
     case IR::Opcode::BoundImageSampleDrefImplicitLod:
@@ -662,6 +679,7 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::StorageAtomicOr32:
     case IR::Opcode::StorageAtomicXor32:
     case IR::Opcode::StorageAtomicExchange32:
+    case IR::Opcode::StorageAtomicCompareExchange32:
         info.used_storage_buffer_types |= IR::Type::U32;
         break;
     case IR::Opcode::LoadStorage64:
@@ -810,6 +828,41 @@ void VisitUsages(Info& info, IR::Inst& inst) {
     case IR::Opcode::ImageAtomicExchange32: {
         const auto flags{inst.Flags<IR::TextureInstInfo>()};
         info.uses_atomic_image_u32 = true;
+        info.uses_image_1d |=
+            flags.type == TextureType::Color1D || flags.type == TextureType::ColorArray1D;
+        break;
+    }
+    case IR::Opcode::BindlessImageAtomicIAdd64:
+    case IR::Opcode::BindlessImageAtomicSMin64:
+    case IR::Opcode::BindlessImageAtomicUMin64:
+    case IR::Opcode::BindlessImageAtomicSMax64:
+    case IR::Opcode::BindlessImageAtomicUMax64:
+    case IR::Opcode::BindlessImageAtomicAnd64:
+    case IR::Opcode::BindlessImageAtomicOr64:
+    case IR::Opcode::BindlessImageAtomicXor64:
+    case IR::Opcode::BindlessImageAtomicExchange64:
+    case IR::Opcode::BoundImageAtomicIAdd64:
+    case IR::Opcode::BoundImageAtomicSMin64:
+    case IR::Opcode::BoundImageAtomicUMin64:
+    case IR::Opcode::BoundImageAtomicSMax64:
+    case IR::Opcode::BoundImageAtomicUMax64:
+    case IR::Opcode::BoundImageAtomicAnd64:
+    case IR::Opcode::BoundImageAtomicOr64:
+    case IR::Opcode::BoundImageAtomicXor64:
+    case IR::Opcode::BoundImageAtomicExchange64:
+    case IR::Opcode::ImageAtomicIAdd64:
+    case IR::Opcode::ImageAtomicSMin64:
+    case IR::Opcode::ImageAtomicUMin64:
+    case IR::Opcode::ImageAtomicSMax64:
+    case IR::Opcode::ImageAtomicUMax64:
+    case IR::Opcode::ImageAtomicAnd64:
+    case IR::Opcode::ImageAtomicOr64:
+    case IR::Opcode::ImageAtomicXor64:
+    case IR::Opcode::ImageAtomicExchange64: {
+        const auto flags{inst.Flags<IR::TextureInstInfo>()};
+        info.uses_int64 = true;
+        info.uses_int64_bit_atomics = true;
+        info.uses_atomic_image_u64 = true;
         info.uses_image_1d |=
             flags.type == TextureType::Color1D || flags.type == TextureType::ColorArray1D;
         break;

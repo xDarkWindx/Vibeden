@@ -72,6 +72,10 @@ struct HostTranslateInfo {
     u32 max_compute_storage_buffers{};
     /// True when the host supports packed 2xR16_FLOAT shadow backing for byte-addressed B32 compute image stores.
     bool support_byte_addressed_r16{};
+    /// True when the host supports runtime-coalesced dynamic pointer array pools (metadata UBO + pooled SSBOs).
+    bool support_dynamic_pointer_pool{};
+    /// True when the host provides the Set 1 global bindless sampled-image/sampler heap for unresolved handles.
+    bool support_bindless_texture_heap{};
 
     void ApplyDescriptorLimitPolicy() noexcept {
         if (min_ssbo_alignment == 0) {

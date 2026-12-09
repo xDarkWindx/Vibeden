@@ -14,6 +14,8 @@
 #include <fmt/format.h>
 
 #include "shader_recompiler/exception.h"
+#include "shader_recompiler/index_program.h"
+#include "video_core/texture_cache/buffer_texture_record.h"
 #include "video_core/texture_cache/cbuf_array_read.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
@@ -81,7 +83,8 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
                                  Common::ThreadWorker* thread_worker,
                                  PipelineStatistics* pipeline_statistics,
                                  VideoCore::ShaderNotify* shader_notify, const Shader::Info& info_,
-                                 vk::ShaderModule spv_module_, u64 shader_hash_)
+                                 vk::ShaderModule spv_module_, u64 shader_hash_,
+                                 VkDescriptorSetLayout bindless_set_layout)
     : device{device_},
       pipeline_cache(pipeline_cache_), guest_descriptor_queue{guest_descriptor_queue_},
       descriptor_buffer_ring{descriptor_buffer_ring_}, info{info_},
@@ -92,14 +95,18 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
     std::copy_n(info.constant_buffer_used_sizes.begin(), uniform_buffer_sizes.size(),
                 uniform_buffer_sizes.begin());
     num_descriptor_entries = NumDescriptorEntries(info);
+    uses_bindless_texture_heap =
+        info.uses_bindless_texture_heap && bindless_set_layout != VK_NULL_HANDLE;
+    ASSERT(!info.uses_bindless_texture_heap || uses_bindless_texture_heap);
 
     DescriptorLayoutBuilder builder{device};
     builder.Add(info, VK_SHADER_STAGE_COMPUTE_BIT);
 
     uses_push_descriptor = builder.CanUsePushDescriptor();
-    uses_descriptor_buffer = builder.CanUseDescriptorBuffer() && descriptor_buffer_ring.IsValid();
-    descriptor_set_layout =
-        builder.CreateDescriptorSetLayout(uses_push_descriptor, uses_descriptor_buffer);
+    uses_descriptor_buffer = !uses_bindless_texture_heap && builder.CanUseDescriptorBuffer() &&
+                             descriptor_buffer_ring.IsValid();
+    descriptor_set_layout = builder.CreateDescriptorSetLayout(
+        uses_push_descriptor, uses_descriptor_buffer, uses_bindless_texture_heap);
     if (uses_descriptor_buffer) {
         descriptor_buffer_layout = builder.MakeDescriptorBufferLayout(*descriptor_set_layout);
         if (!descriptor_buffer_ring.CanAllocate(descriptor_buffer_layout.size)) {
@@ -112,11 +119,12 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
             descriptor_set_layout = builder.CreateDescriptorSetLayout(false);
         }
     }
-    pipeline_layout = builder.CreatePipelineLayout(*descriptor_set_layout);
+    pipeline_layout = builder.CreatePipelineLayout(
+        *descriptor_set_layout, 0, uses_bindless_texture_heap ? bindless_set_layout : VK_NULL_HANDLE);
     if (!uses_descriptor_buffer) {
         descriptor_update_template =
             builder.CreateTemplate(*descriptor_set_layout, *pipeline_layout, uses_push_descriptor);
-        if (!uses_push_descriptor) {
+        if (!uses_push_descriptor && descriptor_update_template) {
             descriptor_allocator =
                 descriptor_pool.Allocator(device, scheduler, *descriptor_set_layout, info);
         }
@@ -212,6 +220,7 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
 // texel buffers, to the buffer cache's texel binds); the rescaling words are filled by the image descriptors.
 struct ComputePipeline::SidesScratch {
     boost::container::small_vector<u32, 64> handle_words;
+    boost::container::small_vector<u8, 64> texture_excluded;
     boost::container::small_vector<VideoCommon::ImageViewInOut, 64> views;
     boost::container::small_vector<VideoCommon::SamplerId, 64> samplers;
     RescalingPushConstant rescaling;
@@ -226,7 +235,10 @@ struct ComputePipeline::SidesScratch {
 // instead of the memory. Raw: TexturePair splits them where they are used.
 void ComputePipeline::CaptureHandles(const Tegra::Engines::KeplerCompute& kepler_compute,
                                      Tegra::MemoryManager& gpu_memory,
-                                     boost::container::small_vector<u32, 64>& handle_words, bool sides_on) const {
+                                     boost::container::small_vector<u32, 64>& handle_words, bool sides_on,
+                                     BufferCache* buffer_cache,
+                                     const VideoCommon::RenderView::ComputeTables* tables,
+                                     boost::container::small_vector<u8, 64>* texture_excluded) const {
     const VideoCommon::BackStats::SideScope capture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
     const auto& qmd{kepler_compute.launch_description};
     const auto& cbufs{qmd.const_buffer_config};
@@ -262,9 +274,120 @@ void ComputePipeline::CaptureHandles(const Tegra::Engines::KeplerCompute& kepler
         }
     }};
     handle_words.clear();
+    if (texture_excluded) {
+        texture_excluded->clear();
+    }
     capture(info.texture_buffer_descriptors);
     capture(info.image_buffer_descriptors);
-    capture(info.texture_descriptors);
+    const bool has_buffer_textures = HasBufferTextureHandles();
+    if (!has_buffer_textures) {
+        capture(info.texture_descriptors);
+    } else {
+        ASSERT(buffer_cache != nullptr && tables != nullptr && texture_excluded != nullptr);
+        const bool via_header_index = qmd.linked_tsc != 0;
+        static VideoCommon::TableElementWarnings compute_table_warnings;
+        static thread_local std::vector<u8> table_bytes;
+        static thread_local std::vector<std::pair<u32, u32>> decode_handles;
+        static thread_local std::vector<u8> decode_excluded;
+        for (const auto& desc : info.texture_descriptors) {
+            if (!desc.buffer_source.enabled) {
+                for (u32 index = 0; index < desc.count; ++index) {
+                    handle_words.push_back(read_word(desc, index));
+                    texture_excluded->push_back(0);
+                }
+                continue;
+            }
+            const auto& source = desc.buffer_source;
+            const bool cbuf_enabled = desc.cbuf_index < cbufs.size() &&
+                                      ((qmd.const_buffer_enable_mask >> desc.cbuf_index) & 1) != 0;
+            if (!cbuf_enabled) {
+                for (u32 index = 0; index < desc.count; ++index) {
+                    handle_words.push_back(0U);
+                    texture_excluded->push_back(1);
+                }
+                continue;
+            }
+            const GPUVAddr root = cbufs[desc.cbuf_index].Address() + desc.cbuf_offset;
+            const GPUVAddr base = gpu_memory.Read<u64>(root);
+            const u64 runtime_size = gpu_memory.Read<u64>(root + 8);
+            const auto download_range = [&](GPUVAddr range_base, u64 range_bytes) -> bool {
+                if (!range_base || range_base + range_bytes < range_base ||
+                    !gpu_memory.IsFullyMappedRange(range_base, range_bytes)) {
+                    return false;
+                }
+                GPUVAddr expected = range_base;
+                for (const auto& [seg_addr, seg_size] : gpu_memory.GetSubmappedRange(range_base, range_bytes)) {
+                    const auto dev_addr = gpu_memory.GpuToCpuAddress(seg_addr);
+                    if (seg_addr != expected || !seg_size || !dev_addr) {
+                        return false;
+                    }
+                    buffer_cache->DownloadMemory(*dev_addr, seg_size);
+                    expected += seg_size;
+                }
+                return expected == range_base + range_bytes;
+            };
+            if (desc.index_program != ~0U) {
+                const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
+                const auto index = Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
+                    const bool ok = bank < cbufs.size() &&
+                                    ((qmd.const_buffer_enable_mask >> bank) & 1) != 0 &&
+                                    VideoCommon::ClassifyIndexWord(true, cbufs[bank].size, offset) ==
+                                        VideoCommon::IndexWordSource::Bound;
+                    return ok ? gpu_memory.Read<u32>(cbufs[bank].Address() + offset) : 0U;
+                });
+                const VideoCommon::SingleRecord record = VideoCommon::ResolveSingleRecord(
+                    index, source, base, runtime_size, tables->tic_limit, tables->tsc_limit,
+                    download_range,
+                    [&](GPUVAddr addr) { return gpu_memory.Read<u32>(addr); },
+                    [&](u32 raw) { return TexturePair(raw, via_header_index); });
+                if (record.outcome == VideoCommon::SingleRecordOutcome::InvalidExclusion) {
+                    throw Shader::RuntimeError("Invalid buffer texture exclusion field");
+                }
+                if (record.outcome == VideoCommon::SingleRecordOutcome::Resolved) {
+                    handle_words.push_back((record.tic & 0xfffffu) | ((record.tsc & 0xfffu) << 20));
+                    texture_excluded->push_back(0);
+                } else {
+                    handle_words.push_back(0U);
+                    texture_excluded->push_back(1);
+                }
+                continue;
+            }
+            const u64 table_size = source.size;
+            if (runtime_size != table_size || !download_range(base, table_size)) {
+                throw Shader::RuntimeError("Buffer-backed texture array changed or is unmapped");
+            }
+            const u64 span = (std::min)(table_size,
+                u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
+            table_bytes.resize(span);
+            gpu_memory.ReadBlockUnsafe(base, table_bytes.data(), span);
+            const auto decode = VideoCommon::DecodeTableElementsFromBytes(
+                desc.count, source, table_size, tables->tic_limit, tables->tsc_limit,
+                std::span<const u8>{table_bytes},
+                [&](u64 offset) { return gpu_memory.Read<u32>(base + offset); },
+                [&](u32 raw) { return TexturePair(raw, via_header_index); },
+                decode_handles, decode_excluded,
+                [&](u32 index, VideoCommon::TableElementOutcome outcome) {
+                    if (!compute_table_warnings.Take(outcome)) return;
+                    LOG_WARNING(Render_Vulkan,
+                                "Compute buffer-backed texture table {:#x} (CB{}+{:#x}, field {:#x}, stride {}, {} bytes, {} elements): element {} is {}; sampling a null view",
+                                base, desc.cbuf_index, desc.cbuf_offset, source.offset, source.stride,
+                                table_size, desc.count, index, VideoCommon::TableElementOutcomeName(outcome));
+                });
+            if (decode.invalid_exclusion) {
+                throw Shader::RuntimeError("Invalid buffer texture exclusion field");
+            }
+            for (u32 index = 0; index < desc.count; ++index) {
+                if (decode_excluded[index]) {
+                    handle_words.push_back(0U);
+                    texture_excluded->push_back(1);
+                } else {
+                    handle_words.push_back((decode_handles[index].first & 0xfffffu) |
+                                           ((decode_handles[index].second & 0xfffu) << 20));
+                    texture_excluded->push_back(0);
+                }
+            }
+        }
+    }
     capture(info.image_descriptors);
 }
 
@@ -279,8 +402,13 @@ void ComputePipeline::BindBufferSide(BufferCache& buffer_cache, SidesScratch& sc
         // The proven write extent goes with the descriptor; the cache resolves it for this dispatch (inventory 7.9.26).
         // Inventory 7.9.42: a buffer behind a pointer table carries the entry's offset in it.
         buffer_cache.BindComputeStorageBuffer(ssbo_index, desc.cbuf_index, desc.cbuf_offset,
-                                              desc.is_written, desc.write_extent, desc.indirect_offset);
+                                              desc.is_written, desc.write_extent, desc.indirect_offset,
+                                              desc.is_bindless_cbuf);
         ++ssbo_index;
+    }
+    if (info.dynamic_storage_pool_size > 0) {
+        buffer_cache.BindComputeDynamicPointerPool(ssbo_index, info.dynamic_storage_pool_size,
+                                                   info.dynamic_pointer_arrays);
     }
 }
 
@@ -299,6 +427,12 @@ void ComputePipeline::ResolveTextureSide(bool via_header_index, std::span<const 
     auto& samplers{scratch.samplers};
     views.clear();
     samplers.clear();
+    const auto& tex_excluded = scratch.texture_excluded;
+    const bool has_excluded = !tex_excluded.empty();
+    boost::container::small_vector<u8, 64> view_excluded;
+    if (has_excluded) {
+        view_excluded.reserve(handle_words.size());
+    }
     const auto add_image{[&](const auto& desc, bool blacklist) {
         for (u32 index = 0; index < desc.count; ++index) {
             const auto handle{TexturePair(*word++, via_header_index)};
@@ -307,6 +441,9 @@ void ComputePipeline::ResolveTextureSide(bool via_header_index, std::span<const 
                 .blacklist = blacklist,
                 .id = {},
             });
+            if (has_excluded) {
+                view_excluded.push_back(0);
+            }
         }
     }};
     for (const auto& desc : info.texture_buffer_descriptors) {
@@ -315,20 +452,53 @@ void ComputePipeline::ResolveTextureSide(bool via_header_index, std::span<const 
     for (const auto& desc : info.image_buffer_descriptors) {
         add_image(desc, false);
     }
+    size_t tex_elem_index{};
     for (const auto& desc : info.texture_descriptors) {
-        for (u32 index = 0; index < desc.count; ++index) {
-            const auto handle{TexturePair(*word++, via_header_index)};
+        for (u32 index = 0; index < desc.count; ++index, ++tex_elem_index) {
+            const u32 raw_word = *word++;
+            if (has_excluded && tex_excluded[tex_elem_index]) {
+                views.push_back({
+                    .index = 0,
+                    .blacklist = false,
+                    .id = VideoCommon::NULL_IMAGE_VIEW_ID,
+                });
+                samplers.push_back(VideoCommon::NULL_SAMPLER_ID);
+                view_excluded.push_back(1);
+                continue;
+            }
+            const auto handle{TexturePair(raw_word, via_header_index)};
             views.push_back({handle.first});
-
             VideoCommon::SamplerId sampler = texture_cache.GetSamplerId(handle.second, true);
             samplers.push_back(sampler);
+            if (has_excluded) {
+                view_excluded.push_back(0);
+            }
         }
     }
     for (const auto& desc : info.image_descriptors) {
         add_image(desc, desc.is_written);
     }
     ASSERT(word == handle_words.data() + handle_words.size());
-    texture_cache.FillImageViews(std::span(views.data(), views.size()), true);
+    if (!has_excluded) {
+        texture_cache.FillImageViews(std::span(views.data(), views.size()), true);
+    } else {
+        boost::container::small_vector<VideoCommon::ImageViewInOut, 64> active_views;
+        boost::container::small_vector<size_t, 64> active_slots;
+        active_views.reserve(views.size());
+        active_slots.reserve(views.size());
+        for (size_t i = 0; i < views.size(); ++i) {
+            if (!view_excluded[i]) {
+                active_views.push_back(views[i]);
+                active_slots.push_back(i);
+            }
+        }
+        if (!active_views.empty()) {
+            texture_cache.FillImageViews(std::span(active_views.data(), active_views.size()), true);
+            for (size_t i = 0; i < active_views.size(); ++i) {
+                views[active_slots[i]].id = active_views[i].id;
+            }
+        }
+    }
 }
 
 // Between the sides: the texel buffer binds. The view comes from the texture side and the binding goes to the buffer cache,
@@ -475,7 +645,8 @@ void ComputePipeline::CaptureForPost(const Tegra::Engines::KeplerCompute& kepler
 }
 
 void ComputePipeline::ConfigureBufferHalf(Scheduler& scheduler, BufferCache& buffer_cache, PostedHalf& half) {
-    ASSERT(!HasTexelBuffers() && !HasByteAddressedImages());
+    ASSERT(!HasTexelBuffers() && !HasByteAddressedImages() && !HasBufferTextureHandles() &&
+           !HasDynamicPointerPool() && !HasBindlessTextureHeap());
     guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
     half.draw_start = guest_descriptor_queue.DrawStart();
     half.descriptor_data = guest_descriptor_queue.UpdateData();
@@ -521,7 +692,9 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     // docs/critical-path-study.md 10.141 DC1: the parts in the order the plan gives (joint: the order of before; split: the
     // buffer side whole before the texture side). A split plan never has texel buffers or byte-addressed images.
     namespace RV = VideoCommon::RenderView;
-    ASSERT(sides != RV::ComputeSidesMode::Split || (!HasTexelBuffers() && !HasByteAddressedImages()));
+    ASSERT(sides != RV::ComputeSidesMode::Split ||
+           (!HasTexelBuffers() && !HasByteAddressedImages() && !HasBufferTextureHandles() &&
+            !HasDynamicPointerPool() && !HasBindlessTextureHeap()));
     // docs/critical-path-study.md 10.141 DC2: the tables are read here, on the thread that owns the engine, so that the
     // texture side reads no compute engine state (DC3 carries them to the render thread).
     scratch.tables = RV::ReadComputeTables(kepler_compute);
@@ -530,7 +703,8 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     for (const RV::ComputeStep step : steps) {
         switch (step) {
         case RV::ComputeStep::CaptureHandles:
-            CaptureHandles(kepler_compute, gpu_memory, scratch.handle_words, scratch.sides_on);
+            CaptureHandles(kepler_compute, gpu_memory, scratch.handle_words, scratch.sides_on,
+                           &buffer_cache, &scratch.tables, &scratch.texture_excluded);
             break;
         case RV::ComputeStep::BindBuffers:
             BindBufferSide(buffer_cache, scratch);
@@ -555,12 +729,16 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
             break;
         }
     }
+    const VkDescriptorSet bindless_set =
+        uses_bindless_texture_heap ? texture_cache.SyncBindlessTextureHeap(true) : VK_NULL_HANDLE;
     sides_draw.End(); // the record of the dispatch is not part of the sides
-    return RecordBind(scheduler, scratch.rescaling, guest_descriptor_queue.UpdateData());
+    return RecordBind(scheduler, scratch.rescaling, guest_descriptor_queue.UpdateData(),
+                      bindless_set);
 }
 
 bool ComputePipeline::RecordBind(Scheduler& scheduler, const RescalingPushConstant& rescaling,
-                                 const DescriptorUpdateEntry* descriptor_data) {
+                                 const DescriptorUpdateEntry* descriptor_data,
+                                 VkDescriptorSet bindless_set) {
     if (!is_built.load(std::memory_order::relaxed)) {
         // Wait for the pipeline to be built
         scheduler.Record([this](vk::CommandBuffer) {
@@ -608,7 +786,7 @@ bool ComputePipeline::RecordBind(Scheduler& scheduler, const RescalingPushConsta
         uses_descriptor_buffer && scheduler.UpdateDescriptorBufferChunk(descriptor_buffer_chunk)};
 
     const bool is_rescaling = !info.texture_descriptors.empty() || !info.image_descriptors.empty();
-    scheduler.Record([this, descriptor_data, is_rescaling, descriptor_buffer_offset,
+    scheduler.Record([this, descriptor_data, is_rescaling, bindless_set, descriptor_buffer_offset,
                       descriptor_buffer_chunk, bind_descriptor_buffer,
                       rescaling_data = rescaling.Data()](vk::CommandBuffer cmdbuf) {
         if (bind_descriptor_buffer) {
@@ -620,27 +798,33 @@ bool ComputePipeline::RecordBind(Scheduler& scheduler, const RescalingPushConsta
             return;
         }
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
-        if (!descriptor_set_layout) {
-            return;
+        if (descriptor_set_layout) {
+            if (is_rescaling) {
+                cmdbuf.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT,
+                                     RESCALING_LAYOUT_WORDS_OFFSET, sizeof(rescaling_data),
+                                     rescaling_data.data());
+            }
+            if (uses_descriptor_buffer) {
+                const u32 buffer_index{};
+                cmdbuf.SetDescriptorBufferOffsetsEXT(VK_PIPELINE_BIND_POINT_COMPUTE,
+                                                     *pipeline_layout, 0, buffer_index,
+                                                     descriptor_buffer_offset);
+            } else if (uses_push_descriptor) {
+                if (descriptor_update_template) {
+                    cmdbuf.PushDescriptorSetWithTemplateKHR(*descriptor_update_template,
+                                                            *pipeline_layout, 0, descriptor_data);
+                }
+            } else if (descriptor_update_template) {
+                const VkDescriptorSet descriptor_set{descriptor_allocator.Commit()};
+                const vk::Device& dev{device.GetLogical()};
+                dev.UpdateDescriptorSet(descriptor_set, *descriptor_update_template, descriptor_data);
+                cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0,
+                                          descriptor_set, nullptr);
+            }
         }
-        if (is_rescaling) {
-            cmdbuf.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT,
-                                 RESCALING_LAYOUT_WORDS_OFFSET, sizeof(rescaling_data),
-                                 rescaling_data.data());
-        }
-        if (uses_descriptor_buffer) {
-            const u32 buffer_index{};
-            cmdbuf.SetDescriptorBufferOffsetsEXT(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout,
-                                                 0, buffer_index, descriptor_buffer_offset);
-        } else if (uses_push_descriptor) {
-            cmdbuf.PushDescriptorSetWithTemplateKHR(*descriptor_update_template, *pipeline_layout,
-                                                    0, descriptor_data);
-        } else {
-            const VkDescriptorSet descriptor_set{descriptor_allocator.Commit()};
-            const vk::Device& dev{device.GetLogical()};
-            dev.UpdateDescriptorSet(descriptor_set, *descriptor_update_template, descriptor_data);
-            cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0,
-                                      descriptor_set, nullptr);
+        if (bindless_set != VK_NULL_HANDLE) {
+            cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout,
+                                      Shader::Info::BINDLESS_HEAP_SET, bindless_set, nullptr);
         }
     });
     return true;

@@ -127,6 +127,10 @@ ImageFormat Format(Size size) {
     case Size::S32:
     case Size::SD32:
         return ImageFormat::R32_UINT;
+    case Size::U64:
+    case Size::S64:
+    case Size::SD64:
+        return ImageFormat::R32G32_UINT;
     default:
         break;
     }
@@ -144,16 +148,31 @@ bool IsSizeInt32(Size size) {
     }
 }
 
+bool IsSizeInt64(Size size) {
+    switch (size) {
+    case Size::U64:
+    case Size::S64:
+    case Size::SD64:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void ImageAtomOp(TranslatorVisitor& v, IR::Reg dest_reg, IR::Reg operand_reg, IR::Reg coord_reg,
                  std::optional<IR::Reg> bindless_reg, AtomicOp op, Clamp clamp, Size size, Type type,
                  u64 bound_offset, bool is_bindless, bool write_result) {
     if (clamp != Clamp::IGN) {
         throw NotImplementedException("Clamp {}", clamp);
     }
-    if (!IsSizeInt32(size)) {
+    const bool is_64{IsSizeInt64(size)};
+    if (!IsSizeInt32(size) && !is_64) {
         throw NotImplementedException("Size {}", size);
     }
-    const bool is_signed{size == Size::S32};
+    if (is_64 && (op == AtomicOp::INC || op == AtomicOp::DEC)) {
+        throw NotImplementedException("64-bit Image Atomic Operation {}", op);
+    }
+    const bool is_signed{size == Size::S32 || size == Size::S64};
     const ImageFormat format{Format(size)};
     const TextureType tex_type{GetType(type)};
     const IR::Value coords{MakeCoords(v, coord_reg, type)};
@@ -163,12 +182,15 @@ void ImageAtomOp(TranslatorVisitor& v, IR::Reg dest_reg, IR::Reg operand_reg, IR
     info.type.Assign(tex_type);
     info.image_format.Assign(format);
 
-    // TODO: float/64-bit operand
-    const IR::Value op_b{v.X(operand_reg)};
+    const IR::Value op_b{is_64 ? IR::Value{v.L(operand_reg)} : IR::Value{v.X(operand_reg)}};
     const IR::Value color{ApplyAtomicOp(v.ir, handle, coords, op_b, info, op, is_signed)};
 
     if (write_result) {
-        v.X(dest_reg, IR::U32{color});
+        if (is_64) {
+            v.L(dest_reg, IR::U64{color});
+        } else {
+            v.X(dest_reg, IR::U32{color});
+        }
     }
 }
 } // Anonymous namespace

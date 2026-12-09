@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -57,6 +58,27 @@ struct ByteAddressedShadow {
     Shader::PackedImageExtent extent{};
 };
 
+static constexpr std::array<Shader::TextureType, Shader::Info::BINDLESS_TEXTURE_BINDINGS>
+    BINDLESS_HEAP_TEXTURE_TYPES{{
+        Shader::TextureType::Color1D,
+        Shader::TextureType::Color2D,
+        Shader::TextureType::Color3D,
+        Shader::TextureType::ColorCube,
+        Shader::TextureType::ColorArray1D,
+        Shader::TextureType::ColorArray2D,
+        Shader::TextureType::ColorArrayCube,
+    }};
+
+struct BindlessImageUpdate {
+    u32 slot{};
+    std::array<VkImageView, Shader::Info::BINDLESS_TEXTURE_BINDINGS> views{};
+};
+
+struct BindlessSamplerUpdate {
+    u32 slot{};
+    VkSampler sampler{VK_NULL_HANDLE};
+};
+
 class TextureCacheRuntime {
 public:
     explicit TextureCacheRuntime(const Device& device_, Scheduler& scheduler_,
@@ -66,6 +88,21 @@ public:
                                  RenderPassCache& render_pass_cache_,
                                  DescriptorPool& descriptor_pool,
                                  ComputePassDescriptorQueue& compute_pass_descriptor_queue);
+
+    using BindlessImageUpdate = Vulkan::BindlessImageUpdate;
+    using BindlessSamplerUpdate = Vulkan::BindlessSamplerUpdate;
+    static constexpr auto BindlessTextureTypes = Vulkan::BINDLESS_HEAP_TEXTURE_TYPES;
+
+    [[nodiscard]] VkDescriptorSetLayout BindlessHeapSetLayout() const noexcept {
+        return *bindless_heap_set_layout;
+    }
+
+    [[nodiscard]] VkDescriptorSet BindlessHeapDescriptorSet() const noexcept {
+        return bindless_heap_set;
+    }
+
+    void UpdateBindlessHeap(std::span<const BindlessImageUpdate> image_updates,
+                            std::span<const BindlessSamplerUpdate> sampler_updates);
 
     void Finish();
 
@@ -362,6 +399,16 @@ public:
     u64 image_pool_misses{};
     u64 image_pool_evicts{};
     u64 image_pool_frame_counter{};
+
+    void InitBindlessTextureHeap();
+
+    vk::Sampler bindless_default_sampler;
+    vk::DescriptorSetLayout bindless_heap_set_layout;
+    vk::DescriptorPool bindless_heap_pool;
+    vk::DescriptorSets bindless_heap_sets;
+    VkDescriptorSet bindless_heap_set{VK_NULL_HANDLE};
+    std::vector<VkDescriptorImageInfo> bindless_write_infos;
+    std::vector<VkWriteDescriptorSet> bindless_write_descs;
 
     /// Low-priority background thread for destroying retired VkImage / VmaAllocation objects off
     /// GPUBack and outside texture_cache.mutex (adapted from Fritchii ImageFreeQueue). Declared last
@@ -718,6 +765,7 @@ private:
     struct StorageViews {
         std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> signeds;
         std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> unsigneds;
+        std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> r64_unsigneds;
     };
 
     [[nodiscard]] vk::ImageView MakeView(VkFormat vk_format, VkImageAspectFlags aspect_mask,

@@ -52,6 +52,10 @@ IR::U32 StorageOffset(IR::Block& block, IR::Inst& inst, StorageBufferAddr buffer
     // Subtract the least significant 32 bits from the guest offset. The result is the storage
     // buffer offset in bytes.
     IR::U32 low_cbuf{ir.GetCbuf(ir.Imm32(buffer.index), ir.Imm32(buffer.offset))};
+    if (buffer.bindless_cbuf) {
+        // Ampere cx[URn] descriptors store (gpu_va >> 4) in bits [44:0].
+        low_cbuf = ir.ShiftLeftLogical(low_cbuf, ir.Imm32(4U));
+    }
 
     // Align the offset base to match the host alignment requirements
     low_cbuf = ir.BitwiseAnd(low_cbuf, ir.Imm32(~(alignment - 1U)));
@@ -83,7 +87,10 @@ void ReplaceAtomic(IR::Block& block, IR::Inst& inst, const IR::U32& storage_inde
     const IR::Opcode new_opcode{GlobalToStorage(inst.GetOpcode())};
     const auto it{IR::Block::InstructionList::s_iterator_to(inst)};
     const IR::Value value{
-        &*block.PrependNewInst(it, new_opcode, {storage_index, offset, inst.Arg(1)})};
+        inst.GetOpcode() == IR::Opcode::GlobalAtomicCompareExchange32
+            ? IR::Value{&*block.PrependNewInst(
+                  it, new_opcode, {storage_index, offset, inst.Arg(1), inst.Arg(2)})}
+            : IR::Value{&*block.PrependNewInst(it, new_opcode, {storage_index, offset, inst.Arg(1)})}};
     inst.ReplaceUsesWith(value);
 }
 
@@ -127,7 +134,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program, con
     if (info.set.size() > limit) {
         throw RuntimeError("Storage buffer limit: {} storage buffers, at most {}", info.set.size(), limit);
     }
-    BindPhaseTwoCandidates(info, limit, program.info);
+    BindPhaseTwoCandidates(info, limit, program.info, phase_two && host_info.support_dynamic_pointer_pool);
     // S15-D40: the count goes to the program; the pipeline cache, which has its hash, says it (NoteProgramDegradations).
     program.info.untracked_global_accesses = info.untracked_accesses;
     program.info.untracked_global_no_low_address = info.no_low_address_accesses;
@@ -148,6 +155,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program, con
             .write_proof = proof.reason,
             .write_proof_detail = proof.detail,
             .indirect_offset = storage_buffer.indirect,
+            .is_bindless_cbuf = storage_buffer.bindless_cbuf,
         });
     }
     for (const StorageInst& storage_inst : info.to_replace) {
@@ -170,7 +178,8 @@ void JoinStorageInfo(Info& base, Info& source) {
         auto it{std::ranges::find_if(descriptors, [&desc](const auto& existing) {
             return desc.cbuf_index == existing.cbuf_index &&
                    desc.cbuf_offset == existing.cbuf_offset && desc.count == existing.count &&
-                   desc.indirect_offset == existing.indirect_offset;
+                   desc.indirect_offset == existing.indirect_offset &&
+                   desc.is_bindless_cbuf == existing.is_bindless_cbuf;
         })};
         if (it != descriptors.end()) {
             // Inventory 7.9.26: two writers bound both (an unknown one makes it unknown); a reader changes nothing

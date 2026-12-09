@@ -946,6 +946,8 @@ void TryTransformSwizzleIfNeeded(PixelFormat format, std::array<SwizzleSource, 4
         return VK_FORMAT_R32G32_UINT;
     case Shader::ImageFormat::R32G32B32A32_UINT:
         return VK_FORMAT_R32G32B32A32_UINT;
+    case Shader::ImageFormat::R64_UINT:
+        return VK_FORMAT_R64_UINT;
     }
     ASSERT_MSG(false, "Invalid image format={}", format);
     return VK_FORMAT_R32_UINT;
@@ -1159,6 +1161,9 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
                         bc3 ? "BC3" : "BC1", missing);
         }
     }
+    if (device.IsBindlessTextureHeapSupported()) {
+        InitBindlessTextureHeap();
+    }
     if (!device.IsKhrImageFormatListSupported()) {
         return;
     }
@@ -1175,11 +1180,241 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
                 view_formats[index_a].push_back(view_info.format);
             }
         }
+        if (device.IsExtShaderImageAtomicInt64Supported() &&
+            VideoCore::Surface::BytesPerBlock(image_format) == 8 &&
+            !VideoCore::Surface::IsPixelFormatASTC(image_format) &&
+            !VideoCore::Surface::IsPixelFormatBCn(image_format) &&
+            !VideoCore::Surface::IsPixelFormatETC2(image_format) &&
+            VideoCore::Surface::GetFormatType(image_format) ==
+                VideoCore::Surface::SurfaceType::ColorTexture &&
+            device.IsFormatSupported(VK_FORMAT_R64_UINT,
+                                     VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT,
+                                     FormatType::Optimal)) {
+            view_formats[index_a].push_back(VK_FORMAT_R64_UINT);
+        }
     }
 
     if (Settings::values.gpu_unswizzle_enabled.GetValue()) {
         bl3d_unswizzle_pass.emplace(device, scheduler, descriptor_pool,
                                    staging_buffer_pool, compute_pass_descriptor_queue);
+    }
+}
+
+void TextureCacheRuntime::InitBindlessTextureHeap() {
+    const vk::Device& dev = device.GetLogical();
+    bindless_default_sampler = dev.CreateSampler({
+        .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .magFilter = VK_FILTER_LINEAR,
+        .minFilter = VK_FILTER_LINEAR,
+        .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+        .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .mipLodBias = 0.0f,
+        .anisotropyEnable = VK_FALSE,
+        .maxAnisotropy = 1.0f,
+        .compareEnable = VK_FALSE,
+        .compareOp = VK_COMPARE_OP_NEVER,
+        .minLod = 0.0f,
+        .maxLod = VK_LOD_CLAMP_NONE,
+        .borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
+        .unnormalizedCoordinates = VK_FALSE,
+    });
+
+    constexpr u32 kTotalBindings = 1 + Shader::Info::BINDLESS_TEXTURE_BINDINGS;
+    std::array<VkDescriptorSetLayoutBinding, kTotalBindings> bindings{};
+    bindings[0] = {
+        .binding = 0,
+        .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
+        .descriptorCount = Shader::Info::BINDLESS_SAMPLER_COUNT,
+        .stageFlags = VK_SHADER_STAGE_ALL,
+        .pImmutableSamplers = nullptr,
+    };
+    for (u32 b = 0; b < Shader::Info::BINDLESS_TEXTURE_BINDINGS; ++b) {
+        bindings[1 + b] = {
+            .binding = 1 + b,
+            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+            .descriptorCount = Shader::Info::BINDLESS_TEXTURE_COUNT,
+            .stageFlags = VK_SHADER_STAGE_ALL,
+            .pImmutableSamplers = nullptr,
+        };
+    }
+
+    constexpr VkDescriptorBindingFlags kBindingFlags =
+        VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
+        VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+    std::array<VkDescriptorBindingFlags, kTotalBindings> binding_flags{};
+    binding_flags.fill(kBindingFlags);
+    const VkDescriptorSetLayoutBindingFlagsCreateInfo flags_ci{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
+        .pNext = nullptr,
+        .bindingCount = kTotalBindings,
+        .pBindingFlags = binding_flags.data(),
+    };
+    bindless_heap_set_layout = dev.CreateDescriptorSetLayout({
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .pNext = &flags_ci,
+        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT,
+        .bindingCount = kTotalBindings,
+        .pBindings = bindings.data(),
+    });
+
+    const std::array<VkDescriptorPoolSize, 2> pool_sizes{{
+        {
+            .type = VK_DESCRIPTOR_TYPE_SAMPLER,
+            .descriptorCount = Shader::Info::BINDLESS_SAMPLER_COUNT,
+        },
+        {
+            .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+            .descriptorCount =
+                Shader::Info::BINDLESS_TEXTURE_COUNT * Shader::Info::BINDLESS_TEXTURE_BINDINGS,
+        },
+    }};
+    bindless_heap_pool = dev.CreateDescriptorPool({
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
+        .maxSets = 1,
+        .poolSizeCount = static_cast<u32>(pool_sizes.size()),
+        .pPoolSizes = pool_sizes.data(),
+    });
+
+    const VkDescriptorSetLayout layout_handle = *bindless_heap_set_layout;
+    bindless_heap_sets = bindless_heap_pool.Allocate({
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .pNext = nullptr,
+        .descriptorPool = *bindless_heap_pool,
+        .descriptorSetCount = 1,
+        .pSetLayouts = &layout_handle,
+    });
+    ASSERT(!bindless_heap_sets.IsOutOfPoolMemory());
+    bindless_heap_set = bindless_heap_sets[0];
+
+    // Pre-populate all sampler slots with the default sampler, and (when nullDescriptor is
+    // supported) all image slots with VK_NULL_HANDLE so out-of-band dynamic indices never read
+    // uninitialized descriptors.
+    std::vector<VkDescriptorImageInfo> default_samplers(
+        Shader::Info::BINDLESS_SAMPLER_COUNT,
+        VkDescriptorImageInfo{
+            .sampler = *bindless_default_sampler,
+            .imageView = VK_NULL_HANDLE,
+            .imageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        });
+    std::vector<VkDescriptorImageInfo> null_images;
+    boost::container::small_vector<VkWriteDescriptorSet, kTotalBindings> init_writes;
+    init_writes.push_back({
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .pNext = nullptr,
+        .dstSet = bindless_heap_set,
+        .dstBinding = 0,
+        .dstArrayElement = 0,
+        .descriptorCount = Shader::Info::BINDLESS_SAMPLER_COUNT,
+        .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
+        .pImageInfo = default_samplers.data(),
+        .pBufferInfo = nullptr,
+        .pTexelBufferView = nullptr,
+    });
+    if (device.HasNullDescriptor()) {
+        null_images.assign(Shader::Info::BINDLESS_TEXTURE_COUNT,
+                           VkDescriptorImageInfo{
+                               .sampler = VK_NULL_HANDLE,
+                               .imageView = VK_NULL_HANDLE,
+                               .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                           });
+        for (u32 b = 0; b < Shader::Info::BINDLESS_TEXTURE_BINDINGS; ++b) {
+            init_writes.push_back({
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = bindless_heap_set,
+                .dstBinding = 1 + b,
+                .dstArrayElement = 0,
+                .descriptorCount = Shader::Info::BINDLESS_TEXTURE_COUNT,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                .pImageInfo = null_images.data(),
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            });
+        }
+    }
+    dev.UpdateDescriptorSets(init_writes, {});
+    LOG_INFO(Render_Vulkan,
+             "[BindlessHeap] Set {} texture heap initialized (samplers={}, textures={}x{}, "
+             "null_descriptor={})",
+             Shader::Info::BINDLESS_HEAP_SET, Shader::Info::BINDLESS_SAMPLER_COUNT,
+             Shader::Info::BINDLESS_TEXTURE_COUNT, Shader::Info::BINDLESS_TEXTURE_BINDINGS,
+             device.HasNullDescriptor() ? "on" : "off");
+}
+
+void TextureCacheRuntime::UpdateBindlessHeap(
+    std::span<const BindlessImageUpdate> image_updates,
+    std::span<const BindlessSamplerUpdate> sampler_updates) {
+    if (!bindless_heap_set || (image_updates.empty() && sampler_updates.empty())) {
+        return;
+    }
+    const bool has_null_descriptor = device.HasNullDescriptor();
+    const size_t max_writes =
+        sampler_updates.size() + image_updates.size() * Shader::Info::BINDLESS_TEXTURE_BINDINGS;
+    bindless_write_infos.clear();
+    bindless_write_descs.clear();
+    bindless_write_infos.reserve(max_writes);
+    bindless_write_descs.reserve(max_writes);
+
+    for (const BindlessSamplerUpdate& update : sampler_updates) {
+        if (update.slot >= Shader::Info::BINDLESS_SAMPLER_COUNT) {
+            continue;
+        }
+        const VkDescriptorImageInfo* const info_ptr = &bindless_write_infos.emplace_back(
+            VkDescriptorImageInfo{
+                .sampler = update.sampler ? update.sampler : *bindless_default_sampler,
+                .imageView = VK_NULL_HANDLE,
+                .imageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            });
+        bindless_write_descs.push_back({
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .pNext = nullptr,
+            .dstSet = bindless_heap_set,
+            .dstBinding = 0,
+            .dstArrayElement = update.slot,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
+            .pImageInfo = info_ptr,
+            .pBufferInfo = nullptr,
+            .pTexelBufferView = nullptr,
+        });
+    }
+    for (const BindlessImageUpdate& update : image_updates) {
+        if (update.slot >= Shader::Info::BINDLESS_TEXTURE_COUNT) {
+            continue;
+        }
+        for (u32 b = 0; b < Shader::Info::BINDLESS_TEXTURE_BINDINGS; ++b) {
+            const VkImageView view = update.views[b];
+            if (!view && !has_null_descriptor) {
+                continue;
+            }
+            const VkDescriptorImageInfo* const info_ptr = &bindless_write_infos.emplace_back(
+                VkDescriptorImageInfo{
+                    .sampler = VK_NULL_HANDLE,
+                    .imageView = view,
+                    .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                });
+            bindless_write_descs.push_back({
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = bindless_heap_set,
+                .dstBinding = 1 + b,
+                .dstArrayElement = update.slot,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                .pImageInfo = info_ptr,
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            });
+        }
+    }
+    if (!bindless_write_descs.empty()) {
+        device.GetLogical().UpdateDescriptorSets(bindless_write_descs, {});
     }
 }
 
@@ -3685,11 +3920,13 @@ VkImageView ImageView::StorageView(Shader::TextureType texture_type,
             }
             return *typeless_storage_view;
         }
+        const bool is_r64 = image_format == Shader::ImageFormat::R64_UINT;
         const bool is_signed = image_format == Shader::ImageFormat::R8_SINT
             || image_format == Shader::ImageFormat::R16_SINT;
         if (!storage_views)
             storage_views.emplace();
-        auto& views{is_signed ? storage_views->signeds : storage_views->unsigneds};
+        auto& views{is_r64 ? storage_views->r64_unsigneds
+                           : (is_signed ? storage_views->signeds : storage_views->unsigneds)};
         auto& view{views[size_t(texture_type)]};
         if (!view)
             view = MakeView(Format(image_format), VK_IMAGE_ASPECT_COLOR_BIT, texture_type);

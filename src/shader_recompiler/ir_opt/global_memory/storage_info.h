@@ -38,6 +38,9 @@ struct StorageBufferAddr {
     /// Inventory 7.9.42 (ported from zortos293/lichii 87d84d5): ~0U for a pointer in the constant buffer; otherwise
     /// the pointer is `indirect` bytes past where the constant buffer pointer at index:offset (the holder) points.
     u32 indirect{~0U};
+    /// True when the 64-bit cbuf slot holds an Ampere cx[URn] bindless constant-buffer descriptor
+    /// ((gpu_va >> 4) in bits [44:0], (size_bytes >> 4) in bits [63:45]).
+    bool bindless_cbuf{};
 };
 
 /// Block iterator to a global memory instruction and the storage buffer it uses
@@ -74,6 +77,7 @@ struct DynamicLeaf {
         u32 index;
         u32 base;
         u32 stride;
+        u32 indirect{~0U};
         auto operator<=>(const Array&) const noexcept = default;
     };
     /// Inventory 7.9.48 point 2: one leaf of a base that is a phi or select of immediates. It creates no array; it is

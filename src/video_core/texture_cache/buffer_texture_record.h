@@ -172,7 +172,7 @@ template <typename Prepare, typename ReadWord, typename Split>
             return {Outcome::Excluded};
         }
     }
-    const auto [tic, tsc] = split(read(base + record + source.offset));
+    const auto [tic, tsc] = split(source.TransformHandle(read(base + record + source.offset)));
     if (tic > tic_limit || tsc > tsc_limit) {
         return {Outcome::HandleOutsideLimits};
     }
@@ -237,7 +237,7 @@ template <typename ReadWord, typename Split>
             return TableElement{TableElementOutcome::Excluded};
         }
     }
-    const auto [element_tic, element_tsc] = split(read(element_start + source.offset));
+    const auto [element_tic, element_tsc] = split(source.TransformHandle(read(element_start + source.offset)));
     if (element_tic > tic_limit || element_tsc > tsc_limit) {
         return TableElement{TableElementOutcome::HandleOutsideLimits};
     }
@@ -380,7 +380,7 @@ template <typename ReadWord, typename Split, typename OnNull>
                     continue;
                 }
             }
-            const auto [tic, tsc] = split(read(start + source.offset));
+            const auto [tic, tsc] = split(source.TransformHandle(read(start + source.offset)));
             if (tic > tic_limit || tsc > tsc_limit) {
                 ++result.outcomes[static_cast<size_t>(TableElementOutcome::HandleOutsideLimits)];
                 handles.emplace_back(0U, 0U);

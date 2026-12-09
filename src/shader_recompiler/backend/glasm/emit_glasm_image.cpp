@@ -210,6 +210,8 @@ std::string_view FormatStorage(ImageFormat format) {
         return "U32X2";
     case ImageFormat::R32G32B32A32_UINT:
         return "U32X4";
+    case ImageFormat::R64_UINT:
+        throw NotImplementedException("64-bit image format in GLASM");
     }
     throw InvalidArgument("Invalid image format {}", format);
 }
@@ -889,5 +891,33 @@ void EmitBoundImageAtomicXor32(EmitContext&) {
 void EmitBoundImageAtomicExchange32(EmitContext&) {
     throw LogicError("Unreachable instruction");
 }
+
+void EmitBindlessImageAtomicIAdd64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBindlessImageAtomicSMin64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBindlessImageAtomicUMin64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBindlessImageAtomicSMax64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBindlessImageAtomicUMax64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBindlessImageAtomicAnd64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBindlessImageAtomicOr64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBindlessImageAtomicXor64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBindlessImageAtomicExchange64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBoundImageAtomicIAdd64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBoundImageAtomicSMin64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBoundImageAtomicUMin64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBoundImageAtomicSMax64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBoundImageAtomicUMax64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBoundImageAtomicAnd64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBoundImageAtomicOr64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBoundImageAtomicXor64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitBoundImageAtomicExchange64(EmitContext&) { throw LogicError("Unreachable instruction"); }
+void EmitImageAtomicIAdd64(EmitContext&) { throw NotImplementedException("GLASM 64-bit image atomic"); }
+void EmitImageAtomicSMin64(EmitContext&) { throw NotImplementedException("GLASM 64-bit image atomic"); }
+void EmitImageAtomicUMin64(EmitContext&) { throw NotImplementedException("GLASM 64-bit image atomic"); }
+void EmitImageAtomicSMax64(EmitContext&) { throw NotImplementedException("GLASM 64-bit image atomic"); }
+void EmitImageAtomicUMax64(EmitContext&) { throw NotImplementedException("GLASM 64-bit image atomic"); }
+void EmitImageAtomicAnd64(EmitContext&) { throw NotImplementedException("GLASM 64-bit image atomic"); }
+void EmitImageAtomicOr64(EmitContext&) { throw NotImplementedException("GLASM 64-bit image atomic"); }
+void EmitImageAtomicXor64(EmitContext&) { throw NotImplementedException("GLASM 64-bit image atomic"); }
+void EmitImageAtomicExchange64(EmitContext&) { throw NotImplementedException("GLASM 64-bit image atomic"); }
 
 } // namespace Shader::Backend::GLASM

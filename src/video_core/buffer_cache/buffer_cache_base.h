@@ -210,6 +210,14 @@ public:
     std::array<Binding, NUM_COMPUTE_STORAGE_BUFFERS> compute_storage_buffers;
     std::array<TextureBufferBinding, NUM_TEXTURE_BUFFERS> compute_texture_buffers;
 
+    struct DynamicPoolRange {
+        u64 base{};
+        u64 end{};
+    };
+    u32 dynamic_storage_pool_size = 0;
+    std::array<DynamicPoolRange, Shader::Info::MAX_DYNAMIC_STORAGE_POOL_SLOTS>
+        dynamic_storage_pool_meta{};
+
     std::array<u32, NUM_STAGES> enabled_uniform_buffer_masks{};
     u32 enabled_compute_uniform_buffer_mask = 0;
 
@@ -643,8 +651,9 @@ public:
 
     /// `indirect_offset` other than VideoCommon::NO_TABLE_ENTRY: the buffer pointer is in a table the constant buffer
     /// word points to (inventory 7.9.42, Shader::StorageBufferDescriptor::indirect_offset).
+    /// `is_bindless_cbuf`: Ampere cx[URn] packed descriptor ((gpu_va >> 4) in bits [44:0], (size >> 4) in bits [63:45]).
     bool BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset,
-                                   bool is_written, u32 indirect_offset);
+                                   bool is_written, u32 indirect_offset, bool is_bindless_cbuf = false);
 
     void UnbindGraphicsTextureBuffers(size_t stage);
 
@@ -656,7 +665,13 @@ public:
     /// `write_extent` is the proven write extent of the program for this descriptor (inventory 7.9.26); "unknown" (`{}`)
     /// is what a caller without the proof passes. `indirect_offset` as in BindGraphicsStorageBuffer (inventory 7.9.42).
     void BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset, bool is_written,
-                                  const Shader::StorageWriteExtent& write_extent, u32 indirect_offset);
+                                  const Shader::StorageWriteExtent& write_extent, u32 indirect_offset,
+                                  bool is_bindless_cbuf = false);
+
+    /// Scan all enabled constant buffers named in `arrays`, coalesce contiguous GPU VA runs into up to `pool_size`
+    /// storage buffer slots starting at `base_ssbo_index`, and record exact `[base, end)` metadata for the shader.
+    void BindComputeDynamicPointerPool(size_t base_ssbo_index, u32 pool_size,
+                                       std::span<const Shader::DynamicPointerArray> arrays);
 
     void UnbindComputeTextureBuffers();
 
@@ -1394,20 +1409,23 @@ private:
     [[nodiscard]] Binding ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
                                                       const Shader::StorageWriteExtent& write_extent,
                                                       size_t memo_index = NO_STORAGE_MEMO,
-                                                      u32 indirect_offset = VideoCommon::NO_TABLE_ENTRY) const;
+                                                      u32 indirect_offset = VideoCommon::NO_TABLE_ENTRY,
+                                                      bool is_bindless_cbuf = false) const;
 
     /// `ssbo_addr` is where the constant buffer word is. With an `indirect_offset` (inventory 7.9.42) that word is the
     /// holder of a table and the pointer is read from the table entry, then bound as a native pointer.
     [[nodiscard]] Binding StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written, bool native_pointer,
                                                const VideoCommon::NativeWriteReach& write_reach = {},
                                                size_t memo_stage = NO_STORAGE_MEMO, size_t memo_index = 0,
-                                               u32 indirect_offset = VideoCommon::NO_TABLE_ENTRY) const;
+                                               u32 indirect_offset = VideoCommon::NO_TABLE_ENTRY,
+                                               bool is_bindless_cbuf = false) const;
 
     [[nodiscard]] Binding StorageBufferBindingFromSlot(VideoCommon::SlotWord slot, GPUVAddr ssbo_addr, u32 cbuf_index,
                                                        bool is_written, bool native_pointer,
                                                        const VideoCommon::NativeWriteReach& write_reach = {},
                                                        size_t memo_stage = NO_STORAGE_MEMO, size_t memo_index = 0,
-                                                       u32 indirect_offset = VideoCommon::NO_TABLE_ENTRY) const;
+                                                       u32 indirect_offset = VideoCommon::NO_TABLE_ENTRY,
+                                                       bool is_bindless_cbuf = false) const;
 
     /// The native storage binding, computed and with its effects applied (no memo).
     [[nodiscard]] Binding NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written, u64 mapped_size,

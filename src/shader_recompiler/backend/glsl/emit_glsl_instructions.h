@@ -67,6 +67,7 @@ void EmitGetAttributeU32(EmitContext& ctx, IR::Inst& inst, IR::Attribute attr,
 void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, std::string_view value,
                       std::string_view vertex);
 void EmitIsbeRead(EmitContext& ctx);
+void EmitIsbeReadOutput(EmitContext& ctx);
 void EmitIsbeWriteAttribute(EmitContext& ctx);
 void EmitIsbeWriteMapU8(EmitContext& ctx);
 void EmitIsbeWriteMapU32(EmitContext& ctx);
@@ -478,6 +479,9 @@ void EmitStorageAtomicXor32(EmitContext& ctx, IR::Inst& inst, const IR::Value& b
                             const IR::Value& offset, std::string_view value);
 void EmitStorageAtomicExchange32(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding,
                                  const IR::Value& offset, std::string_view value);
+void EmitStorageAtomicCompareExchange32(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding,
+                                        const IR::Value& offset, std::string_view compare,
+                                        std::string_view value);
 void EmitStorageAtomicIAdd64(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding,
                              const IR::Value& offset, std::string_view value);
 void EmitStorageAtomicSMin64(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding,
@@ -539,6 +543,7 @@ void EmitGlobalAtomicAnd32(EmitContext& ctx);
 void EmitGlobalAtomicOr32(EmitContext& ctx);
 void EmitGlobalAtomicXor32(EmitContext& ctx);
 void EmitGlobalAtomicExchange32(EmitContext& ctx);
+void EmitGlobalAtomicCompareExchange32(EmitContext& ctx);
 void EmitGlobalAtomicIAdd64(EmitContext& ctx);
 void EmitGlobalAtomicSMin64(EmitContext& ctx);
 void EmitGlobalAtomicUMin64(EmitContext& ctx);
@@ -727,6 +732,33 @@ void EmitImageAtomicXor32(EmitContext& ctx, IR::Inst& inst, const IR::Value& ind
                           std::string_view coords, std::string_view value);
 void EmitImageAtomicExchange32(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
                                std::string_view coords, std::string_view value);
+void EmitBindlessImageAtomicIAdd64(EmitContext&);
+void EmitBindlessImageAtomicSMin64(EmitContext&);
+void EmitBindlessImageAtomicUMin64(EmitContext&);
+void EmitBindlessImageAtomicSMax64(EmitContext&);
+void EmitBindlessImageAtomicUMax64(EmitContext&);
+void EmitBindlessImageAtomicAnd64(EmitContext&);
+void EmitBindlessImageAtomicOr64(EmitContext&);
+void EmitBindlessImageAtomicXor64(EmitContext&);
+void EmitBindlessImageAtomicExchange64(EmitContext&);
+void EmitBoundImageAtomicIAdd64(EmitContext&);
+void EmitBoundImageAtomicSMin64(EmitContext&);
+void EmitBoundImageAtomicUMin64(EmitContext&);
+void EmitBoundImageAtomicSMax64(EmitContext&);
+void EmitBoundImageAtomicUMax64(EmitContext&);
+void EmitBoundImageAtomicAnd64(EmitContext&);
+void EmitBoundImageAtomicOr64(EmitContext&);
+void EmitBoundImageAtomicXor64(EmitContext&);
+void EmitBoundImageAtomicExchange64(EmitContext&);
+void EmitImageAtomicIAdd64(EmitContext&);
+void EmitImageAtomicSMin64(EmitContext&);
+void EmitImageAtomicUMin64(EmitContext&);
+void EmitImageAtomicSMax64(EmitContext&);
+void EmitImageAtomicUMax64(EmitContext&);
+void EmitImageAtomicAnd64(EmitContext&);
+void EmitImageAtomicOr64(EmitContext&);
+void EmitImageAtomicXor64(EmitContext&);
+void EmitImageAtomicExchange64(EmitContext&);
 void EmitLaneId(EmitContext& ctx, IR::Inst& inst);
 void EmitVoteAll(EmitContext& ctx, IR::Inst& inst, std::string_view pred);
 void EmitVoteAny(EmitContext& ctx, IR::Inst& inst, std::string_view pred);

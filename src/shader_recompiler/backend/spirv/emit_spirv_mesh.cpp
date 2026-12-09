@@ -229,6 +229,16 @@ Id EmitIsbeRead(EmitContext& ctx, const IR::Value& address) {
                         word);
 }
 
+Id EmitIsbeReadOutput(EmitContext& ctx, const IR::Value& address) {
+    if (ctx.stage == Stage::Task) {
+        return ctx.OpLoad(ctx.U32[1],
+                          PayloadWord(ctx, RegionIndex(ctx, address, 2, ctx.mesh_info.payload_words)));
+    }
+    return ctx.OpLoad(
+        ctx.U32[1],
+        SharedWord(ctx, ctx.mesh_attributes, RegionIndex(ctx, address, 2, ctx.mesh_attribute_words)));
+}
+
 void EmitIsbeWriteAttribute(EmitContext& ctx, const IR::Value& address, Id value) {
     if (ctx.stage == Stage::Task) {
         ctx.OpStore(PayloadWord(ctx, RegionIndex(ctx, address, 2, ctx.mesh_info.payload_words)), value);
@@ -247,12 +257,58 @@ void EmitIsbeWriteMapU8(EmitContext& ctx, const IR::Value& address, Id value) {
 }
 
 void EmitIsbeWriteMapU32(EmitContext& ctx, const IR::Value& address, Id value) {
-    // The primitive count: the map is written from its end, so its first word is at byte 3. Outside the generic
-    // region bounds rule (S15-D20), as in the reference.
-    if (ctx.stage != Stage::Mesh || !address.IsImmediate() || address.U32() != 3) {
-        throw NotImplementedException("32-bit stage buffer map write other than the primitive count");
+    if (ctx.stage != Stage::Mesh) {
+        throw NotImplementedException("Stage buffer map write outside mesh programs");
     }
+    // Map writes are addressed by their highest byte (base + size - 1): byte 3 is the 32-bit
+    // primitive count (bytes 0..3), and addresses >= 7 pack four 8-bit vertex indices into
+    // bytes [addr - 3 .. addr] (writePackedPrimitiveIndices4x8NV).
+    if (address.IsImmediate()) {
+        const u32 addr{address.U32()};
+        if (addr == 3) {
+            ctx.OpStore(ctx.mesh_primitive_count, value);
+            return;
+        }
+        if (addr < 7) {
+            throw NotImplementedException(
+                "32-bit stage buffer map write at invalid header byte {:#x}", addr);
+        }
+        const u32 base{addr - 3};
+        for (u32 byte = 0; byte < 4; ++byte) {
+            const Id idx{RegionIndex(ctx, IR::Value{base + byte}, 0, ctx.mesh_map_bytes)};
+            const Id shifted{byte == 0 ? value
+                                       : ctx.OpShiftRightLogical(ctx.U32[1], value, ctx.Const(byte * 8U))};
+            ctx.OpStore(SharedWord(ctx, ctx.mesh_map, idx),
+                        ctx.OpBitwiseAnd(ctx.U32[1], shifted, ctx.Const(0xffU)));
+        }
+        return;
+    }
+    const Id addr_id{ctx.Def(address)};
+    const Id is_prim_count{ctx.OpIEqual(ctx.U1, addr_id, ctx.Const(3U))};
+    const Id then_label{ctx.OpLabel()};
+    const Id else_label{ctx.OpLabel()};
+    const Id merge_label{ctx.OpLabel()};
+    ctx.OpSelectionMerge(merge_label, spv::SelectionControlMask::MaskNone);
+    ctx.OpBranchConditional(is_prim_count, then_label, else_label);
+
+    ctx.AddLabel(then_label);
     ctx.OpStore(ctx.mesh_primitive_count, value);
+    ctx.OpBranch(merge_label);
+
+    ctx.AddLabel(else_label);
+    const Id base{ctx.OpISub(ctx.U32[1], addr_id, ctx.Const(3U))};
+    const Id max_idx{ctx.Const(ctx.mesh_map_bytes - 1)};
+    for (u32 byte = 0; byte < 4; ++byte) {
+        const Id byte_addr{byte == 0 ? base : ctx.OpIAdd(ctx.U32[1], base, ctx.Const(byte))};
+        const Id clamped{ctx.OpUMin(ctx.U32[1], byte_addr, max_idx)};
+        const Id shifted{byte == 0 ? value
+                                   : ctx.OpShiftRightLogical(ctx.U32[1], value, ctx.Const(byte * 8U))};
+        ctx.OpStore(SharedWord(ctx, ctx.mesh_map, clamped),
+                    ctx.OpBitwiseAnd(ctx.U32[1], shifted, ctx.Const(0xffU)));
+    }
+    ctx.OpBranch(merge_label);
+
+    ctx.AddLabel(merge_label);
 }
 
 void EmitMeshPrologue(EmitContext& ctx) {

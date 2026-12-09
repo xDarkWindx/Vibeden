@@ -205,7 +205,9 @@ u32 DynamicSampledTextureCap(const Info& info, const HostTranslateInfo& host_inf
         auto const sampled_static_count = StaticDescriptorCount(info.texture_buffer_descriptors) + StaticDescriptorCount(info.texture_descriptors);
         auto const resource_static_count =
             NumDescriptors(info.constant_buffer_descriptors)
+            + (info.dynamic_storage_pool_size > 0 ? 1U : 0U)
             + NumDescriptors(info.storage_buffers_descriptors)
+            + info.dynamic_storage_pool_size
             + sampled_static_count + NumDescriptors(info.image_buffer_descriptors)
             + NumDescriptors(info.image_descriptors);
         auto const sampled_budget = SaturatingSub(sampled_limit, sampled_static_count);
@@ -288,8 +290,52 @@ IR::Opcode IndexedInstruction(const IR::Inst& inst) {
     case IR::Opcode::BoundImageAtomicExchange32:
     case IR::Opcode::BindlessImageAtomicExchange32:
         return IR::Opcode::ImageAtomicExchange32;
+    case IR::Opcode::BoundImageAtomicIAdd64:
+    case IR::Opcode::BindlessImageAtomicIAdd64:
+        return IR::Opcode::ImageAtomicIAdd64;
+    case IR::Opcode::BoundImageAtomicSMin64:
+    case IR::Opcode::BindlessImageAtomicSMin64:
+        return IR::Opcode::ImageAtomicSMin64;
+    case IR::Opcode::BoundImageAtomicUMin64:
+    case IR::Opcode::BindlessImageAtomicUMin64:
+        return IR::Opcode::ImageAtomicUMin64;
+    case IR::Opcode::BoundImageAtomicSMax64:
+    case IR::Opcode::BindlessImageAtomicSMax64:
+        return IR::Opcode::ImageAtomicSMax64;
+    case IR::Opcode::BoundImageAtomicUMax64:
+    case IR::Opcode::BindlessImageAtomicUMax64:
+        return IR::Opcode::ImageAtomicUMax64;
+    case IR::Opcode::BoundImageAtomicAnd64:
+    case IR::Opcode::BindlessImageAtomicAnd64:
+        return IR::Opcode::ImageAtomicAnd64;
+    case IR::Opcode::BoundImageAtomicOr64:
+    case IR::Opcode::BindlessImageAtomicOr64:
+        return IR::Opcode::ImageAtomicOr64;
+    case IR::Opcode::BoundImageAtomicXor64:
+    case IR::Opcode::BindlessImageAtomicXor64:
+        return IR::Opcode::ImageAtomicXor64;
+    case IR::Opcode::BoundImageAtomicExchange64:
+    case IR::Opcode::BindlessImageAtomicExchange64:
+        return IR::Opcode::ImageAtomicExchange64;
     default:
         return IR::Opcode::Void;
+    }
+}
+
+bool IsImageAtomic64Opcode(IR::Opcode opcode) {
+    switch (opcode) {
+    case IR::Opcode::ImageAtomicIAdd64:
+    case IR::Opcode::ImageAtomicSMin64:
+    case IR::Opcode::ImageAtomicUMin64:
+    case IR::Opcode::ImageAtomicSMax64:
+    case IR::Opcode::ImageAtomicUMax64:
+    case IR::Opcode::ImageAtomicAnd64:
+    case IR::Opcode::ImageAtomicOr64:
+    case IR::Opcode::ImageAtomicXor64:
+    case IR::Opcode::ImageAtomicExchange64:
+        return true;
+    default:
+        return false;
     }
 }
 
@@ -307,6 +353,15 @@ bool IsStorageImageOpcode(IR::Opcode opcode) {
     case IR::Opcode::ImageAtomicOr32:
     case IR::Opcode::ImageAtomicXor32:
     case IR::Opcode::ImageAtomicExchange32:
+    case IR::Opcode::ImageAtomicIAdd64:
+    case IR::Opcode::ImageAtomicSMin64:
+    case IR::Opcode::ImageAtomicUMin64:
+    case IR::Opcode::ImageAtomicSMax64:
+    case IR::Opcode::ImageAtomicUMax64:
+    case IR::Opcode::ImageAtomicAnd64:
+    case IR::Opcode::ImageAtomicOr64:
+    case IR::Opcode::ImageAtomicXor64:
+    case IR::Opcode::ImageAtomicExchange64:
     case IR::Opcode::ImageWrite:
         return true;
     default:
@@ -351,6 +406,15 @@ bool IsBindless(const IR::Inst& inst) {
     case IR::Opcode::BindlessImageAtomicOr32:
     case IR::Opcode::BindlessImageAtomicXor32:
     case IR::Opcode::BindlessImageAtomicExchange32:
+    case IR::Opcode::BindlessImageAtomicIAdd64:
+    case IR::Opcode::BindlessImageAtomicSMin64:
+    case IR::Opcode::BindlessImageAtomicUMin64:
+    case IR::Opcode::BindlessImageAtomicSMax64:
+    case IR::Opcode::BindlessImageAtomicUMax64:
+    case IR::Opcode::BindlessImageAtomicAnd64:
+    case IR::Opcode::BindlessImageAtomicOr64:
+    case IR::Opcode::BindlessImageAtomicXor64:
+    case IR::Opcode::BindlessImageAtomicExchange64:
         return true;
     case IR::Opcode::BoundImageSampleImplicitLod:
     case IR::Opcode::BoundImageSampleExplicitLod:
@@ -375,6 +439,15 @@ bool IsBindless(const IR::Inst& inst) {
     case IR::Opcode::BoundImageAtomicOr32:
     case IR::Opcode::BoundImageAtomicXor32:
     case IR::Opcode::BoundImageAtomicExchange32:
+    case IR::Opcode::BoundImageAtomicIAdd64:
+    case IR::Opcode::BoundImageAtomicSMin64:
+    case IR::Opcode::BoundImageAtomicUMin64:
+    case IR::Opcode::BoundImageAtomicSMax64:
+    case IR::Opcode::BoundImageAtomicUMax64:
+    case IR::Opcode::BoundImageAtomicAnd64:
+    case IR::Opcode::BoundImageAtomicOr64:
+    case IR::Opcode::BoundImageAtomicXor64:
+    case IR::Opcode::BoundImageAtomicExchange64:
         return false;
     default:
         throw InvalidArgument("Invalid opcode {}", inst.GetOpcode());
@@ -477,44 +550,97 @@ bool ReadsCbufAtDynamicOffset(const IR::Value& value) {
 // cyclic Phi -> BitwiseOr32(Phi, sampler) cannot recurse infinitely.
 thread_local std::unordered_set<const IR::Inst*> g_active_track;
 
-std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
-static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
-    const IR::Value resolved{ResolveConditionalPhi(v, block)};
-    if (g_active_track.empty()) {
-        if (const IR::Inst* key = resolved.TryInstRecursive(); key && !resolved.Resolve().IsPhi()) {
-            if (auto it = env.track_cache.find(key); it != env.track_cache.end()) return it->second;
-            auto found = Track(resolved, env, host_info, block);
-            if (found) env.track_cache.emplace(key, *found);
-            return found;
-        }
+struct TrackContext {
+    bool hit_cycle{};
+    bool block_dependent{};
+};
+
+bool IsSelectOpcode(IR::Opcode op) {
+    switch (op) {
+    case IR::Opcode::SelectU1:
+    case IR::Opcode::SelectU8:
+    case IR::Opcode::SelectU16:
+    case IR::Opcode::SelectU32:
+    case IR::Opcode::SelectU64:
+    case IR::Opcode::SelectF16:
+    case IR::Opcode::SelectF32:
+    case IR::Opcode::SelectF64:
+        return true;
+    default:
+        return false;
     }
-    return Track(resolved, env, host_info, block);
 }
 
-std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
+std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block, TrackContext& ctx);
+static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block, TrackContext* parent_ctx = nullptr) {
+    const IR::Value resolved{ResolveConditionalPhi(v, block)};
+    if (resolved != v && parent_ctx) {
+        parent_ctx->block_dependent = true;
+    }
+    if (const IR::Inst* key = resolved.TryInstRecursive(); key && !resolved.Resolve().IsPhi()) {
+        if (auto it = env.track_cache.find(key); it != env.track_cache.end()) {
+            return it->second;
+        }
+        TrackContext local_ctx{};
+        auto found = Track(resolved, env, host_info, block, local_ctx);
+        if (parent_ctx) {
+            parent_ctx->hit_cycle |= local_ctx.hit_cycle;
+            parent_ctx->block_dependent |= local_ctx.block_dependent;
+        }
+        if (!local_ctx.hit_cycle && !local_ctx.block_dependent) {
+            env.track_cache.emplace(key, found);
+        }
+        return found;
+    }
+    TrackContext local_ctx{};
+    auto found = Track(resolved, env, host_info, block, local_ctx);
+    if (parent_ctx) {
+        parent_ctx->hit_cycle |= local_ctx.hit_cycle;
+        parent_ctx->block_dependent |= local_ctx.block_dependent;
+    }
+    return found;
+}
 
-std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
+std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block, TrackContext& ctx);
+
+std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block, TrackContext& ctx) {
     // S18-B2 + lichii texture_pass.cpp: a constant buffer read whose address is not handled, a
     // memory load (whose operands are an address, not a handle), a texture sample result, or
     // floating-point math is never descended into. When a register is reused across CFG arms in a
     // Phi (e.g. a cbuf handle on one arm and a storage load or float on another), skipping those
     // non-handle arms still resolves the cbuf handle without following load addresses.
     const IR::Value start{ResolveConditionalPhi(value, block)};
+    if (start != value) {
+        ctx.block_dependent = true;
+    }
     if (start.IsImmediate()) {
+        return std::nullopt;
+    }
+    const IR::Inst* const start_inst{start.InstRecursive()};
+    if (start_inst->Type() == IR::Type::U1) {
         return std::nullopt;
     }
     std::unordered_set<const IR::Inst*> visited;
     std::queue<const IR::Inst*> queue;
-    queue.push(start.InstRecursive());
-    visited.insert(start.InstRecursive());
+    queue.push(start_inst);
+    visited.insert(start_inst);
     const auto resolve_fn = [block](IR::Value operand) { return ResolveConditionalPhi(operand, block); };
     while (!queue.empty()) {
         const IR::Inst* const inst{queue.front()};
         queue.pop();
         if (g_active_track.contains(inst)) {
+            ctx.hit_cycle = true;
             continue;
         }
-        if (const std::optional result = TryGetConstBuffer(inst, env, host_info, block)) {
+        if (inst != start_inst && inst->GetOpcode() != IR::Opcode::Phi) {
+            if (auto it = env.track_cache.find(inst); it != env.track_cache.end()) {
+                if (it->second) {
+                    return it->second;
+                }
+                continue;
+            }
+        }
+        if (const std::optional result = TryGetConstBuffer(inst, env, host_info, block, ctx)) {
             return result;
         }
         // table[dynamic] | word or loaded_handle | word: the non-table word alone is not the handle.
@@ -531,15 +657,24 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
             inst->GetOpcode() == IR::Opcode::GetCbufU32x2 ||
             IsMemoryLoad(inst->GetOpcode()) ||
             IsTextureInstruction(*inst) ||
-            IsFloatValue(*inst)) {
+            IsFloatValue(*inst) ||
+            inst->Type() == IR::Type::U1) {
             continue;
         }
-        for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
-            const IR::Value arg_value{ResolveConditionalPhi(inst->Arg(arg), block)};
+        const size_t first_arg = IsSelectOpcode(inst->GetOpcode()) ? 1 : 0;
+        for (size_t arg = first_arg; arg < inst->NumArgs(); ++arg) {
+            const IR::Value raw_arg{inst->Arg(arg)};
+            const IR::Value arg_value{ResolveConditionalPhi(raw_arg, block)};
+            if (arg_value != raw_arg) {
+                ctx.block_dependent = true;
+            }
             if (arg_value.IsImmediate()) {
                 continue;
             }
             const IR::Inst* const arg_inst{arg_value.InstRecursive()};
+            if (arg_inst->Type() == IR::Type::U1) {
+                continue;
+            }
             if (visited.insert(arg_inst).second) {
                 queue.push(arg_inst);
             }
@@ -569,17 +704,18 @@ std::optional<u32> TryGetConstant(IR::Value& value, Environment& env) {
     return ReadCbufCached(env, index_number, offset_number);
 }
 
-std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
+std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block, TrackContext& ctx) {
     switch (inst->GetOpcode()) {
     default:
         return std::nullopt;
     case IR::Opcode::BitwiseOr32: {
         if (!g_active_track.insert(inst).second) {
+            ctx.hit_cycle = true;
             return std::nullopt;
         }
         SCOPE_EXIT { g_active_track.erase(inst); };
-        std::optional lhs{TrackCached(inst->Arg(0), env, host_info, block)};
-        std::optional rhs{TrackCached(inst->Arg(1), env, host_info, block)};
+        std::optional lhs{TrackCached(inst->Arg(0), env, host_info, block, &ctx)};
+        std::optional rhs{TrackCached(inst->Arg(1), env, host_info, block, &ctx)};
         if (!lhs || !rhs) {
             return std::nullopt;
         }
@@ -614,10 +750,11 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
             return std::nullopt;
         }
         if (!g_active_track.insert(inst).second) {
+            ctx.hit_cycle = true;
             return std::nullopt;
         }
         SCOPE_EXIT { g_active_track.erase(inst); };
-        std::optional lhs{TrackCached(inst->Arg(0), env, host_info, block)};
+        std::optional lhs{TrackCached(inst->Arg(0), env, host_info, block, &ctx)};
         if (lhs) {
             lhs->shift_left = shift.U32();
         }
@@ -646,10 +783,11 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
             } while (false);
         }
         if (!g_active_track.insert(inst).second) {
+            ctx.hit_cycle = true;
             return std::nullopt;
         }
         SCOPE_EXIT { g_active_track.erase(inst); };
-        std::optional lhs{TrackCached(op1, env, host_info, block)};
+        std::optional lhs{TrackCached(op1, env, host_info, block, &ctx)};
         if (lhs) {
             lhs->shift_left = static_cast<u32>(std::countr_zero(op2.U32()));
         }
@@ -724,25 +862,57 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
     };
 }
 
-TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, IR::Inst& inst, const HostTranslateInfo& host_info, u32& buffer_references, u32& single_records, BufferTexture::Tracker& buffer_tracker) {
+bool SupportsBindlessTextureHeap(const IR::Inst& inst) {
+    const auto flags{inst.Flags<IR::TextureInstInfo>()};
+    if (flags.type == TextureType::Buffer) {
+        return false;
+    }
+    switch (inst.GetOpcode()) {
+    case IR::Opcode::BindlessImageSampleImplicitLod:
+    case IR::Opcode::BindlessImageSampleExplicitLod:
+    case IR::Opcode::BindlessImageSampleDrefImplicitLod:
+    case IR::Opcode::BindlessImageSampleDrefExplicitLod:
+    case IR::Opcode::BindlessImageGather:
+    case IR::Opcode::BindlessImageGatherDref:
+    case IR::Opcode::BindlessImageFetch:
+    case IR::Opcode::BindlessImageQueryDimensions:
+    case IR::Opcode::BindlessImageQueryLod:
+    case IR::Opcode::BindlessImageGradient:
+        return true;
+    default:
+        return false;
+    }
+}
+
+std::optional<TextureInst> MakeInst(Environment& env, IR::Program& program, IR::Block* block, IR::Inst& inst, const HostTranslateInfo& host_info, u32& buffer_references, u32& single_records, BufferTexture::Tracker& buffer_tracker) {
     ConstBufferAddr addr{};
     if (IsBindless(inst)) {
+        const bool can_use_heap{host_info.support_bindless_texture_heap &&
+                                SupportsBindlessTextureHeap(inst)};
         const IR::Value handle_value{ResolveConditionalPhi(inst.Arg(0), block)};
         if (const auto source = buffer_tracker.FindForUse(handle_value, block)) {
-            if (!host_info.support_buffer_texture_handles || program.stage == Stage::Compute)
-                throw NotImplementedException("Buffer-backed textures on this renderer or shader stage");
+            if (!host_info.support_buffer_texture_handles)
+                throw NotImplementedException("Buffer-backed textures on this renderer");
             auto flags = inst.Flags<IR::TextureInstInfo>();
             const bool query = inst.GetOpcode() == IR::Opcode::BindlessImageQueryDimensions;
+            bool fallback_to_heap = false;
             if (query) {
                 for (const auto* candidate : program.blocks) for (const auto& use : candidate->Instructions()) {
                     for (u32 arg = 0; arg < use.NumArgs(); ++arg) {
                         if (use.Arg(arg).Resolve() != IR::Value{&inst}) continue;
                         if (use.GetOpcode() == IR::Opcode::Identity) continue;
                         if (use.GetOpcode() != IR::Opcode::CompositeExtractU32x4 || arg != 0 ||
-                            BufferTexture::Constant(use.Arg(1)) != 0U)
+                            BufferTexture::Constant(use.Arg(1)) != 0U) {
+                            if (can_use_heap) {
+                                fallback_to_heap = true;
+                                break;
+                            }
                             throw NotImplementedException("Buffer-backed texture queries beyond width");
+                        }
                     }
+                    if (fallback_to_heap) break;
                 }
+                if (fallback_to_heap) return std::nullopt;
                 flags.type.Assign(TextureType::Color2D);
                 inst.SetFlags(flags);
             } else {
@@ -751,15 +921,19 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
                 case BufferTexture::SampleSupport::Accepted:
                     break;
                 case BufferTexture::SampleSupport::NeedsNullDescriptor:
+                    if (can_use_heap) return std::nullopt;
                     throw NotImplementedException("Buffer-backed texture {} of type {}{} needs the null descriptor",
                                                   IR::NameOf(inst.GetOpcode()), static_cast<u32>(flags.type.Value()),
                                                   flags.is_depth ? " with depth" : "");
                 case BufferTexture::SampleSupport::Refused:
+                    if (can_use_heap) return std::nullopt;
                     throw NotImplementedException("Buffer-backed texture operation or type");
                 }
             }
-            if (source->cbuf_index >= Info::MAX_CBUFS || source->cbuf_offset > 0xfff0)
+            if (source->cbuf_index >= Info::MAX_CBUFS || source->cbuf_offset > 0xfff0) {
+                if (can_use_heap) return std::nullopt;
                 throw NotImplementedException("Buffer-backed texture root descriptor bounds");
+            }
             addr.index = source->cbuf_index;
             addr.offset = source->cbuf_offset;
             // S13c (native-shader-gaps.md S13.28): when the record index is made of constants and constant buffer words
@@ -778,6 +952,9 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
                 addr.count = 1;
                 // The size of the table is read at the draw, and is not part of what names the descriptor.
                 addr.buffer_source = {source->offset, source->stride, 0, true, query};
+                addr.buffer_source.handle_and_mask = source->handle_and_mask;
+                addr.buffer_source.handle_umin = source->handle_umin;
+                addr.buffer_source.handle_or_bits = source->handle_or_bits;
                 addr.buffer_source.exclusions = buffer_tracker.Exclusions(*source, block,
                     [&](u32 bank, u32 offset) -> std::optional<u32> { return ReadCbufCached(env, bank, offset); });
                 ++buffer_references;
@@ -806,6 +983,7 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
             above(host_info.max_descriptor_set_sampled_images, "above the descriptor set sampled image limit");
             above(host_info.max_descriptor_set_samplers, "above the descriptor set sampler limit");
             if (refusal) {
+                if (can_use_heap) return std::nullopt;
                 throw NotImplementedException("Buffer-backed texture array bounds or descriptor limits: table size {} bytes, stride {}, field {}, {} elements ({}{}); the record index is not the same for the whole draw",
                                               size, source->stride, source->offset, elements, refusal,
                                               limit ? fmt::format(", limit {}", limit) : std::string{});
@@ -813,6 +991,9 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
             addr.dynamic_offset = source->index;
             addr.count = static_cast<u32>(elements); // at most the cap, a u32
             addr.buffer_source = {source->offset, source->stride, size, true, query};
+            addr.buffer_source.handle_and_mask = source->handle_and_mask;
+            addr.buffer_source.handle_umin = source->handle_umin;
+            addr.buffer_source.handle_or_bits = source->handle_or_bits;
             addr.buffer_source.exclusions = exclusions;
             ++buffer_references;
             return TextureInst{addr, &inst, block};
@@ -840,7 +1021,7 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
                 out += ")";
                 return out;
             };
-            return fmt_node(fmt_node, root_val, 5);
+            return fmt_node(fmt_node, root_val, 8);
         };
         std::optional<ConstBufferAddr> track_addr;
         try {
@@ -852,6 +1033,9 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
         }
 
         if (!track_addr) {
+            if (can_use_heap) {
+                return std::nullopt;
+            }
             if (BufferTexture::ContainsLoadedHandle(
                     handle_value, [block](IR::Value v) { return ResolveConditionalPhi(v, block); })) {
                 const auto& forms = buffer_tracker.Forms();
@@ -1104,6 +1288,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
     TextureInstVector to_replace;
     u32 buffer_references{};
     u32 single_records{};
+    u32 bindless_heap_uses{};
     // Policy texture_handle_float_arm (native-shader-gaps.md S15.21, S15.25): the host decides; off unless it says.
     BufferTexture::Tracker buffer_tracker{program, host_info.accept_float_handle_arm};
     for (IR::Block* const block : program.post_order_blocks) {
@@ -1113,11 +1298,23 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                 continue;
             }
             try {
-                to_replace.push_back(MakeInst(env, program, block, inst, host_info, buffer_references, single_records, buffer_tracker));
+                if (auto resolved = MakeInst(env, program, block, inst, host_info, buffer_references, single_records, buffer_tracker)) {
+                    to_replace.push_back(std::move(*resolved));
+                } else {
+                    ++bindless_heap_uses;
+                }
             } catch (...) {
                 ReportBufferTextureForms(buffer_tracker, buffer_references, single_records, "program refused", true);
                 throw;
             }
+        }
+    }
+    if (bindless_heap_uses > 0) {
+        static Common::LogBudget heap_budget;
+        if (const auto note = heap_budget.Next(); note.log) {
+            LOG_INFO(Shader,
+                     "[BindlessHeap] program #{} routed {} unresolved bindless texture op(s) to Set 1 heap",
+                     note.total, bindless_heap_uses);
         }
     }
     ReportBufferTextureForms(buffer_tracker, buffer_references, single_records, "handles resolved", false);
@@ -1207,6 +1404,15 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         case IR::Opcode::ImageAtomicOr32:
         case IR::Opcode::ImageAtomicXor32:
         case IR::Opcode::ImageAtomicExchange32:
+        case IR::Opcode::ImageAtomicIAdd64:
+        case IR::Opcode::ImageAtomicSMin64:
+        case IR::Opcode::ImageAtomicUMin64:
+        case IR::Opcode::ImageAtomicSMax64:
+        case IR::Opcode::ImageAtomicUMax64:
+        case IR::Opcode::ImageAtomicAnd64:
+        case IR::Opcode::ImageAtomicOr64:
+        case IR::Opcode::ImageAtomicXor64:
+        case IR::Opcode::ImageAtomicExchange64:
         case IR::Opcode::ImageWrite: {
             if (cbuf.has_secondary) {
                 throw NotImplementedException("Unexpected separate sampler");
@@ -1239,11 +1445,14 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                 const IR::U32 y{ir.CompositeExtract(coords, 1)};
                 inst->SetArg(1, ir.CompositeConstruct(ir.ShiftRightArithmetic(x, ir.Imm32(2)), y));
             }
-            const bool is_integer{flags.image_byte_address != 0 ||
+            const bool is_atomic_64{IsImageAtomic64Opcode(inst->GetOpcode())};
+            const ImageFormat desc_format{is_atomic_64 ? ImageFormat::R64_UINT
+                                                       : flags.image_format.Value()};
+            const bool is_integer{is_atomic_64 || flags.image_byte_address != 0 ||
                                   is_texture_pixel_format_integer(cbuf)};
             if (flags.type == TextureType::Buffer) {
                 index = descriptors.Add(ImageBufferDescriptor{
-                    .format = flags.image_format,
+                    .format = desc_format,
                     .is_written = is_written,
                     .is_read = is_read,
                     .is_integer = is_integer,
@@ -1255,7 +1464,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             } else {
                 index = descriptors.Add(ImageDescriptor{
                     .type = flags.type,
-                    .format = flags.image_format,
+                    .format = desc_format,
                     .is_written = is_written,
                     .is_read = is_read,
                     .is_integer = is_integer,
@@ -1342,7 +1551,8 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
     if (std::ranges::any_of(program.info.texture_descriptors, [](const auto& desc) { return desc.buffer_source.enabled; })) {
         const u32 sampled = NumDescriptors(program.info.texture_descriptors) + NumDescriptors(program.info.texture_buffer_descriptors);
         const u32 resources = sampled + NumDescriptors(program.info.image_descriptors) +
-            NumDescriptors(program.info.image_buffer_descriptors) + NumDescriptors(program.info.storage_buffers_descriptors) + Info::MAX_CBUFS;
+            NumDescriptors(program.info.image_buffer_descriptors) + NumDescriptors(program.info.storage_buffers_descriptors) +
+            program.info.dynamic_storage_pool_size + (program.info.dynamic_storage_pool_size > 0 ? 1U : 0U) + Info::MAX_CBUFS;
         if (sampled > host_info.max_per_stage_descriptor_sampled_images ||
             sampled > host_info.max_descriptor_set_sampled_images || sampled > host_info.max_descriptor_set_samplers ||
             resources > host_info.max_per_stage_resources)

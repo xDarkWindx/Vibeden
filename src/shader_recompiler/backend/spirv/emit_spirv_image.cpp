@@ -463,46 +463,184 @@ void AddOffsetToCoordinates(EmitContext& ctx, const IR::TextureInstInfo& info, I
     }
     coords = ctx.OpIAdd(result_type, coords, offset);
 }
+Id BindlessHeapImage(EmitContext& ctx, IR::TextureInstInfo info, Id handle) {
+    const auto& def{ctx.bindless_heap_images[static_cast<size_t>(info.type.Value())]};
+    const Id tic_raw{ctx.OpBitwiseAnd(ctx.U32[1], handle, ctx.Const(0xfffffU))};
+    const Id tic_idx{ctx.OpUMin(ctx.U32[1], tic_raw, ctx.Const(Info::BINDLESS_TEXTURE_COUNT - 1U))};
+    ctx.uses_nonuniform_sampled_image = true;
+    DecorateNonUniform(ctx, tic_idx);
+    const Id ptr{ctx.OpAccessChain(def.pointer_type, def.id, tic_idx)};
+    DecorateNonUniform(ctx, ptr);
+    const Id image{ctx.OpLoad(def.image_type, ptr)};
+    DecorateNonUniform(ctx, image);
+    return image;
+}
+
+Id BindlessHeapTexture(EmitContext& ctx, IR::TextureInstInfo info, Id handle) {
+    const auto& def{ctx.bindless_heap_images[static_cast<size_t>(info.type.Value())]};
+    const Id image{BindlessHeapImage(ctx, info, handle)};
+    const Id tsc_idx{ctx.OpBitwiseAnd(ctx.U32[1],
+                                      ctx.OpShiftRightLogical(ctx.U32[1], handle, ctx.Const(20U)),
+                                      ctx.Const(Info::BINDLESS_SAMPLER_COUNT - 1U))};
+    DecorateNonUniform(ctx, tsc_idx);
+    const Id sampler_ptr{
+        ctx.OpAccessChain(ctx.bindless_sampler_pointer_type, ctx.bindless_samplers_id, tsc_idx)};
+    DecorateNonUniform(ctx, sampler_ptr);
+    const Id sampler{ctx.OpLoad(ctx.bindless_sampler_type, sampler_ptr)};
+    DecorateNonUniform(ctx, sampler);
+    const Id combined{ctx.OpSampledImage(def.sampled_type, image, sampler)};
+    DecorateNonUniform(ctx, combined);
+    return combined;
+}
 } // Anonymous namespace
 
-Id EmitBindlessImageSampleImplicitLod(EmitContext&) {
-    throw LogicError("Unreachable instruction");
+Id EmitBindlessImageSampleImplicitLod(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                                      Id bias_lc, const IR::Value& offset) {
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const Id sampled_image{BindlessHeapTexture(ctx, info, handle)};
+    if (ctx.stage == Stage::Fragment) {
+        const ImageOperands operands(ctx, info.has_bias != 0, false, info.has_lod_clamp != 0,
+                                     bias_lc, offset);
+        return Emit(&EmitContext::OpImageSparseSampleImplicitLod,
+                    &EmitContext::OpImageSampleImplicitLod, ctx, inst, ctx.F32[4], sampled_image,
+                    coords, operands.MaskOptional(), operands.Span());
+    }
+    if (info.has_bias != 0) {
+        ctx.Degrade(Degradation::ImplicitLodBiasDropped);
+    }
+    const Id lod{ctx.Const(0.0f)};
+    const ImageOperands operands(ctx, false, true, info.has_lod_clamp != 0, lod, offset);
+    return Emit(&EmitContext::OpImageSparseSampleExplicitLod,
+                &EmitContext::OpImageSampleExplicitLod, ctx, inst, ctx.F32[4], sampled_image,
+                coords, operands.Mask(), operands.Span());
 }
 
-Id EmitBindlessImageSampleExplicitLod(EmitContext&) {
-    throw LogicError("Unreachable instruction");
+Id EmitBindlessImageSampleExplicitLod(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                                      Id lod, const IR::Value& offset) {
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const Id sampled_image{BindlessHeapTexture(ctx, info, handle)};
+    const ImageOperands operands(ctx, false, true, false, lod, offset);
+    return Emit(&EmitContext::OpImageSparseSampleExplicitLod,
+                &EmitContext::OpImageSampleExplicitLod, ctx, inst, ctx.F32[4], sampled_image,
+                coords, operands.Mask(), operands.Span());
 }
 
-Id EmitBindlessImageSampleDrefImplicitLod(EmitContext&) {
-    throw LogicError("Unreachable instruction");
+Id EmitBindlessImageSampleDrefImplicitLod(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                                          Id dref, Id bias_lc, const IR::Value& offset) {
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const Id sampled_image{BindlessHeapTexture(ctx, info, handle)};
+    if (ctx.stage == Stage::Fragment) {
+        const ImageOperands operands(ctx, info.has_bias != 0, false, info.has_lod_clamp != 0,
+                                     bias_lc, offset);
+        return Emit(&EmitContext::OpImageSparseSampleDrefImplicitLod,
+                    &EmitContext::OpImageSampleDrefImplicitLod, ctx, inst, ctx.F32[1],
+                    sampled_image, coords, dref, operands.MaskOptional(), operands.Span());
+    }
+    if (info.has_bias != 0) {
+        ctx.Degrade(Degradation::ImplicitLodBiasDropped);
+    }
+    const Id lod{ctx.Const(0.0f)};
+    const ImageOperands operands(ctx, false, true, false, lod, offset);
+    return Emit(&EmitContext::OpImageSparseSampleDrefExplicitLod,
+                &EmitContext::OpImageSampleDrefExplicitLod, ctx, inst, ctx.F32[1], sampled_image,
+                coords, dref, operands.Mask(), operands.Span());
 }
 
-Id EmitBindlessImageSampleDrefExplicitLod(EmitContext&) {
-    throw LogicError("Unreachable instruction");
+Id EmitBindlessImageSampleDrefExplicitLod(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                                          Id dref, Id lod, const IR::Value& offset) {
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const Id sampled_image{BindlessHeapTexture(ctx, info, handle)};
+    const ImageOperands operands(ctx, false, true, false, lod, offset);
+    return Emit(&EmitContext::OpImageSparseSampleDrefExplicitLod,
+                &EmitContext::OpImageSampleDrefExplicitLod, ctx, inst, ctx.F32[1], sampled_image,
+                coords, dref, operands.Mask(), operands.Span());
 }
 
-Id EmitBindlessImageGather(EmitContext&) {
-    throw LogicError("Unreachable instruction");
+Id EmitBindlessImageGather(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                           const IR::Value& offset, const IR::Value& offset2) {
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const ImageOperands operands(ctx, offset, offset2);
+    if (ctx.profile.need_gather_subpixel_offset) {
+        coords = ImageGatherSubpixelOffset(ctx, info, BindlessHeapImage(ctx, info, handle), coords);
+    }
+    const Id sampled_image{BindlessHeapTexture(ctx, info, handle)};
+    return Emit(&EmitContext::OpImageSparseGather, &EmitContext::OpImageGather, ctx, inst,
+                ctx.F32[4], sampled_image, coords, ctx.Const(info.gather_component),
+                operands.MaskOptional(), operands.Span());
 }
 
-Id EmitBindlessImageGatherDref(EmitContext&) {
-    throw LogicError("Unreachable instruction");
+Id EmitBindlessImageGatherDref(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords,
+                               const IR::Value& offset, const IR::Value& offset2, Id dref) {
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const ImageOperands operands(ctx, offset, offset2);
+    if (ctx.profile.need_gather_subpixel_offset) {
+        coords = ImageGatherSubpixelOffset(ctx, info, BindlessHeapImage(ctx, info, handle), coords);
+    }
+    const Id sampled_image{BindlessHeapTexture(ctx, info, handle)};
+    return Emit(&EmitContext::OpImageSparseDrefGather, &EmitContext::OpImageDrefGather, ctx, inst,
+                ctx.F32[4], sampled_image, coords, dref, operands.MaskOptional(), operands.Span());
 }
 
-Id EmitBindlessImageFetch(EmitContext&) {
-    throw LogicError("Unreachable instruction");
+Id EmitBindlessImageFetch(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords, Id offset,
+                          Id lod, Id ms) {
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const Id image{BindlessHeapImage(ctx, info, handle)};
+    AddOffsetToCoordinates(ctx, info, coords, offset);
+    if (Sirit::ValidId(ms)) {
+        lod = Id{};
+    }
+    const ImageOperands operands(lod, ms);
+    return Emit(&EmitContext::OpImageSparseFetch, &EmitContext::OpImageFetch, ctx, inst,
+                ctx.F32[4], image, coords, operands.MaskOptional(), operands.Span());
 }
 
-Id EmitBindlessImageQueryDimensions(EmitContext&) {
-    throw LogicError("Unreachable instruction");
+Id EmitBindlessImageQueryDimensions(EmitContext& ctx, IR::Inst* inst, Id handle, Id lod,
+                                    const IR::Value& skip_mips_val) {
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const Id image{BindlessHeapImage(ctx, info, handle)};
+    const Id zero{ctx.u32_zero_value};
+    const bool skip_mips{skip_mips_val.U1()};
+    const auto mips{[&] { return skip_mips ? zero : ctx.OpImageQueryLevels(ctx.U32[1], image); }};
+    const auto query{[&](Id type) { return ctx.OpImageQuerySizeLod(type, image, lod); }};
+    switch (info.type) {
+    case TextureType::Color1D:
+        return ctx.OpCompositeConstruct(ctx.U32[4], query(ctx.U32[1]), zero, zero, mips());
+    case TextureType::ColorArray1D:
+    case TextureType::Color2D:
+    case TextureType::ColorCube:
+    case TextureType::Color2DRect:
+        return ctx.OpCompositeConstruct(ctx.U32[4], query(ctx.U32[2]), zero, mips());
+    case TextureType::ColorArray2D:
+    case TextureType::Color3D:
+    case TextureType::ColorArrayCube:
+        return ctx.OpCompositeConstruct(ctx.U32[4], query(ctx.U32[3]), mips());
+    case TextureType::Buffer:
+        break;
+    }
+    throw LogicError("Unspecified bindless image type {}", info.type.Value());
 }
 
-Id EmitBindlessImageQueryLod(EmitContext&) {
-    throw LogicError("Unreachable instruction");
+Id EmitBindlessImageQueryLod(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords) {
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const Id zero{ctx.f32_zero_value};
+    const Id sampled_image{BindlessHeapTexture(ctx, info, handle)};
+    return ctx.OpCompositeConstruct(ctx.F32[4],
+                                    ctx.OpImageQueryLod(ctx.F32[2], sampled_image, coords), zero,
+                                    zero);
 }
 
-Id EmitBindlessImageGradient(EmitContext&) {
-    throw LogicError("Unreachable instruction");
+Id EmitBindlessImageGradient(EmitContext& ctx, IR::Inst* inst, Id handle, Id coords, Id derivatives,
+                             const IR::Value& offset, Id lod_clamp) {
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const Id sampled_image{BindlessHeapTexture(ctx, info, handle)};
+    const auto operands = info.num_derivatives == 3
+                              ? ImageOperands(ctx, info.has_lod_clamp != 0, derivatives,
+                                              ctx.Def(offset), {}, lod_clamp)
+                              : ImageOperands(ctx, info.has_lod_clamp != 0, derivatives,
+                                              info.num_derivatives, offset, lod_clamp);
+    return Emit(&EmitContext::OpImageSparseSampleExplicitLod,
+                &EmitContext::OpImageSampleExplicitLod, ctx, inst, ctx.F32[4], sampled_image,
+                coords, operands.Mask(), operands.Span());
 }
 
 Id EmitBindlessImageRead(EmitContext&) {

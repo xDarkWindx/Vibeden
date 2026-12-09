@@ -52,6 +52,8 @@ using Shader::Backend::SPIRV::NUM_TEXTURE_AND_IMAGE_SCALING_WORDS;
         return PixelFormat::R32G32_UINT;
     case Shader::ImageFormat::R32G32B32A32_UINT:
         return PixelFormat::R32G32B32A32_UINT;
+    case Shader::ImageFormat::R64_UINT:
+        return PixelFormat::R32G32_UINT;
     }
     return std::nullopt;
 }
@@ -145,7 +147,9 @@ inline void WriteDescriptorBuffer(const Device& device, const DescriptorBufferLa
 
 [[nodiscard]] inline u32 NumDescriptorEntries(const Shader::Info& info) {
     return Shader::NumDescriptors(info.constant_buffer_descriptors) +
+           (info.dynamic_storage_pool_size > 0 ? 1U : 0U) +
            Shader::NumDescriptors(info.storage_buffers_descriptors) +
+           info.dynamic_storage_pool_size +
            Shader::NumDescriptors(info.texture_buffer_descriptors) +
            Shader::NumDescriptors(info.image_buffer_descriptors) +
            Shader::NumDescriptors(info.texture_descriptors) +
@@ -194,12 +198,13 @@ public:
     }
 
     vk::DescriptorSetLayout CreateDescriptorSetLayout(bool use_push_descriptor,
-                                                      bool use_descriptor_buffer = false) const {
-        if (bindings.empty()) {
+                                                      bool use_descriptor_buffer = false,
+                                                      bool force_create = false) const {
+        if (bindings.empty() && !force_create) {
             return nullptr;
         }
         VkDescriptorSetLayoutCreateFlags flags = 0;
-        if (use_push_descriptor) {
+        if (use_push_descriptor && !bindings.empty()) {
             flags |= VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
         }
         if (use_descriptor_buffer) {
@@ -208,7 +213,8 @@ public:
         boost::container::small_vector<VkDescriptorBindingFlags, 32> binding_flags;
         VkDescriptorSetLayoutBindingFlagsCreateInfo binding_flags_ci{};
         const void* pnext = nullptr;
-        if (!use_push_descriptor && device->IsDescriptorBindingPartiallyBoundSupported()) {
+        if (!bindings.empty() && !use_push_descriptor &&
+            device->IsDescriptorBindingPartiallyBoundSupported()) {
             binding_flags.assign(bindings.size(), VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT);
             binding_flags_ci = {
                 .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
@@ -223,7 +229,7 @@ public:
             .pNext = pnext,
             .flags = flags,
             .bindingCount = static_cast<u32>(bindings.size()),
-            .pBindings = bindings.data(),
+            .pBindings = bindings.empty() ? nullptr : bindings.data(),
         });
     }
 
@@ -252,8 +258,10 @@ public:
     }
 
     /// extra_stages: task and mesh in a mesh pipeline (B4); VK_SHADER_STAGE_ALL_GRAPHICS does not include them.
-    vk::PipelineLayout CreatePipelineLayout(VkDescriptorSetLayout descriptor_set_layout,
-                                            VkShaderStageFlags extra_stages = 0) const {
+    /// bindless_set_layout: Set 1 global bindless texture heap layout when a stage uses it.
+    vk::PipelineLayout CreatePipelineLayout(
+        VkDescriptorSetLayout descriptor_set_layout, VkShaderStageFlags extra_stages = 0,
+        VkDescriptorSetLayout bindless_set_layout = VK_NULL_HANDLE) const {
         using Shader::Backend::SPIRV::RenderAreaLayout;
         using Shader::Backend::SPIRV::RescalingLayout;
         static_assert(sizeof(RescalingLayout) + sizeof(RenderAreaLayout) <= 48);
@@ -269,12 +277,15 @@ public:
             .offset = 0,
             .size = push_size,
         };
+        std::array<VkDescriptorSetLayout, 2> set_layouts{descriptor_set_layout, bindless_set_layout};
+        const u32 set_layout_count =
+            bindless_set_layout != VK_NULL_HANDLE ? 2U : (descriptor_set_layout ? 1U : 0U);
         return device->GetLogical().CreatePipelineLayout({
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .setLayoutCount = descriptor_set_layout ? 1U : 0U,
-            .pSetLayouts = bindings.empty() ? nullptr : &descriptor_set_layout,
+            .setLayoutCount = set_layout_count,
+            .pSetLayouts = set_layout_count > 0 ? set_layouts.data() : nullptr,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &range,
         });
@@ -284,7 +295,13 @@ public:
         is_compute |= (stage & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
 
         Add(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, stage, info.constant_buffer_descriptors);
+        if (info.dynamic_storage_pool_size > 0) {
+            AddSingle(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, stage);
+        }
         Add(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, stage, info.storage_buffers_descriptors);
+        for (u32 slot = 0; slot < info.dynamic_storage_pool_size; ++slot) {
+            AddSingle(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, stage);
+        }
         Add(VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, stage, info.texture_buffer_descriptors);
         Add(VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, stage, info.image_buffer_descriptors);
         Add(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, stage, info.texture_descriptors);
@@ -292,6 +309,26 @@ public:
     }
 
 private:
+    void AddSingle(VkDescriptorType type, VkShaderStageFlags stage) {
+        bindings.push_back({
+            .binding = binding,
+            .descriptorType = type,
+            .descriptorCount = 1U,
+            .stageFlags = stage,
+            .pImmutableSamplers = nullptr,
+        });
+        entries.push_back({
+            .dstBinding = binding,
+            .dstArrayElement = 0,
+            .descriptorCount = 1U,
+            .descriptorType = type,
+            .offset = offset,
+            .stride = sizeof(DescriptorUpdateEntry),
+        });
+        ++binding;
+        ++num_descriptors;
+        offset += sizeof(DescriptorUpdateEntry);
+    }
     template <typename Descriptors>
     void Add(VkDescriptorType type, VkShaderStageFlags stage, const Descriptors& descriptors) {
         const size_t num{descriptors.size()};

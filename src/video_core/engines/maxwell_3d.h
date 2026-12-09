@@ -3204,6 +3204,7 @@ public:
                                    : NativeFailureFlags{};
     }
     MacroEngine& GetNativeMacroEngine() { return native_macro_context ? native_macro_context->engine : macro_engine; }
+    const MacroEngine& GetNativeMacroEngine() const { return native_macro_context ? native_macro_context->engine : macro_engine; }
     TuringMacroInterpreter& GetNativeMacroInterpreter() { return native_interpreter; }
     std::span<u32> GetNativeMacroPositions() { return native_macro_context ? std::span<u32>{native_macro_context->positions} : std::span<u32>{macro_positions}; }
 

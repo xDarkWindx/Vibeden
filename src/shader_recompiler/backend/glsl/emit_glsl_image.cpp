@@ -866,4 +866,32 @@ void EmitBoundImageAtomicExchange32(EmitContext&) {
     NotImplemented();
 }
 
+void EmitBindlessImageAtomicIAdd64(EmitContext&) { NotImplemented(); }
+void EmitBindlessImageAtomicSMin64(EmitContext&) { NotImplemented(); }
+void EmitBindlessImageAtomicUMin64(EmitContext&) { NotImplemented(); }
+void EmitBindlessImageAtomicSMax64(EmitContext&) { NotImplemented(); }
+void EmitBindlessImageAtomicUMax64(EmitContext&) { NotImplemented(); }
+void EmitBindlessImageAtomicAnd64(EmitContext&) { NotImplemented(); }
+void EmitBindlessImageAtomicOr64(EmitContext&) { NotImplemented(); }
+void EmitBindlessImageAtomicXor64(EmitContext&) { NotImplemented(); }
+void EmitBindlessImageAtomicExchange64(EmitContext&) { NotImplemented(); }
+void EmitBoundImageAtomicIAdd64(EmitContext&) { NotImplemented(); }
+void EmitBoundImageAtomicSMin64(EmitContext&) { NotImplemented(); }
+void EmitBoundImageAtomicUMin64(EmitContext&) { NotImplemented(); }
+void EmitBoundImageAtomicSMax64(EmitContext&) { NotImplemented(); }
+void EmitBoundImageAtomicUMax64(EmitContext&) { NotImplemented(); }
+void EmitBoundImageAtomicAnd64(EmitContext&) { NotImplemented(); }
+void EmitBoundImageAtomicOr64(EmitContext&) { NotImplemented(); }
+void EmitBoundImageAtomicXor64(EmitContext&) { NotImplemented(); }
+void EmitBoundImageAtomicExchange64(EmitContext&) { NotImplemented(); }
+void EmitImageAtomicIAdd64(EmitContext&) { NotImplemented(); }
+void EmitImageAtomicSMin64(EmitContext&) { NotImplemented(); }
+void EmitImageAtomicUMin64(EmitContext&) { NotImplemented(); }
+void EmitImageAtomicSMax64(EmitContext&) { NotImplemented(); }
+void EmitImageAtomicUMax64(EmitContext&) { NotImplemented(); }
+void EmitImageAtomicAnd64(EmitContext&) { NotImplemented(); }
+void EmitImageAtomicOr64(EmitContext&) { NotImplemented(); }
+void EmitImageAtomicXor64(EmitContext&) { NotImplemented(); }
+void EmitImageAtomicExchange64(EmitContext&) { NotImplemented(); }
+
 } // namespace Shader::Backend::GLSL

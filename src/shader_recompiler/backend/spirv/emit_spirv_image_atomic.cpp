@@ -35,6 +35,18 @@ Id ImageAtomicU32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id c
     const auto [scope, semantics]{AtomicArgs(ctx)};
     return (ctx.*atomic_func)(ctx.U32[1], pointer, scope, semantics, value);
 }
+
+Id ImageAtomicU64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords, Id value,
+                  Id (Sirit::Module::*atomic_func)(Id, Id, Id, Id, Id)) {
+    if (!index.IsImmediate() || index.U32() != 0) {
+        throw NotImplementedException("Image indexing");
+    }
+    const auto info{inst->Flags<IR::TextureInstInfo>()};
+    const Id image{Image(ctx, info)};
+    const Id pointer{ctx.OpImageTexelPointer(ctx.image_u64, image, coords, ctx.Const(0U))};
+    const auto [scope, semantics]{AtomicArgs(ctx)};
+    return (ctx.*atomic_func)(ctx.U64, pointer, scope, semantics, value);
+}
 } // Anonymous namespace
 
 Id EmitImageAtomicIAdd32(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
@@ -179,5 +191,62 @@ Id EmitBoundImageAtomicXor32(EmitContext&) {
 Id EmitBoundImageAtomicExchange32(EmitContext&) {
     throw NotImplementedException("SPIR-V Instruction {}", __func__);
 }
+
+Id EmitImageAtomicIAdd64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value) {
+    return ImageAtomicU64(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicIAdd);
+}
+Id EmitImageAtomicSMin64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value) {
+    return ImageAtomicU64(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicSMin);
+}
+Id EmitImageAtomicUMin64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value) {
+    return ImageAtomicU64(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicUMin);
+}
+Id EmitImageAtomicSMax64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value) {
+    return ImageAtomicU64(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicSMax);
+}
+Id EmitImageAtomicUMax64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                         Id value) {
+    return ImageAtomicU64(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicUMax);
+}
+Id EmitImageAtomicAnd64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                        Id value) {
+    return ImageAtomicU64(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicAnd);
+}
+Id EmitImageAtomicOr64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                       Id value) {
+    return ImageAtomicU64(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicOr);
+}
+Id EmitImageAtomicXor64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                        Id value) {
+    return ImageAtomicU64(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicXor);
+}
+Id EmitImageAtomicExchange64(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords,
+                             Id value) {
+    return ImageAtomicU64(ctx, inst, index, coords, value, &Sirit::Module::OpAtomicExchange);
+}
+
+Id EmitBindlessImageAtomicIAdd64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBindlessImageAtomicSMin64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBindlessImageAtomicUMin64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBindlessImageAtomicSMax64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBindlessImageAtomicUMax64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBindlessImageAtomicAnd64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBindlessImageAtomicOr64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBindlessImageAtomicXor64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBindlessImageAtomicExchange64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+
+Id EmitBoundImageAtomicIAdd64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBoundImageAtomicSMin64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBoundImageAtomicUMin64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBoundImageAtomicSMax64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBoundImageAtomicUMax64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBoundImageAtomicAnd64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBoundImageAtomicOr64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBoundImageAtomicXor64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
+Id EmitBoundImageAtomicExchange64(EmitContext&) { throw NotImplementedException("SPIR-V Instruction {}", __func__); }
 
 } // namespace Shader::Backend::SPIRV

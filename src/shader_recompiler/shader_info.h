@@ -157,6 +157,7 @@ enum class ImageFormat : u32 {
     R32_UINT,
     R32G32_UINT,
     R32G32B32A32_UINT,
+    R64_UINT,
 };
 
 enum class Interpolation {
@@ -187,8 +188,23 @@ struct StorageBufferDescriptor {
     /// the word `indirect_offset` bytes past where the holder points, a table of pointers. The binding reads both from
     /// guest memory (VideoCommon::ResolveTableEntry); the SPIR-V backend reads the entry through the holder's buffer.
     u32 indirect_offset{~0U};
+    /// Ampere bindless constant buffer cx[URn][offset]: the 64-bit cbuf slot packs
+    /// (gpu_va >> 4) in bits [44:0] and (size_bytes >> 4) in bits [63:45].
+    bool is_bindless_cbuf{};
 
     auto operator<=>(const StorageBufferDescriptor&) const = default;
+};
+
+/// A dynamically indexed constant-buffer pointer array (`cbuf[index][base + k * stride]`) resolved at dispatch time
+/// into a runtime-coalesced pool of contiguous storage buffer bindings with exact `[base, end)` metadata.
+struct DynamicPointerArray {
+    u32 cbuf_index{};
+    u32 base_offset{};
+    u32 stride{};
+    u32 indirect_offset{~0U};
+    bool is_written{};
+
+    auto operator<=>(const DynamicPointerArray&) const = default;
 };
 
 struct TextureBufferDescriptor {
@@ -237,6 +253,16 @@ struct BufferTextureSource {
     bool enabled{};
     bool width_query{};
     std::array<BufferTextureExclusion, 4> exclusions{};
+    /// Optional word transform applied to a loaded handle before splitting into (TIC, TSC):
+    /// max(raw & handle_and_mask, handle_umin) | handle_or_bits.
+    u32 handle_and_mask{0xffffffffu};
+    u32 handle_umin{};
+    u32 handle_or_bits{};
+
+    [[nodiscard]] constexpr u32 TransformHandle(u32 raw) const noexcept {
+        const u32 masked = raw & handle_and_mask;
+        return (masked > handle_umin ? masked : handle_umin) | handle_or_bits;
+    }
 
     auto operator<=>(const BufferTextureSource&) const = default;
 };
@@ -321,6 +347,7 @@ struct Info {
     /// Inventory 7.9.46 (M17 phase 2): the storage buffers a compute program may have (the host may allow fewer,
     /// HostTranslateInfo::max_compute_storage_buffers); graphics programs keep MAX_GRAPHICS_SSBOS.
     static constexpr size_t MAX_SSBOS{128};
+    static constexpr u32 MAX_DYNAMIC_STORAGE_POOL_SLOTS{32};
     static constexpr size_t MAX_GRAPHICS_SSBOS{32};
 
     bool is_task{}; ///< Switch 2 task program (Stage::Task, B4)
@@ -422,6 +449,16 @@ struct Info {
     bool uses_global_atomics{};
     bool uses_global_subword_write{};
     bool uses_atomic_image_u32{};
+    bool uses_atomic_image_u64{};
+    static constexpr u32 BINDLESS_HEAP_SET = 1;
+    static constexpr u32 BINDLESS_SAMPLER_COUNT = 4096;
+    static constexpr u32 BINDLESS_TEXTURE_COUNT = 32768;
+    static constexpr u32 BINDLESS_TEXTURE_BINDINGS = 7;
+
+    bool uses_bindless_texture_heap{};
+    u32 bindless_heap_types_mask{};
+    bool uses_bindless_heap_samplers{};
+
     bool uses_shadow_lod{};
     bool uses_rescaling_uniform{};
     bool uses_cbuf_indirect{};
@@ -444,6 +481,11 @@ struct Info {
     boost::container::static_vector<ConstantBufferDescriptor, MAX_CBUFS>
         constant_buffer_descriptors;
     boost::container::static_vector<StorageBufferDescriptor, MAX_SSBOS> storage_buffers_descriptors;
+    boost::container::small_vector<DynamicPointerArray, 8> dynamic_pointer_arrays;
+    /// Number of runtime-coalesced SSBO slots appended after storage_buffers_descriptors (0 when unused).
+    /// When non-zero, one metadata UBO holding `{u64 base, u64 end}[dynamic_storage_pool_size]` is bound
+    /// immediately after constant_buffer_descriptors.
+    u32 dynamic_storage_pool_size{};
     TextureBufferDescriptors texture_buffer_descriptors;
     ImageBufferDescriptors image_buffer_descriptors;
     TextureDescriptors texture_descriptors;

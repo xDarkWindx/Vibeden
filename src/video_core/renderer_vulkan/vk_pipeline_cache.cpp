@@ -534,6 +534,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .demote_to_helper_invocation = device.IsExtShaderDemoteToHelperInvocationSupported(),
         .shader_atomic_int64 = device.IsExtShaderAtomicInt64Supported(),
         .shared_int64_atomics = device.IsSharedInt64AtomicsSupported(),
+        .image_int64_atomics = device.IsExtShaderImageAtomicInt64Supported(),
         .nv_geometry_shader_passthrough = device.IsNvGeometryShaderPassthroughSupported(),
         .depth_clip_control = device.IsExtDepthClipControlSupported(),
         .must_emulate_scaled_formats = device.MustEmulateScaledFormats(),
@@ -543,6 +544,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .storage_image_array_nonuniform_indexing = device.IsStorageImageArrayNonUniformIndexingSupported(),
         .uniform_texel_buffer_array_nonuniform_indexing = device.IsUniformTexelBufferArrayNonUniformIndexingSupported(),
         .storage_texel_buffer_array_nonuniform_indexing = device.IsStorageTexelBufferArrayNonUniformIndexingSupported(),
+        .bindless_texture_heap = device.IsBindlessTextureHeapSupported(),
         .conditional_barriers = device.SupportsConditionalBarriers(),
         .null_descriptor = device.HasNullDescriptor(),
         .storage_buffer_alignment = device.GetStorageBufferAlignment(),
@@ -868,7 +870,8 @@ bool OcclVertexSideMatches(const GraphicsPipeline& full, const GraphicsPipeline&
             a.image_descriptors != b.image_descriptors ||
             a.texture_buffer_descriptors != b.texture_buffer_descriptors ||
             a.image_buffer_descriptors != b.image_buffer_descriptors ||
-            a.index_programs != b.index_programs) {
+            a.index_programs != b.index_programs ||
+            a.uses_bindless_texture_heap != b.uses_bindless_texture_heap) {
             return false;
         }
     }
@@ -894,7 +897,8 @@ bool OcclAllStagesMatch(const GraphicsPipeline& full, const GraphicsPipeline& va
            a.image_buffer_descriptors == b.image_buffer_descriptors &&
            a.index_programs == b.index_programs &&
            a.uses_rescaling_uniform == b.uses_rescaling_uniform &&
-           a.uses_render_area == b.uses_render_area;
+           a.uses_render_area == b.uses_render_area &&
+           a.uses_bindless_texture_heap == b.uses_bindless_texture_heap;
 }
 
 } // namespace
@@ -2469,7 +2473,7 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
                                              guest_descriptor_queue, descriptor_buffer_ring,
                                              thread_worker, statistics,
                                              &shader_notify, program.info, std::move(spv_module),
-                                             key.unique_hash);
+                                             key.unique_hash, texture_cache.BindlessHeapSetLayout());
 
 } catch (const Shader::Exception& exception) {
     // Name the program: without the key a failed compute pipeline cannot be found in a shader dump.

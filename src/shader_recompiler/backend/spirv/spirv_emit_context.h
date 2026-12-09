@@ -288,8 +288,11 @@ public:
 
     Id image_buffer_type{};
     Id image_u32{};
+    Id image_u64{};
 
     std::array<UniformDefinitions, Info::MAX_CBUFS> cbufs{};
+    Id dynamic_storage_meta{};
+    Id dynamic_storage_meta_elem_ptr{};
     std::array<StorageDefinitions, Info::MAX_SSBOS> ssbos{};
     std::vector<TextureBufferDefinition> texture_buffers;
     std::vector<ImageBufferDefinition> image_buffers;
@@ -395,6 +398,7 @@ public:
     // IAdd, SMin, UMin, SMax, UMax, And, Or, Xor, Exchange, Inc, Dec (u32), AddF32 (f32)
     static constexpr size_t GLOBAL_ATOMIC_ADD_F32 = 11;
     std::array<Id, 12> global_atomic_funcs{};
+    Id global_atomic_cas_u32_func{};
     Id write_global_subword_func{};
 
     bool need_input_position_indirect{};
@@ -457,6 +461,17 @@ public:
     Id load_const_func_u32x2{};
     Id load_const_func_u32x4{};
 
+    struct BindlessHeapImageDefinition {
+        Id id{};
+        Id image_type{};
+        Id pointer_type{};
+        Id sampled_type{};
+    };
+    Id bindless_sampler_type{};
+    Id bindless_sampler_pointer_type{};
+    Id bindless_samplers_id{};
+    std::array<BindlessHeapImageDefinition, NUM_TEXTURE_TYPES> bindless_heap_images{};
+
     // Sirit::Id doesn't play nice with *::set<>
     ::Common::unordered_set<u32> non_uniform_ids;
 
@@ -479,6 +494,7 @@ private:
     void DefineTextureBuffers(const Info& info, u32& binding);
     void DefineImageBuffers(const Info& info, u32& binding);
     void DefineTextures(const Info& info, u32& binding, u32& scaling_index);
+    void DefineBindlessTextureHeap(const Info& info);
     void DefineImages(const Info& info, u32& binding, u32& scaling_index);
     void DefineAttributeMemAccess(const Info& info);
     void DefineWriteStorageCasLoopFunction(const Info& info);
