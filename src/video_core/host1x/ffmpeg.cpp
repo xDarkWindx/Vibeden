@@ -352,6 +352,10 @@ std::shared_ptr<Frame> DecoderContext::ReceiveFrame() {
             LOG_ERROR(HW_GPU, "av_hwframe_transfer_data error: {}", AVError(ret));
             return {};
         }
+        if (const int props = av_frame_copy_props(m_final_frame->GetFrame(), intermediate_frame->GetFrame()); props < 0) {
+            LOG_ERROR(HW_GPU, "av_frame_copy_props error: {}", AVError(props));
+            return {};
+        }
     } else {
         m_final_frame = std::move(intermediate_frame);
     }

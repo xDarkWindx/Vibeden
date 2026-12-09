@@ -153,6 +153,7 @@ private:
         av1_ffmpeg.reset();
         h264_context.reset();
         h264_decoder.reset();
+        h264_hw_context.reset();
         h264_timestamps.clear();
         ffmpeg_codec = FfmpegCodec::None;
         deferred_initialization.reset();
@@ -177,14 +178,15 @@ private:
         u32 format;
         u32 matrix;
         bool full_range;
+        bool nv12{};
         bool eos{};
         u64 submission_id;
         u64 timestamp;
         std::chrono::steady_clock::duration decode_time{};
     };
 
-    // AV1 frames the decode worker may hold decoded ahead of the images the game hands back.
-    static constexpr size_t MaximumDecodedAhead = 2;
+    // Decoded frames the worker may hold ahead of the images the game hands back.
+    static constexpr size_t MaximumDecodedAhead = 4;
 
     void Submit(HLERequestContext& ctx) {
         const auto* packet = ctx.CommandBuffer();
@@ -274,11 +276,14 @@ private:
         return pos == data.size() ? out : data;
     }
 
-    void CollectH264Frames() {
+    void CollectH264Frames(std::vector<DecodedFrame>& out, std::chrono::steady_clock::duration decode_time) {
+        bool first = true;
         while (auto received = h264_context->ReceiveFrame()) {
             const AVFrame* av = received->GetFrame();
-            if (av->format != AV_PIX_FMT_YUV420P && av->format != AV_PIX_FMT_YUVJ420P) {
-                LOG_ERROR(Service_AM, "Unsupported native H.264 output pixel format {}", av->format);
+            const bool is_nv12 = av->format == AV_PIX_FMT_NV12;
+            const bool is_yuv420p = av->format == AV_PIX_FMT_YUV420P || av->format == AV_PIX_FMT_YUVJ420P;
+            if (!is_nv12 && !is_yuv420p) {
+                LOG_ERROR(Service_AM, "Unsupported native FFmpeg output pixel format {}", av->format);
                 continue;
             }
             DecodedFrame frame{};
@@ -286,49 +291,67 @@ private:
             frame.format = 0;
             frame.matrix = 1;
             frame.full_range = av->format == AV_PIX_FMT_YUVJ420P || av->color_range == AVCOL_RANGE_JPEG;
-            for (u32 plane = 0; plane < 3; ++plane) {
-                frame.widths[plane] = plane ? (av->width + 1) / 2 : av->width;
-                frame.heights[plane] = plane ? (av->height + 1) / 2 : av->height;
-                frame.planes[plane].resize(size_t{frame.widths[plane]} * frame.heights[plane]);
-                for (u32 row = 0; row < frame.heights[plane]; ++row)
-                    std::memcpy(frame.planes[plane].data() + size_t{row} * frame.widths[plane],
-                                av->data[plane] + ptrdiff_t{row} * av->linesize[plane], frame.widths[plane]);
+            frame.nv12 = is_nv12;
+            frame.widths[0] = static_cast<u32>(av->width);
+            frame.heights[0] = static_cast<u32>(av->height);
+            frame.widths[1] = static_cast<u32>((av->width + 1) / 2);
+            frame.heights[1] = static_cast<u32>((av->height + 1) / 2);
+            frame.widths[2] = frame.widths[1];
+            frame.heights[2] = frame.heights[1];
+            if (is_nv12) {
+                frame.planes[0].resize(size_t{frame.widths[0]} * frame.heights[0]);
+                for (u32 row = 0; row < frame.heights[0]; ++row)
+                    std::memcpy(frame.planes[0].data() + size_t{row} * frame.widths[0],
+                                av->data[0] + ptrdiff_t{row} * av->linesize[0], frame.widths[0]);
+                const size_t uv_row_bytes = size_t{frame.widths[1]} * 2;
+                frame.planes[1].resize(uv_row_bytes * frame.heights[1]);
+                for (u32 row = 0; row < frame.heights[1]; ++row)
+                    std::memcpy(frame.planes[1].data() + size_t{row} * uv_row_bytes,
+                                av->data[1] + ptrdiff_t{row} * av->linesize[1], uv_row_bytes);
+            } else {
+                for (u32 plane = 0; plane < 3; ++plane) {
+                    frame.planes[plane].resize(size_t{frame.widths[plane]} * frame.heights[plane]);
+                    for (u32 row = 0; row < frame.heights[plane]; ++row)
+                        std::memcpy(frame.planes[plane].data() + size_t{row} * frame.widths[plane],
+                                    av->data[plane] + ptrdiff_t{row} * av->linesize[plane], frame.widths[plane]);
+                }
             }
             frame.submission_id = static_cast<u64>(av->pts);
             if (const auto it = h264_timestamps.find(frame.submission_id); it != h264_timestamps.end()) {
                 frame.timestamp = it->second;
                 h264_timestamps.erase(it);
             }
-            LOG_DEBUG(Service_AM, "native H.264 decoded submission={}, dimensions={}x{}", frame.submission_id,
-                      frame.widths[0], frame.heights[0]);
-            decoded_frames.push_back(std::move(frame));
+            if (first) {
+                frame.decode_time = decode_time;
+                first = false;
+            }
+            LOG_DEBUG(Service_AM, "native FFmpeg decoded submission={}, dimensions={}x{}, nv12={}",
+                      frame.submission_id, frame.widths[0], frame.heights[0], is_nv12);
+            out.push_back(std::move(frame));
         }
     }
 
-    void DrainH264() {
-        avcodec_send_packet(h264_context->GetCodecContext(), nullptr);
-        CollectH264Frames();
-        avcodec_flush_buffers(h264_context->GetCodecContext());
-    }
-
-    Result DecodePendingH264() {
-        const auto& input = pending_inputs.Front();
+    // Decodes one H.264/VP9/VP8 input on the decode worker (the only user of h264_context while
+    // running; Stop and Flush wait for it via QuiesceDecoding before touching the decoder).
+    Result DecodeFfmpeg(const NativeVideoPendingInput& input, std::vector<DecodedFrame>& out) {
+        const auto start = std::chrono::steady_clock::now();
         if (input.eos) {
-            DrainH264();
+            avcodec_send_packet(h264_context->GetCodecContext(), nullptr);
+            CollectH264Frames(out, std::chrono::steady_clock::now() - start);
+            avcodec_flush_buffers(h264_context->GetCodecContext());
             // As Eglantine does, the last picture carries the end of stream; an empty frame only
             // when none is left to carry it. Donkey Kong Bananza's looping panel movie got an
             // extra empty 0x0 frame here, then spun releasing images after its Flush instead of
             // submitting the movie again.
-            if (!decoded_frames.empty()) {
-                decoded_frames.back().eos = true;
+            if (!out.empty()) {
+                out.back().eos = true;
             } else {
                 DecodedFrame frame{};
                 frame.eos = true;
                 frame.submission_id = input.submission_id;
                 frame.timestamp = input.timestamp;
-                decoded_frames.push_back(std::move(frame));
+                out.push_back(std::move(frame));
             }
-            (void)pending_inputs.Pop();
             R_SUCCEED();
         }
         auto bytes = ffmpeg_codec == FfmpegCodec::H264 ? ToAnnexB(input.bytes) : input.bytes;
@@ -342,23 +365,21 @@ private:
             h264_timestamps.erase(h264_timestamps.begin());
         }
         h264_timestamps[input.submission_id] = input.timestamp;
-        LOG_DEBUG(Service_AM, "native H.264 input submission={}, bytes={}, head={:02x}{:02x}{:02x}{:02x}{:02x}",
+        LOG_DEBUG(Service_AM, "native FFmpeg input submission={}, bytes={}, head={:02x}{:02x}{:02x}{:02x}{:02x}",
                   input.submission_id, input.bytes.size(), input.bytes.size() > 0 ? input.bytes[0] : 0,
                   input.bytes.size() > 1 ? input.bytes[1] : 0, input.bytes.size() > 2 ? input.bytes[2] : 0,
                   input.bytes.size() > 3 ? input.bytes[3] : 0, input.bytes.size() > 4 ? input.bytes[4] : 0);
-        if (!h264_context->SendPacket(packet)) {
-            LOG_ERROR(Service_AM, "Native H.264 packet rejected");
+        int ret = avcodec_send_packet(h264_context->GetCodecContext(), packet.GetPacket());
+        if (ret == AVERROR(EAGAIN)) {
+            CollectH264Frames(out, std::chrono::steady_clock::now() - start);
+            ret = avcodec_send_packet(h264_context->GetCodecContext(), packet.GetPacket());
+        }
+        if (ret < 0 && ret != AVERROR_EOF) {
+            LOG_ERROR(Service_AM, "Native FFmpeg packet rejected (avcodec_send_packet={})", ret);
             R_THROW(Kernel::ResultInvalidArgument);
         }
-        CollectH264Frames();
-        (void)pending_inputs.Pop();
+        CollectH264Frames(out, std::chrono::steady_clock::now() - start);
         R_SUCCEED();
-    }
-
-    // H.264 decodes synchronously, from PumpOutput. AV1 decodes on the decode worker.
-    Result DecodePendingInput() {
-        if (pending_inputs.Empty()) R_SUCCEED();
-        return DecodePendingH264();
     }
 
     bool InitializeAv1() {
@@ -472,9 +493,8 @@ private:
         R_SUCCEED();
     }
 
-    // AV1 decode worker: decodes submitted inputs ahead (up to MaximumDecodedAhead frames) so the
-    // game's IPC calls only convert and write a frame that is already decoded, instead of also
-    // spending ~13 ms per 1440p frame in libgav1.
+    // Decode worker: decodes submitted inputs ahead (up to MaximumDecodedAhead frames) for both
+    // AV1 and FFmpeg (H.264/VP9/VP8) so the game's IPC calls only write frames already decoded.
     void DecodeWorker(std::stop_token stop) {
         Common::SetCurrentThreadName("NativeVideoDecode");
         std::unique_lock lock{decode_mutex};
@@ -484,23 +504,35 @@ private:
             if (stop.stop_requested()) break;
             NativeVideoPendingInput input = pending_inputs.Pop();
             decode_busy = true;
+            const bool use_ffmpeg = h264_context != nullptr;
             lock.unlock();
-            std::optional<DecodedFrame> frame;
-            const Result result = DecodeAv1(input, frame);
+            std::vector<DecodedFrame> frames;
+            Result result = ResultSuccess;
+            if (use_ffmpeg) {
+                result = DecodeFfmpeg(input, frames);
+            } else {
+                std::optional<DecodedFrame> frame;
+                result = DecodeAv1(input, frame);
+                if (result.IsSuccess() && frame) {
+                    frames.push_back(std::move(*frame));
+                }
+            }
             lock.lock();
             decode_busy = false;
             if (result.IsError()) {
                 decode_error = result;
-            } else if (frame) {
-                decoded_frames.push_back(std::move(*frame));
+            } else {
+                for (auto& frame : frames) {
+                    decoded_frames.push_back(std::move(frame));
+                }
             }
             decode_cv.notify_all();
         }
     }
 
-    // Stops AV1 decoding in flight: drops queued inputs and waits for the worker to finish the
-    // frame it is on, so the caller may use the libgav1 decoder. Holds the decode lock.
-    std::unique_lock<std::mutex> QuiesceAv1Decoding() {
+    // Stops decoding in flight: drops queued inputs and waits for the worker to finish the frame it
+    // is on, so the caller may safely flush/reset the codec. Holds decode_mutex.
+    std::unique_lock<std::mutex> QuiesceDecoding() {
         std::unique_lock lock{decode_mutex};
         pending_inputs.Clear();
         decode_cv.wait(lock, [&] { return !decode_busy; });
@@ -515,15 +547,7 @@ private:
                 if (it->available && (image == registered_images.end() || it->completion_value < image->completion_value)) image = it;
             if (image == registered_images.end()) break;
             DecodedFrame frame;
-            if (h264_context) {
-                if (decoded_frames.empty()) {
-                    if (pending_inputs.Empty()) break;
-                    R_TRY(DecodePendingInput());
-                    continue;
-                }
-                frame = std::move(decoded_frames.front());
-                decoded_frames.pop_front();
-            } else {
+            {
                 // The worker normally has the next frame ready. If it is still decoding it (or has
                 // inputs queued), wait: an image the game hands back must get its frame within this
                 // call, since the game then waits on the image's fence and may make no other call.
@@ -557,23 +581,46 @@ private:
                 R_THROW(Kernel::ResultNotImplemented);
             }
             if (has_picture && pool.layout.nv12) {
-                // NV12 pool: copy the planes as decoded, with the interleaved chroma plane after
-                // the luma plane; colour conversion is left to the game.
-                std::vector<u8> nv12(pool.layout.image_bytes);
+                auto stage_start = std::chrono::steady_clock::now();
+                const auto lap = [&](std::chrono::steady_clock::duration& total) {
+                    const auto now = std::chrono::steady_clock::now();
+                    total += now - stage_start;
+                    stage_start = now;
+                };
+                // NV12 pool: reuse buffer between frames to avoid per-frame multi-MB allocation and
+                // page-fault overhead; clear only when frame or pool geometry changes.
+                const std::array<u32, 3> buffer_shape{frame.widths[0], frame.heights[0], pool.layout.image_bytes};
+                if (nv12_buffer.size() != pool.layout.image_bytes || buffer_shape != nv12_buffer_shape) {
+                    nv12_buffer.assign(pool.layout.image_bytes, 0);
+                    nv12_buffer_shape = buffer_shape;
+                }
                 const u32 pitch = pool.layout.row_bytes;
                 for (u32 y = 0; y < frame.heights[0]; ++y)
-                    std::memcpy(nv12.data() + size_t{y} * pitch, frame.planes[0].data() + size_t{y} * frame.widths[0],
-                                frame.widths[0]);
-                for (u32 y = 0; y < frame.heights[1]; ++y) {
-                    u8* row = nv12.data() + pool.layout.chroma_offset + size_t{y} * pitch;
-                    for (u32 x = 0; x < frame.widths[1]; ++x) {
-                        row[x * 2] = frame.planes[1][size_t{y} * frame.widths[1] + x];
-                        row[x * 2 + 1] = frame.planes[2][size_t{y} * frame.widths[2] + x];
+                    std::memcpy(nv12_buffer.data() + size_t{y} * pitch,
+                                frame.planes[0].data() + size_t{y} * frame.widths[0], frame.widths[0]);
+                if (frame.nv12) {
+                    const size_t uv_row_bytes = size_t{frame.widths[1]} * 2;
+                    for (u32 y = 0; y < frame.heights[1]; ++y)
+                        std::memcpy(nv12_buffer.data() + pool.layout.chroma_offset + size_t{y} * pitch,
+                                    frame.planes[1].data() + size_t{y} * uv_row_bytes, uv_row_bytes);
+                } else {
+                    for (u32 y = 0; y < frame.heights[1]; ++y) {
+                        u8* row = nv12_buffer.data() + pool.layout.chroma_offset + size_t{y} * pitch;
+                        const u8* cb = frame.planes[1].data() + size_t{y} * frame.widths[1];
+                        const u8* cr = frame.planes[2].data() + size_t{y} * frame.widths[2];
+                        const u32 width = frame.widths[1];
+                        for (u32 x = 0; x < width; ++x) {
+                            row[x * 2] = cb[x];
+                            row[x * 2 + 1] = cr[x];
+                        }
                     }
                 }
+                lap(timing.convert);
                 const u64 offset = u64{image->index} * pool.layout.image_stride;
-                R_UNLESS(process->GetMemory().WriteBlock(pool.address + offset, nv12.data(), nv12.size()), Kernel::ResultInvalidAddress);
-                system.GPU().InvalidateRegion(pool.device_address + offset, nv12.size());
+                R_UNLESS(process->GetMemory().WriteBlock(pool.address + offset, nv12_buffer.data(), nv12_buffer.size()),
+                         Kernel::ResultInvalidAddress);
+                system.GPU().InvalidateRegion(pool.device_address + offset, nv12_buffer.size());
+                lap(timing.write);
             } else if (has_picture) {
                 auto stage_start = std::chrono::steady_clock::now();
                 const auto lap = [&](std::chrono::steady_clock::duration& total) {
@@ -599,11 +646,19 @@ private:
                 const auto convert_rows = [&](u32 first, u32 last) {
                     for (u32 y = first; y < last; ++y) {
                         const u8* luma = frame.planes[0].data() + size_t{y} * frame.widths[0];
-                        const u8* cb = frame.planes[1].data() + size_t{y / 2} * frame.widths[1];
-                        const u8* cr = frame.planes[2].data() + size_t{y / 2} * frame.widths[2];
                         u8* out = rgba.data() + size_t{y} * row_bytes;
-                        for (u32 x = 0; x < frame.widths[0]; ++x)
-                            table.Convert(luma[x], cb[x / 2], cr[x / 2], out + size_t{x} * 4);
+                        if (frame.nv12) {
+                            const u8* uv = frame.planes[1].data() + size_t{y / 2} * (size_t{frame.widths[1]} * 2);
+                            for (u32 x = 0; x < frame.widths[0]; ++x) {
+                                const size_t cx = size_t{x / 2} * 2;
+                                table.Convert(luma[x], uv[cx], uv[cx + 1], out + size_t{x} * 4);
+                            }
+                        } else {
+                            const u8* cb = frame.planes[1].data() + size_t{y / 2} * frame.widths[1];
+                            const u8* cr = frame.planes[2].data() + size_t{y / 2} * frame.widths[2];
+                            for (u32 x = 0; x < frame.widths[0]; ++x)
+                                table.Convert(luma[x], cb[x / 2], cr[x / 2], out + size_t{x} * 4);
+                        }
                     }
                 };
                 // Block-linear rows come in blocks of 8 << 4 = 128 rows, and each block row is
@@ -694,12 +749,6 @@ private:
             }
             LOG_DEBUG(Service_AM, "native AV1 output written image={}, dimensions={}x{}, threshold={}",
                       image->id, frame.widths[0], frame.heights[0], image->completion_value);
-        }
-        // H.264 decodes ahead of the images, as AV1's worker and Eglantine's decoder do: inputs
-        // waiting for an image kept the queue full, and Donkey Kong Bananza, restarting its
-        // looping movie with both images filled, waited for room to submit that never came.
-        while (h264_context && decoded_frames.size() < MaximumDecodedAhead && !pending_inputs.Empty()) {
-            R_TRY(DecodePendingInput());
         }
         if (submission_event) {
             std::unique_lock lock{decode_mutex};
@@ -899,12 +948,13 @@ private:
         if (packet[0] == 0xdf && packet[1] == 0) {
             result = Kernel::ResultInvalidState;
             if (configuration && Initialized()) {
+                const auto lock = QuiesceDecoding();
+                decoded_frames.clear();
                 if (h264_context) {
-                    DrainH264();
+                    avcodec_flush_buffers(h264_context->GetCodecContext());
+                    h264_timestamps.clear();
                     result = ResultSuccess;
                 } else {
-                    const auto lock = QuiesceAv1Decoding();
-                    decoded_frames.clear();
                     result = ResetAv1();
                 }
                 if (result.IsSuccess()) {
@@ -963,44 +1013,21 @@ private:
         if (packet[0] == 0x18 && packet[1] == 0) {
             result = Kernel::ResultInvalidState;
             if (started && configuration) {
+                const auto lock = QuiesceDecoding();
+                LOG_DEBUG(Service_AM, "native video flush drops inputs={}, frames={}, outputs={}",
+                          pending_inputs.Size(), decoded_frames.size(), output_properties.size());
+                ReclaimUnfetchedOutputs();
+                decoded_frames.clear();
+                pending_inputs.Clear();
                 if (h264_context) {
-                    // Like the AV1 path below (and Eglantine's decoder), drop everything in flight
-                    // rather than decode it: Donkey Kong Bananza flushes when a movie ends and then
-                    // submits it again from the start to loop it. Frames of the old pass handed out
-                    // after the flush (an end-of-stream frame above all) ended the new pass, so the
-                    // panel video played once. Outputs written but not fetched give their image
-                    // back to the decoder at the end of the fence sequence.
-                    std::unique_lock lock{decode_mutex};
-                    ReclaimUnfetchedOutputs();
-                    LOG_DEBUG(Service_AM, "native H.264 flush drops inputs={}, frames={}",
-                              pending_inputs.Size(), decoded_frames.size());
-                    decoded_frames.clear();
-                    pending_inputs.Clear();
-                    lock.unlock();
                     avcodec_flush_buffers(h264_context->GetCodecContext());
                     h264_timestamps.clear();
                     result = ResultSuccess;
-                    if (submission_event && transfer_memory) {
-                        submission_event->Signal(kernel);
-                    }
                 } else {
-                    // AV1 (Fortune's Weave flushes its character-select clips when one ends or the
-                    // character changes, then calls Start). Like MediaCodec.flush(), drop everything
-                    // in flight: the game ends a clip with EOS inputs, and handing those EOS frames out
-                    // after the following Start made it treat the new clip as finished, stop
-                    // submitting and spin releasing images. Outputs written but not fetched give their
-                    // image back to the decoder, at the end of the fence sequence (their old fence was
-                    // already reached). libgav1 is reset so the next input may start a new sequence.
-                    const auto lock = QuiesceAv1Decoding();
-                    LOG_DEBUG(Service_AM, "native AV1 flush drops inputs={}, frames={}, outputs={}",
-                              pending_inputs.Size(), decoded_frames.size(), output_properties.size());
-                    ReclaimUnfetchedOutputs();
-                    decoded_frames.clear();
-                    pending_inputs.Clear();
                     result = ResetAv1();
-                    if (result.IsSuccess() && submission_event && transfer_memory) {
-                        submission_event->Signal(kernel);
-                    }
+                }
+                if (result.IsSuccess() && submission_event && transfer_memory) {
+                    submission_event->Signal(kernel);
                 }
             }
         }
@@ -1086,11 +1113,23 @@ private:
                     if (!ffmpeg_decoder->GetCodec()) {
                         return false;
                     }
-                    auto ffmpeg_context = std::make_unique<FFmpeg::DecoderContext>(*ffmpeg_decoder);
+                    auto make_context = [&](std::unique_ptr<FFmpeg::HardwareContext>& hw_out) {
+                        auto ctx_ptr = std::make_unique<FFmpeg::DecoderContext>(*ffmpeg_decoder);
+                        if (Settings::values.nvdec_emulation.GetValue() == Settings::NvdecEmulation::Gpu) {
+                            auto hw = std::make_unique<FFmpeg::HardwareContext>();
+                            if (hw->InitializeForDecoder(*ctx_ptr, *ffmpeg_decoder)) {
+                                hw_out = std::move(hw);
+                            }
+                        }
+                        return ctx_ptr;
+                    };
+                    std::unique_ptr<FFmpeg::HardwareContext> ffmpeg_hw;
+                    auto ffmpeg_context = make_context(ffmpeg_hw);
                     if (!extradata.empty()) {
                         if (!ffmpeg_context->OpenContext(*ffmpeg_decoder, extradata)) {
                             LOG_ERROR(Service_AM, "Native H.264 extradata rejected");
-                            ffmpeg_context = std::make_unique<FFmpeg::DecoderContext>(*ffmpeg_decoder);
+                            ffmpeg_hw.reset();
+                            ffmpeg_context = make_context(ffmpeg_hw);
                             if (!ffmpeg_context->OpenContext(*ffmpeg_decoder)) {
                                 return false;
                             }
@@ -1098,9 +1137,15 @@ private:
                     } else if (!ffmpeg_context->OpenContext(*ffmpeg_decoder)) {
                         return false;
                     }
+                    h264_hw_context = std::move(ffmpeg_hw);
                     h264_decoder = std::move(ffmpeg_decoder);
                     h264_context = std::move(ffmpeg_context);
                     ffmpeg_codec = kind_tag;
+                    decode_worker = std::jthread{[this](std::stop_token stop) { DecodeWorker(stop); }};
+                    const char* codec_label =
+                        kind_tag == FfmpegCodec::Vp9 ? "VP9" : (kind_tag == FfmpegCodec::Vp8 ? "VP8" : "H.264");
+                    LOG_INFO(Service_AM, "Native {} opened: nvdec={}, decoder={}", codec_label,
+                             h264_hw_context ? "Gpu" : "Cpu", h264_decoder->GetCodec()->name);
                     return true;
                 };
                 if (deferred_initialization) {
@@ -1238,6 +1283,8 @@ private:
         u32 frames{};
     } timing;
     bool logged_unusual_release_fence{};
+    std::vector<u8> nv12_buffer; // Reused between frames, see PumpOutput.
+    std::array<u32, 3> nv12_buffer_shape{};
     std::vector<u8> rgba_buffer; // Reused between frames, see PumpOutput.
     std::vector<u8> tiled_buffer;
     std::array<u32, 3> rgba_buffer_shape{};
@@ -1259,6 +1306,7 @@ private:
     std::unique_ptr<FFmpeg::NativeAv1Decoder> av1_ffmpeg;
     enum class FfmpegCodec : u8 { None, H264, Vp9, Vp8 };
     // The FFmpeg decoder serves H.264, VP9 and VP8; ffmpeg_codec tells them apart (Annex B framing is H.264's).
+    std::unique_ptr<FFmpeg::HardwareContext> h264_hw_context;
     std::unique_ptr<FFmpeg::Decoder> h264_decoder;
     std::unique_ptr<FFmpeg::DecoderContext> h264_context;
     FfmpegCodec ffmpeg_codec{FfmpegCodec::None};
