@@ -78,7 +78,9 @@
 //   Translation 16 (records unchanged): SPIR-V UndefU1/UndefU32 emit false/0 instead of OpUndef by default.
 //   Record 13 / Translation 17: Ampere HFMA2 H0_NH1 swaps halves and negates low half, HFMA2.RELU predicate
 //     preserves un-clamped value on false, and SPIR-V Clamp/FPMin/FPMax use NaN-defined OpNMin/OpNMax.
+//   Translation 18 (records unchanged): native LDG.CG propagates coherent global memory to SPIR-V SSBO Coherent
+//     decoration, and OpControlBarrier carries UniformMemory/ImageMemory when global/image memory is written or coherent.
 namespace Shader {
 inline constexpr u32 RECORD_REVISION = 13;
-inline constexpr u32 TRANSLATION_REVISION = 17;
+inline constexpr u32 TRANSLATION_REVISION = 18;
 } // namespace Shader

@@ -241,6 +241,9 @@ public:
     /// The program writes a storage buffer, an image or global memory: a workgroup barrier with workgroup memory
     /// semantics only does not order those writes for the other invocations (S16.16 M-3).
     bool writes_device_memory{};
+    bool writes_global_memory{};
+    bool writes_image_memory{};
+    bool requires_coherent_global_memory{};
     bool requires_coherent_image_memory{};
 
     Id void_id{};

@@ -660,7 +660,8 @@ TEST_CASE("Lane operations in a fragment stage without subgroups are counted", "
     }
 }
 
-TEST_CASE("A barrier of a program that writes device memory is counted (M-3)", "[degradations]") {
+TEST_CASE("A barrier of a program that writes device memory emits UniformMemory without degradation",
+          "[degradations]") {
     for (const bool writes : {false, true}) {
         Emission emission;
         emission.build = [](IR::IREmitter& ir, IR::Block&) {
@@ -670,8 +671,8 @@ TEST_CASE("A barrier of a program that writes device memory is counted (M-3)", "
         emission.prepare = [writes](IR::Program& program) { program.info.stores_global_memory = writes; };
         const Shader::Info info{Emit(emission)};
         INFO("writes " << writes);
-        REQUIRE(Count(info, Degradation::BarrierWithoutDeviceMemory) == (writes ? 2U : 0U));
-        RequireOnly(info, {Degradation::BarrierWithoutDeviceMemory});
+        REQUIRE(Count(info, Degradation::BarrierWithoutDeviceMemory) == 0U);
+        RequireOnly(info, {});
     }
 }
 

@@ -312,6 +312,9 @@ void DefineSsbos(EmitContext& ctx, StorageTypeDefinition& type_def,
     const Id struct_type{ctx.TypeStruct(array_type)};
     ctx.Decorate(struct_type, spv::Decoration::Block);
     ctx.MemberDecorate(struct_type, 0, spv::Decoration::Offset, 0U);
+    if (info.requires_coherent_global_memory) {
+        ctx.MemberDecorate(struct_type, 0, spv::Decoration::Coherent);
+    }
 
     const Id struct_pointer{ctx.TypePointer(spv::StorageClass::StorageBuffer, struct_type)};
     type_def.array = struct_pointer;
@@ -491,11 +494,14 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
       texture_rescaling_index{bindings.texture_scaling_index},
       image_rescaling_index{bindings.image_scaling_index} {
     const Info& written{program.info};
-    writes_device_memory =
+    writes_global_memory =
         written.stores_global_memory ||
-        std::ranges::any_of(written.storage_buffers_descriptors, [](const auto& desc) { return desc.is_written; }) ||
+        std::ranges::any_of(written.storage_buffers_descriptors, [](const auto& desc) { return desc.is_written; });
+    writes_image_memory =
         std::ranges::any_of(written.image_descriptors, [](const auto& desc) { return desc.is_written; }) ||
         std::ranges::any_of(written.image_buffer_descriptors, [](const auto& desc) { return desc.is_written; });
+    writes_device_memory = writes_global_memory || writes_image_memory;
+    requires_coherent_global_memory = program.info.requires_coherent_global_memory;
     requires_coherent_image_memory = program.info.requires_coherent_image_memory;
     const bool is_unified{profile.unified_descriptor_binding};
     u32& uniform_binding{is_unified ? bindings.unified : bindings.uniform_buffer};

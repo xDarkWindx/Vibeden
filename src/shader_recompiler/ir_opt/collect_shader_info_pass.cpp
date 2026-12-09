@@ -435,8 +435,10 @@ void VisitUsages(Info& info, IR::Inst& inst) {
         info.uses_int64 = true;
         info.uses_global_memory = true;
         if (const IR::Opcode op{inst.GetOpcode()};
-            (op >= IR::Opcode::GlobalAtomicIAdd32 && op <= IR::Opcode::GlobalAtomicExchange32) ||
-            op == IR::Opcode::GlobalAtomicAddF32) {
+            op >= IR::Opcode::LoadGlobalU8 && op <= IR::Opcode::LoadGlobal128) {
+            info.requires_coherent_global_memory |= inst.Flags<bool>();
+        } else if ((op >= IR::Opcode::GlobalAtomicIAdd32 && op <= IR::Opcode::GlobalAtomicExchange32) ||
+                   op == IR::Opcode::GlobalAtomicAddF32) {
             info.uses_global_atomics = true;
         }
         info.used_constant_buffer_types |= IR::Type::U32 | IR::Type::U32x2;
@@ -632,17 +634,26 @@ void VisitUsages(Info& info, IR::Inst& inst) {
         break;
     case IR::Opcode::LoadStorageU8:
     case IR::Opcode::LoadStorageS8:
+        info.requires_coherent_global_memory |= inst.Flags<bool>();
+        info.used_storage_buffer_types |= IR::Type::U8;
+        break;
     case IR::Opcode::WriteStorageU8:
     case IR::Opcode::WriteStorageS8:
         info.used_storage_buffer_types |= IR::Type::U8;
         break;
     case IR::Opcode::LoadStorageU16:
     case IR::Opcode::LoadStorageS16:
+        info.requires_coherent_global_memory |= inst.Flags<bool>();
+        info.used_storage_buffer_types |= IR::Type::U16;
+        break;
     case IR::Opcode::WriteStorageU16:
     case IR::Opcode::WriteStorageS16:
         info.used_storage_buffer_types |= IR::Type::U16;
         break;
     case IR::Opcode::LoadStorage32:
+        info.requires_coherent_global_memory |= inst.Flags<bool>();
+        info.used_storage_buffer_types |= IR::Type::U32;
+        break;
     case IR::Opcode::WriteStorage32:
     case IR::Opcode::StorageAtomicIAdd32:
     case IR::Opcode::StorageAtomicUMin32:
@@ -654,6 +665,9 @@ void VisitUsages(Info& info, IR::Inst& inst) {
         info.used_storage_buffer_types |= IR::Type::U32;
         break;
     case IR::Opcode::LoadStorage64:
+        info.requires_coherent_global_memory |= inst.Flags<bool>();
+        info.used_storage_buffer_types |= IR::Type::U32x2;
+        break;
     case IR::Opcode::WriteStorage64:
     case IR::Opcode::StorageAtomicIAdd32x2:
     case IR::Opcode::StorageAtomicSMin32x2:
@@ -667,6 +681,9 @@ void VisitUsages(Info& info, IR::Inst& inst) {
         info.used_storage_buffer_types |= IR::Type::U32x2;
         break;
     case IR::Opcode::LoadStorage128:
+        info.requires_coherent_global_memory |= inst.Flags<bool>();
+        info.used_storage_buffer_types |= IR::Type::U32x4;
+        break;
     case IR::Opcode::WriteStorage128:
         info.used_storage_buffer_types |= IR::Type::U32x4;
         break;
