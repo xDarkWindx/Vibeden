@@ -320,6 +320,11 @@ struct UserConfig {
     /// When true, surround inline rdtsc with lfence (guest_counter_read=fenced).
     bool inline_cntpct_fenced = false;
 
+    /// Whether the periodic counter lines of the x86-64 backend (FRITCHII_JIT_INDIRECT_CACHE's and
+    /// FRITCHII_JIT_SHARED's, every 10 s) are logged. The emulator sets it when its statistics are on
+    /// (EDEN_BACK_THREAD_STATS), so a default log carries no line on a timer; the counters count either way.
+    bool periodic_counter_logs = false;
+
     /// This allows accurately emulating protection fault handlers. If true, we check
     /// for exit after every data memory access by the emulated program.
     bool check_halt_on_memory_access = false;

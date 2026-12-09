@@ -315,6 +315,8 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
 
     // Multi-process state
     config.processor_id = std::uint8_t(m_core_index);
+    // The JIT's periodic counter lines follow the emulator's statistics (no line on a timer in a default log).
+    config.periodic_counter_logs = VideoCommon::BackStats::Enabled();
     config.global_monitor = &m_exclusive_monitor.monitor;
     config.image_base = m_cb->m_process ? GetInteger(m_cb->m_process->GetEntryPoint()) : 0ULL;
 

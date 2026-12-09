@@ -573,7 +573,9 @@ public:
         PerformRequestedCacheInvalidation(hr);
         is_executing = false;
         // Fritchii: FRITCHII_JIT_INDIRECT_CACHE's counters, written by this thread's code.
-        if (emitter.indirect_cache_mode != 0 && (++runs_since_counter_look & 0x3ff) == 0) [[unlikely]] {
+        // Only with conf.periodic_counter_logs: the line is a rate report with no anomaly in it.
+        if (emitter.indirect_cache_mode != 0 && conf.periodic_counter_logs &&
+            (++runs_since_counter_look & 0x3ff) == 0) [[unlikely]] {
             if (shared != nullptr) {
                 emitter.LogIndirectCounters(indirect_counters, indirect_log, conf.processor_id);
             } else {
@@ -604,7 +606,10 @@ public:
                 emitter.LogPinStats(jit_state.pin_stats);
             }
         }
-        if (shared != nullptr && (++runs_since_shared_look & 0x3ff) == 0) [[unlikely]] {
+        // With conf.periodic_counter_logs or FRITCHII_JIT_SHARED=2 (a check the user asked for). Its must-be-0
+        // counts log where they happen (patch shape errors, verify mismatches), so the default log loses no anomaly.
+        if (shared != nullptr && (conf.periodic_counter_logs || shared_verify) &&
+            (++runs_since_shared_look & 0x3ff) == 0) [[unlikely]] {
             LogSharedCode();
         }
         return hr;
