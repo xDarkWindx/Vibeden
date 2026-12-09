@@ -565,6 +565,18 @@ json InputSequence(ToolState& state, const json& params, const ClientGone& clien
     return RunInput(state, steps, params, client_gone);
 }
 
+json DumpShaders(ToolState&, const json& params) {
+    if (params.contains("enabled")) {
+        if (!params.at("enabled").is_boolean()) {
+            throw std::runtime_error{"enabled must be a boolean"};
+        }
+        const bool enabled = params.at("enabled").get<bool>();
+        Settings::values.dump_guest_shaders.SetValue(enabled);
+        LOG_INFO(Debug, "Debug server dump_shaders: dump_guest_shaders={}", enabled);
+    }
+    return {{"enabled", Settings::values.dump_guest_shaders.GetValue()}};
+}
+
 json Quit(ToolState& state, const json&) {
     if (state.stopping.load(std::memory_order_relaxed)) {
         throw std::runtime_error{"the game is already shutting down"};
@@ -587,6 +599,7 @@ Handlers MakeHandlers(const std::shared_ptr<ToolState>& state) {
         {"screenshot", handler(Screenshot)},
         {"log_tail", handler(LogTail)},
         {"log_filter", handler(LogFilter)},
+        {"dump_shaders", handler(DumpShaders)},
         {"speed_limit", handler(SpeedLimit)},
         {"read_memory", handler(ReadMemory)},
         {"search_memory", handler(SearchMemory)},
@@ -812,6 +825,11 @@ Service::Service(System& system, std::string title, u64 program_id, const Endpoi
     : state{std::make_shared<ToolState>(system, std::move(title), program_id,
                                         std::move(dump_directory))} {
     Common::Log::SetRingCapacity(RING_LINES);
+    if (const char* const dump_env = std::getenv("EDEN_DUMP_GUEST_SHADERS");
+        dump_env != nullptr && dump_env[0] == '1' && dump_env[1] == '\0') {
+        Settings::values.dump_guest_shaders.SetValue(true);
+        LOG_INFO(Debug, "EDEN_DUMP_GUEST_SHADERS=1: dump_guest_shaders enabled for this session");
+    }
     server = std::make_unique<Server>(endpoint, MakeHandlers(state));
     LOG_INFO(Debug, "Debug server listening on {}:{}, dump dir {}", endpoint.host, server->Port(),
              state->dump_directory.generic_string());
