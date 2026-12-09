@@ -1049,8 +1049,21 @@ class LogVolume(unittest.TestCase):
 
     def test_a_clean_session_says_so(self):
         text = self.volume(self.session())
-        self.assertIn('statistics off and no site keeps printing through the session', text)
+        self.assertIn('statistics off and no other site keeps printing through the session', text)
         self.assertNotIn('WARNING', text)
+
+    def test_a_line_the_user_turned_on_is_said_and_not_warned_of(self):
+        overlay = [site_line(20.0 + 10 * index, 'updateStats', source='yuzu\\render\\performance_overlay.cpp')
+                   for index in range(29)]
+        text = self.volume(self.session(overlay))
+        self.assertIn('periodic by choice: performance_overlay.cpp updateStats 29 (the performance overlay is on); '
+                      'statistics off and no other site keeps printing', text)
+        self.assertNotIn('WARNING', text)
+        periodic = [site_line(21.0 + 10 * index, 'LogPool') for index in range(29)]
+        text = self.volume(self.session(overlay + periodic))
+        self.assertIn('periodic by choice: performance_overlay.cpp updateStats 29', text)
+        self.assertIn('WARNING: 1 site(s) keep printing with the statistics off, 29 lines (21%): some_cache.h LogPool 29 (',
+                      text)
 
     def test_statistics_on_or_a_short_session_is_not_judged(self):
         periodic = [site_line(20.0 + 10 * index, 'LogPool') for index in range(29)]

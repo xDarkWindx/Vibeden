@@ -78,7 +78,8 @@ log does not grow with the time played (the user's rule, 2026-12-09), so with th
 their line counts and their share of the log: a site with lines in 3 or more distinct seconds of the second half of
 the session. A line under `Common::LogBudget` doubles its gap and lands there once or twice; the bursts of the start
 (the options, one line per shader) are not in that half, and the block of the end is a single second. Not judged: a
-log with the statistics on (the report is periodic by design) and a session under 60 s. A named site is a periodic
+log with the statistics on (the report is periodic by design) and a session under 60 s. A line the user turned on
+by a setting (`VOLUME_CHOSEN`: the performance overlay's thread budget every 10 s) is said and not warned of. A named site is a periodic
 counter that belongs behind the statistics (`BackStats::Enabled()`), or a repeating event that belongs under a log
 budget. Measured on the logs that started this (2026-12-09): a 22.5 min default run of Bananza at `01f4803`, 9 sites,
 2,191 of 3,251 lines (67%).

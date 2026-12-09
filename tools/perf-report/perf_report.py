@@ -252,6 +252,8 @@ BOOT_LINE = 'Booting game: '
 VOLUME_MIN_SECONDS = 60.0  # a shorter session has no second half worth judging
 VOLUME_LATE_SECONDS = 3    # distinct seconds of the second half with a line of the site
 VOLUME_NAMED = 8
+# Periodic by a setting the user turned on, not by default: said, not warned of.
+VOLUME_CHOSEN = {'performance_overlay.cpp updateStats': 'the performance overlay is on'}
 
 
 def volume_lines(lines):
@@ -283,8 +285,12 @@ def volume_lines(lines):
             late.setdefault(site, set()).add(int(t))
     repeating = sorted((site for site, moments in late.items() if len(moments) >= VOLUME_LATE_SECONDS),
                        key=lambda site: (-counts[site], site))
+    chosen = [site for site in repeating if site in VOLUME_CHOSEN]
+    repeating = [site for site in repeating if site not in VOLUME_CHOSEN]
+    if chosen:
+        head += '; periodic by choice: ' + ', '.join(f'{site} {counts[site]} ({VOLUME_CHOSEN[site]})' for site in chosen)
     if not repeating:
-        return [head + '; statistics off and no site keeps printing through the session']
+        return [head + '; statistics off and no other site keeps printing through the session']
     total = sum(counts[site] for site in repeating)
     named = ', '.join(f'{site} {counts[site]}' for site in repeating[:VOLUME_NAMED])
     more = f' and {len(repeating) - VOLUME_NAMED} more' if len(repeating) > VOLUME_NAMED else ''
