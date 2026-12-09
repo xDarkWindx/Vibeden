@@ -598,7 +598,9 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
     }
 
     const std::scoped_lock lock{mutex};
-    if (!m_extended_abi || !vm.initialised || entries.empty() || entries.size() > 256) {
+    if (!m_extended_abi || !vm.initialised || entries.empty() || entries.size() > 65536) {
+        LOG_WARNING(Service_NVDRV, "NativeRemap rejected header: extended={} init={} count={}",
+                    m_extended_abi, vm.initialised, entries.size());
         return NvResult::BadParameter;
     }
     std::vector<NativeSparseRange> ranges;
@@ -616,14 +618,26 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
                   u32{entry.flags}, u16{entry.kind}, u16{entry.fallback_kind}, u32{entry.handle},
                   u64{entry.source_pages}, u64{entry.destination_pages}, u64{entry.pages});
         const auto range = DecodeNativeSparseRemap(entry);
-        if (!range) return NvResult::BadParameter;
+        if (!range) {
+            LOG_WARNING(Service_NVDRV, "NativeRemap decode failed: flags={:#x} reserved={:#x} handle={} src={:#x} dst={:#x} pages={:#x}",
+                        u32{entry.flags}, u32{entry.reserved}, u32{entry.handle},
+                        u64{entry.source_pages}, u64{entry.destination_pages}, u64{entry.pages});
+            return NvResult::BadParameter;
+        }
         auto allocation = allocation_map.upper_bound(range->address);
-        if (allocation == allocation_map.begin()) return NvResult::BadParameter;
+        if (allocation == allocation_map.begin()) {
+            LOG_WARNING(Service_NVDRV, "NativeRemap no reservation for addr={:#x} size={:#x}",
+                        range->address, range->size);
+            return NvResult::BadParameter;
+        }
         --allocation;
         const auto& reservation = allocation->second;
         if (!reservation.sparse || reservation.big_pages || range->address < allocation->first ||
             range->address - allocation->first > reservation.size ||
             range->size > reservation.size - (range->address - allocation->first)) {
+            LOG_WARNING(Service_NVDRV, "NativeRemap reservation mismatch: addr={:#x}+{:#x} res={:#x}+{:#x} sparse={} big={}",
+                        range->address, range->size, allocation->first, reservation.size,
+                        reservation.sparse, reservation.big_pages);
             return NvResult::BadParameter;
         }
         NativeMemoryKind kind{};
@@ -636,13 +650,23 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
             if (!handle || !handle->allocated || !session || session->process != m_owner_process ||
                 range->source_offset > handle->orig_size ||
                 range->size > handle->orig_size - range->source_offset) {
+                LOG_WARNING(Service_NVDRV, "NativeRemap handle check failed: handle={} allocated={} src_off={:#x} size={:#x} orig={:#x}",
+                            range->handle, handle ? handle->allocated : false,
+                            range->source_offset, range->size, handle ? handle->orig_size : 0);
                 return NvResult::BadParameter;
             }
             const u16 requested = entry.kind == 0xffff ? u16{entry.fallback_kind} : u16{entry.kind};
             const u16 fallback = entry.fallback_kind == 0xffff ? requested : u16{entry.fallback_kind};
-            if (requested > 255 || fallback > 255) return NvResult::NotImplemented;
+            if (requested > 255 || fallback > 255) {
+                LOG_WARNING(Service_NVDRV, "NativeRemap unsupported wide kind: req={:#x} fb={:#x}", requested, fallback);
+                return NvResult::NotImplemented;
+            }
             const auto selected = SelectNativeMemoryKind(static_cast<u8>(requested), static_cast<u8>(fallback));
-            if (!selected) return NvResult::NotImplemented;
+            if (!selected) {
+                LOG_WARNING(Service_NVDRV, "NativeRemap unsupported kind: req={:#x} fb={:#x} addr={:#x}+{:#x}",
+                            requested, fallback, range->address, range->size);
+                return NvResult::NotImplemented;
+            }
             kind = *selected;
         } else if (deferring) {
             released.Add(range->address, range->size);

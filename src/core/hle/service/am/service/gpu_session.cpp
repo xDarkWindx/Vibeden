@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <mutex>
@@ -149,9 +150,15 @@ private:
             m_devices->events[packet[17]]) {
             result = MapMemory(packet, selected_kind);
             m_devices->events[packet[17]]->Signal(kernel);
-            LOG_DEBUG(Service_AM, "GPU map4K as={}, memory={}, VA={:#x}..{:#x}, permission={}, cache={}, kinds={:#x}/{:#x}, mode={}, sync={}, notification={}, selected={:#x}, result={:#x}",
-                      packet[2], packet[7], ReadPair(packet, 3), ReadPair(packet, 5), packet[10],
-                      packet[11], packet[12], packet[13], packet[14], packet[16], packet[17], selected_kind, result.raw);
+            if (result.IsError()) {
+                LOG_WARNING(Service_AM, "GPU map4K FAILED as={}, memory={}, VA={:#x}..{:#x}, permission={}, cache={}, kinds={:#x}/{:#x}, mode={}, sync={}, notification={}, selected={:#x}, result={:#x}",
+                            packet[2], packet[7], ReadPair(packet, 3), ReadPair(packet, 5), packet[10],
+                            packet[11], packet[12], packet[13], packet[14], packet[16], packet[17], selected_kind, result.raw);
+            } else {
+                LOG_DEBUG(Service_AM, "GPU map4K as={}, memory={}, VA={:#x}..{:#x}, permission={}, cache={}, kinds={:#x}/{:#x}, mode={}, sync={}, notification={}, selected={:#x}, result={:#x}",
+                          packet[2], packet[7], ReadPair(packet, 3), ReadPair(packet, 5), packet[10],
+                          packet[11], packet[12], packet[13], packet[14], packet[16], packet[17], selected_kind, result.raw);
+            }
         }
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(result.raw);
@@ -184,8 +191,13 @@ private:
             }
             m_devices->events[packet[10]]->Signal(kernel);
         }
-        LOG_DEBUG(Service_AM, "GPU modify4K as={}, VA={:#x}..{:#x}, kinds={:#x}/{:#x}, sync={}, notification={}, selected={}, result={:#x}",
-                  packet[2], begin, end, requested, fallback, packet[9], packet[10], selected, result.raw);
+        if (result.IsError()) {
+            LOG_WARNING(Service_AM, "GPU modify4K FAILED as={}, VA={:#x}..{:#x}, kinds={:#x}/{:#x}, sync={}, notification={}, selected={}, result={:#x}",
+                        packet[2], begin, end, requested, fallback, packet[9], packet[10], selected, result.raw);
+        } else {
+            LOG_DEBUG(Service_AM, "GPU modify4K as={}, VA={:#x}..{:#x}, kinds={:#x}/{:#x}, sync={}, notification={}, selected={}, result={:#x}",
+                      packet[2], begin, end, requested, fallback, packet[9], packet[10], selected, result.raw);
+        }
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(result.raw);
         rb.Push<u32>(selected);
@@ -213,8 +225,13 @@ private:
                 }
             }
             m_devices->events[packet[8]]->Signal(kernel);
-            LOG_DEBUG(Service_AM, "GPU unmap4K as={}, VA={:#x}..{:#x}, bytes={:#x}, result={:#x}",
-                      packet[2], begin, end, unmapped, result.raw);
+            if (result.IsError()) {
+                LOG_WARNING(Service_AM, "GPU unmap4K FAILED as={}, VA={:#x}..{:#x}, bytes={:#x}, result={:#x}",
+                            packet[2], begin, end, unmapped, result.raw);
+            } else {
+                LOG_DEBUG(Service_AM, "GPU unmap4K as={}, VA={:#x}..{:#x}, bytes={:#x}, result={:#x}",
+                          packet[2], begin, end, unmapped, result.raw);
+            }
         }
         IPC::ResponseBuilder rb{ctx, 4};
         rb.Push(result.raw);
@@ -243,8 +260,13 @@ private:
                 }
             }
             m_devices->events[packet[8]]->Signal(kernel);
-            LOG_DEBUG(Service_AM, "GPU sparse region destroy as={}, VA={:#x}..{:#x}, result={:#x}",
-                      packet[2], begin, end, result.raw);
+            if (result.IsError()) {
+                LOG_WARNING(Service_AM, "GPU sparse region destroy FAILED as={}, VA={:#x}..{:#x}, result={:#x}",
+                            packet[2], begin, end, result.raw);
+            } else {
+                LOG_DEBUG(Service_AM, "GPU sparse region destroy as={}, VA={:#x}..{:#x}, result={:#x}",
+                          packet[2], begin, end, result.raw);
+            }
         }
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(result.raw);
@@ -275,10 +297,17 @@ private:
             m_devices->events[request->notification]->Signal(kernel);
         }
         if (request) {
-            LOG_DEBUG(Service_AM, "GPU sparse region as={}, VA={:#x}..{:#x}, page_shift={}, mode={}, device={}, sync={}, notification={}, result={:#x}",
-                      request->address_space, request->begin, request->end, request->page_shift,
-                      request->allocation_mode, request->device, request->sync,
-                      request->notification, result.raw);
+            if (result.IsError()) {
+                LOG_WARNING(Service_AM, "GPU sparse region FAILED as={}, VA={:#x}..{:#x}, page_shift={}, mode={}, device={}, sync={}, notification={}, result={:#x}",
+                            request->address_space, request->begin, request->end, request->page_shift,
+                            request->allocation_mode, request->device, request->sync,
+                            request->notification, result.raw);
+            } else {
+                LOG_DEBUG(Service_AM, "GPU sparse region as={}, VA={:#x}..{:#x}, page_shift={}, mode={}, device={}, sync={}, notification={}, result={:#x}",
+                          request->address_space, request->begin, request->end, request->page_shift,
+                          request->allocation_mode, request->device, request->sync,
+                          request->notification, result.raw);
+            }
         }
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(result.raw);
@@ -288,19 +317,36 @@ private:
         const std::scoped_lock device_lock{m_devices->mutex};
         u64 processed{};
         std::vector<u8> selected;
+        const u64 word8_9 = ReadPair(packet, 8);
+        const u64 entry_size = ReadPair(packet, 11);
+        const auto input = ctx.ReadBuffer();
+        const size_t write_size = ctx.GetWriteBufferSize();
         const auto result = [&]() -> Result {
             R_UNLESS(packet[0] == 0x011000e8 && packet[1] == 7,
                      Kernel::ResultInvalidCombination);
-            const u64 count = ReadPair(packet, 8);
-            R_UNLESS(count && count <= 256 && ReadPair(packet, 11) == sizeof(GpuSparseMapRequest),
+            R_UNLESS(entry_size == sizeof(GpuSparseMapRequest),
                      Kernel::ResultInvalidSize);
             R_UNLESS((packet[13] & 0xff) <= 1, Kernel::ResultNotImplemented);
             R_UNLESS(OwnsAddressSpace(packet[10]) && packet[14] < m_devices->events.size() &&
                      m_devices->events[packet[14]], Kernel::ResultNotFound);
-            const auto input = ctx.ReadBuffer();
-            R_UNLESS(input.size() == count * sizeof(GpuSparseMapRequest) &&
-                     ctx.GetWriteBufferSize() >= count, Kernel::ResultInvalidSize);
+            R_UNLESS((input.size() % sizeof(GpuSparseMapRequest)) == 0,
+                     Kernel::ResultInvalidSize);
+            const u64 count = input.size() / sizeof(GpuSparseMapRequest);
+            R_UNLESS(count <= 65536 && (write_size == 0 || write_size >= count),
+                     Kernel::ResultInvalidSize);
+            if (count == 0) {
+                R_SUCCEED();
+            }
+            if (word8_9 != 1 && word8_9 != count) {
+                static std::atomic<u32> unexpected_log{};
+                if (unexpected_log.fetch_add(1, std::memory_order_relaxed) < 8) {
+                    LOG_WARNING(Service_AM,
+                                "GPU sparse map unexpected header word8_9={} for buffer count={} (in={}, out={})",
+                                word8_9, count, input.size(), write_size);
+                }
+            }
             std::vector<Nvidia::Devices::NativeSparseRemapEntry> entries;
+            entries.reserve(count);
             for (size_t i = 0; i < count; ++i) {
                 GpuSparseMapRequest request;
                 std::memcpy(&request, input.data() + i * sizeof(request), sizeof(request));
@@ -310,6 +356,13 @@ private:
                           request.kind, request.fallback_kind, request.comptag_mode,
                           request.reserved0, u16{request.reserved1}, u32{request.reserved2});
                 const auto entry = DecodeGpuSparseMap(request);
+                if (!entry) {
+                    LOG_WARNING(Service_AM, "GPU sparse entry decode FAILED VA={:#x}, size={:#x}, memory={}, source={:#x}, cache={}, read_only={}, kinds={:#x}/{:#x}, comptag={}, reserved={:#x}/{:#x}/{:#x}",
+                                u64{request.address}, u64{request.size}, u32{request.memory},
+                                u64{request.source_offset}, request.cache, request.read_only,
+                                request.kind, request.fallback_kind, request.comptag_mode,
+                                request.reserved0, u16{request.reserved1}, u32{request.reserved2});
+                }
                 R_UNLESS(entry, Kernel::ResultNotImplemented);
                 R_UNLESS(!entry->handle || std::find(m_memory.begin(), m_memory.end(),
                          u32{entry->handle}) != m_memory.end(), Kernel::ResultNotFound);
@@ -319,18 +372,27 @@ private:
             R_UNLESS(as, Kernel::ResultNotFound);
             R_UNLESS(as->RemapNativeSparse(entries) == Nvidia::NvResult::Success,
                      Kernel::ResultInvalidCurrentMemory);
+            selected.reserve(entries.size());
             for (const auto& entry : entries) {
                 selected.push_back(static_cast<u8>(u16{entry.fallback_kind}));
             }
             processed = count;
-            ctx.WriteBuffer(selected);
+            if (write_size >= count) {
+                ctx.WriteBuffer(selected);
+            }
             R_SUCCEED();
         }();
         if (packet[14] < m_devices->events.size() && m_devices->events[packet[14]]) {
             m_devices->events[packet[14]]->Signal(kernel);
         }
-        LOG_DEBUG(Service_AM, "GPU sparse map as={}, count={}, processed={}, result={:#x}",
-                  packet[10], ReadPair(packet, 8), processed, result.raw);
+        if (result.IsError()) {
+            LOG_WARNING(Service_AM,
+                        "GPU sparse map FAILED as={}, w8_9={}, entry_size={}, in={}, out={}, processed={}, result={:#x}",
+                        packet[10], word8_9, entry_size, input.size(), write_size, processed, result.raw);
+        } else {
+            LOG_DEBUG(Service_AM, "GPU sparse map as={}, count={}, processed={}, result={:#x}",
+                      packet[10], processed, processed, result.raw);
+        }
         IPC::ResponseBuilder rb{ctx, 4};
         rb.Push(result.raw);
         rb.Push(processed);
@@ -473,8 +535,13 @@ private:
         Result result = Kernel::ResultInvalidCombination;
         if (const auto request = DecodeGpuMemoryRegistration(std::span<const u32>{packet, 8})) {
             result = RegisterMemory(request->begin, request->end, request->flags, request->device, id);
-            LOG_DEBUG(Service_AM, "GPU memory {:#x}..{:#x}, device={}, raw_device={:#x}, flags={}, id={}, result={:#x}",
-                      request->begin, request->end, request->device, packet[7], request->flags, id, result.raw);
+            if (result.IsError()) {
+                LOG_WARNING(Service_AM, "GPU memory register FAILED {:#x}..{:#x}, device={}, raw_device={:#x}, flags={}, id={}, result={:#x}",
+                            request->begin, request->end, request->device, packet[7], request->flags, id, result.raw);
+            } else {
+                LOG_DEBUG(Service_AM, "GPU memory {:#x}..{:#x}, device={}, raw_device={:#x}, flags={}, id={}, result={:#x}",
+                          request->begin, request->end, request->device, packet[7], request->flags, id, result.raw);
+            }
         }
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(result.raw);
