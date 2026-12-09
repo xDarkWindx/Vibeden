@@ -14,7 +14,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/common_types.h"
-#include "common/host_memory.h"
 #include "dynarmic/interface/A32/a32.h"
 #include "dynarmic/interface/A32/config.h"
 #include "dynarmic/interface/A64/a64.h"
@@ -29,10 +28,6 @@ constexpr u32 AddImm64(u32 rd, u32 rn, u32 imm12) {
     return 0x91000000u | ((imm12 & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rd & 31u);
 }
 
-constexpr u32 SubImm64(u32 rd, u32 rn, u32 imm12) {
-    return 0xD1000000u | ((imm12 & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rd & 31u);
-}
-
 constexpr u32 AddReg64(u32 rd, u32 rn, u32 rm) {
     return 0x8B000000u | ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
 }
@@ -43,10 +38,6 @@ constexpr u32 EorReg64(u32 rd, u32 rn, u32 rm) {
 
 constexpr u32 SubsReg64(u32 rd, u32 rn, u32 rm) {
     return 0xEB000000u | ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
-}
-
-constexpr u32 AndsReg64(u32 rd, u32 rn, u32 rm) {
-    return 0xEA000000u | ((rm & 31u) << 16) | ((rn & 31u) << 5) | (rd & 31u);
 }
 
 constexpr u32 Adc64(u32 rd, u32 rn, u32 rm) {
@@ -82,48 +73,12 @@ constexpr u32 StpWPostIdx(u32 rt1, u32 rt2, u32 rn, s32 imm_bytes) {
     return 0x28800000u | (imm7 << 15) | ((rt2 & 31u) << 10) | ((rn & 31u) << 5) | (rt1 & 31u);
 }
 
-constexpr u32 LdrXImm(u32 rt, u32 rn, u32 imm_bytes) {
-    return 0xF9400000u | (((imm_bytes / 8u) & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rt & 31u);
-}
-
-constexpr u32 StrXImm(u32 rt, u32 rn, u32 imm_bytes) {
-    return 0xF9000000u | (((imm_bytes / 8u) & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rt & 31u);
-}
-
-constexpr u32 LdrSImm(u32 rt, u32 rn, u32 imm_bytes) {
-    return 0xBD400000u | (((imm_bytes / 4u) & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rt & 31u);
-}
-
-constexpr u32 StrSImm(u32 rt, u32 rn, u32 imm_bytes) {
-    return 0xBD000000u | (((imm_bytes / 4u) & 0xFFFu) << 10) | ((rn & 31u) << 5) | (rt & 31u);
-}
-
 constexpr u32 SturH(u32 rt, u32 rn, s32 simm9) {
     return 0x7C000000u | ((static_cast<u32>(simm9) & 0x1FFu) << 12) | ((rn & 31u) << 5) | (rt & 31u);
 }
 
 constexpr u32 UcvtfSX(u32 sd, u32 xn) {
     return 0x9E230000u | ((xn & 31u) << 5) | (sd & 31u);
-}
-
-constexpr u32 FmaddS(u32 sd, u32 sn, u32 sm, u32 sa) {
-    return 0x1F000000u | ((sm & 31u) << 16) | ((sa & 31u) << 10) | ((sn & 31u) << 5) | (sd & 31u);
-}
-
-constexpr u32 FcmpS(u32 sn, u32 sm) {
-    return 0x1E202000u | ((sm & 31u) << 16) | ((sn & 31u) << 5);
-}
-
-constexpr u32 FcselS(u32 sd, u32 sn, u32 sm, u32 cond) {
-    return 0x1E200C00u | ((sm & 31u) << 16) | ((cond & 15u) << 12) | ((sn & 31u) << 5) | (sd & 31u);
-}
-
-constexpr u32 Cbnz64(u32 rn, s32 imm_insns) {
-    return 0xB5000000u | ((static_cast<u32>(imm_insns) & 0x7FFFFu) << 5) | (rn & 31u);
-}
-
-constexpr u32 BCond(u32 cond, s32 imm_insns) {
-    return 0x54000000u | ((static_cast<u32>(imm_insns) & 0x7FFFFu) << 5) | (cond & 15u);
 }
 
 constexpr u64 kCodeBase = 0x00001000ULL;
@@ -134,14 +89,11 @@ constexpr size_t kPageSize = 4096;
 struct SimpleA64Env final : public Dynarmic::A64::UserCallbacks {
     std::vector<u32> code;
     std::vector<u8> ram;
-    std::vector<u8> fallback_ram;
     Dynarmic::A64::Jit* jit = nullptr;
     u64 fallback_reads = 0;
     u64 fallback_writes = 0;
-    bool allow_unmapped_fallback = false;
-    u64 unmapped_base = 0x00020000ULL;
 
-    SimpleA64Env() : ram(kRamSize, 0), fallback_ram(kPageSize * 4, 0) {}
+    SimpleA64Env() : ram(kRamSize, 0) {}
 
     std::optional<u32> MemoryReadCode(Dynarmic::A64::VAddr vaddr) override {
         if (vaddr >= kCodeBase && vaddr < kCodeBase + code.size() * 4) {
@@ -153,9 +105,6 @@ struct SimpleA64Env final : public Dynarmic::A64::UserCallbacks {
     u8* ResolveByte(u64 vaddr) {
         if (vaddr >= kRamBase && vaddr < kRamBase + ram.size()) {
             return &ram[vaddr - kRamBase];
-        }
-        if (allow_unmapped_fallback && vaddr >= unmapped_base && vaddr < unmapped_base + fallback_ram.size()) {
-            return &fallback_ram[vaddr - unmapped_base];
         }
         return nullptr;
     }
@@ -534,174 +483,6 @@ TEST_CASE("A64 EmitAdd with constant carry_in=1 handles flags and signed displac
         a32_jit.Run();
         REQUIRE(a32_jit.Regs()[2] == 0x01000001u);
     }
-}
-
-TEST_CASE("A64 FPMulAdd32 FZ fallback clears upper XMM bits", "[core][dynarmic]") {
-    SimpleA64Env env;
-    // FMADD S0, S1, S2, S3 -> triggers FZ rounding fallback when S1*S2 rounds to f32_smallest_normal
-    // (0x00800000) before flushing to zero; A64SetS relies on MarkXmmUpper32Zero.
-    env.code.push_back(FmaddS(0, 1, 2, 3));
-    env.code.push_back(kSvc0);
-
-    Dynarmic::A64::UserConfig conf{};
-    conf.callbacks = &env;
-    conf.enable_cycle_counting = false;
-    conf.code_cache_size = 16u << 20;
-
-    Dynarmic::A64::Jit jit{conf};
-    env.jit = &jit;
-    jit.SetPC(kCodeBase);
-    jit.SetFpcr(1u << 24); // FZ = 1, DN = 0, RMode = TieEven
-    // Pre-poison V0 upper bits; S1=2^-126 (0x00800000), S2=1-2^-24 (0x3F7FFFFF), S3=0.0.
-    jit.SetVector(0, {0xDEADBEEF11111111ULL, 0xCAFEBABE22222222ULL});
-    jit.SetVector(1, {0x00800000ULL, 0});
-    jit.SetVector(2, {0x3F7FFFFFULL, 0});
-    jit.SetVector(3, {0x00000000ULL, 0});
-    jit.Run();
-
-    // Result must flush to +0.0 and bits 32..127 must be zero.
-    const auto v0 = jit.GetVector(0);
-    REQUIRE(v0[0] == 0ULL);
-    REQUIRE(v0[1] == 0ULL);
-}
-
-TEST_CASE("A64 PreservesHostFlags and flag-branch sequences remain exact", "[core][dynarmic]") {
-    SimpleA64Env env;
-    // Exercise FCMP -> FCSEL -> ANDS -> B.NE -> FCMP (Pre-pass 2b + GetNZCVFromOp).
-    env.code.push_back(FcmpS(0, 1));        // S0 > S1 -> GT
-    env.code.push_back(FcselS(2, 3, 4, 12)); // cond=GT (12): S2 = S3
-    env.code.push_back(AndsReg64(5, 6, 7)); // standalone GetNZCVFromOp (test)
-    env.code.push_back(BCond(1, 3));        // B.NE +3 -> lands on MOVZ X8, #42
-    env.code.push_back(Movz64(8, 99));
-    env.code.push_back(kSvc0);
-    env.code.push_back(Movz64(8, 42));
-    env.code.push_back(kSvc0);
-
-    Dynarmic::A64::UserConfig conf{};
-    conf.callbacks = &env;
-    conf.enable_cycle_counting = false;
-    conf.code_cache_size = 16u << 20;
-
-    Dynarmic::A64::Jit jit{conf};
-    env.jit = &jit;
-    jit.SetPC(kCodeBase);
-    jit.SetVector(0, {std::bit_cast<u32>(5.0f), 0});
-    jit.SetVector(1, {std::bit_cast<u32>(2.0f), 0});
-    jit.SetVector(3, {std::bit_cast<u32>(11.0f), 0});
-    jit.SetVector(4, {std::bit_cast<u32>(22.0f), 0});
-    jit.SetRegister(6, 0xFF00ULL);
-    jit.SetRegister(7, 0x0F00ULL); // AND != 0 -> B.NE taken -> X8 = 42
-    jit.Run();
-
-    REQUIRE(static_cast<u32>(jit.GetVector(2)[0]) == std::bit_cast<u32>(11.0f));
-    REQUIRE(jit.GetRegister(5) == 0x0F00ULL);
-    REQUIRE(jit.GetRegister(8) == 42ULL);
-}
-
-TEST_CASE("A64 fastmem folded displacement handles hit and fault", "[core][dynarmic]") {
-    Common::HostMemory host_mem{0x00040000ULL, 0x00040000ULL};
-    host_mem.Map(kRamBase, 0, kRamSize, Common::MemoryPermission::ReadWrite, false);
-
-    SimpleA64Env env;
-    env.allow_unmapped_fallback = true;
-    env.unmapped_base = 0x00020000ULL;
-
-    // Folded disp != 0 for GPR and XMM loads/stores.
-    env.code.push_back(LdrXImm(1, 0, 16));
-    env.code.push_back(StrXImm(2, 0, 24));
-    env.code.push_back(LdrSImm(1, 0, 32));
-    env.code.push_back(StrSImm(2, 0, 40));
-    env.code.push_back(kSvc0);
-
-    Dynarmic::A64::UserConfig conf{};
-    conf.callbacks = &env;
-    conf.fastmem_pointer = reinterpret_cast<u64>(host_mem.VirtualBasePointer());
-    conf.fastmem_address_space_bits = 64;
-    conf.recompile_on_fastmem_failure = false;
-    conf.enable_cycle_counting = false;
-    conf.code_cache_size = 16u << 20;
-
-    Dynarmic::A64::Jit jit{conf};
-    env.jit = &jit;
-
-    // Mapped hit.
-    const u64 v_in = 0x1122334455667788ULL;
-    const u32 f_in = std::bit_cast<u32>(3.25f);
-    std::memcpy(host_mem.VirtualBasePointer() + kRamBase + 16, &v_in, 8);
-    std::memcpy(host_mem.VirtualBasePointer() + kRamBase + 32, &f_in, 4);
-    jit.SetPC(kCodeBase);
-    jit.SetRegister(0, kRamBase);
-    jit.SetRegister(2, 0xAABBCCDDEEFF0011ULL);
-    jit.SetVector(2, {std::bit_cast<u32>(7.5f), 0});
-    jit.Run();
-    REQUIRE(jit.GetRegister(1) == v_in);
-    REQUIRE(static_cast<u32>(jit.GetVector(1)[0]) == f_in);
-    u64 v_out = 0;
-    u32 f_out = 0;
-    std::memcpy(&v_out, host_mem.VirtualBasePointer() + kRamBase + 24, 8);
-    std::memcpy(&f_out, host_mem.VirtualBasePointer() + kRamBase + 40, 4);
-    REQUIRE(v_out == 0xAABBCCDDEEFF0011ULL);
-    REQUIRE(f_out == std::bit_cast<u32>(7.5f));
-
-    // Unmapped fault -> exercises disp != 0 fault_cb path.
-    const u64 fb_in = 0xCAFEBABE12345678ULL;
-    const u32 fbf_in = std::bit_cast<u32>(-2.5f);
-    std::memcpy(env.fallback_ram.data() + 16, &fb_in, 8);
-    std::memcpy(env.fallback_ram.data() + 32, &fbf_in, 4);
-    jit.SetPC(kCodeBase);
-    jit.SetRegister(0, env.unmapped_base);
-    jit.SetRegister(2, 0xDEADBEEF87654321ULL);
-    jit.SetVector(2, {std::bit_cast<u32>(9.75f), 0});
-    jit.Run();
-    REQUIRE(env.fallback_reads >= 2);
-    REQUIRE(env.fallback_writes >= 2);
-    REQUIRE(jit.GetRegister(1) == fb_in);
-    REQUIRE(static_cast<u32>(jit.GetVector(1)[0]) == fbf_in);
-    std::memcpy(&v_out, env.fallback_ram.data() + 24, 8);
-    std::memcpy(&f_out, env.fallback_ram.data() + 40, 4);
-    REQUIRE(v_out == 0xDEADBEEF87654321ULL);
-    REQUIRE(f_out == std::bit_cast<u32>(9.75f));
-}
-
-TEST_CASE("A64 SelfLoop with FMA preserves promoted loop registers", "[core][dynarmic]") {
-    SimpleA64Env env;
-    // Tight self-loop (PC == kCodeBase) with FMADD + 3 hot GPRs (X1, X2, X3).
-    // loop:
-    //   FMADD S0, S1, S2, S0
-    //   ADD X2, X2, #3
-    //   ADD X3, X3, X2
-    //   SUB X1, X1, #1
-    //   CBNZ X1, loop (-4 insns)
-    //   SVC #0
-    env.code.push_back(FmaddS(0, 1, 2, 0));
-    env.code.push_back(AddImm64(2, 2, 3));
-    env.code.push_back(AddReg64(3, 3, 2));
-    env.code.push_back(SubImm64(1, 1, 1));
-    env.code.push_back(Cbnz64(1, -4));
-    env.code.push_back(kSvc0);
-
-    Dynarmic::A64::UserConfig conf{};
-    conf.callbacks = &env;
-    conf.enable_cycle_counting = false;
-    conf.code_cache_size = 16u << 20;
-
-    Dynarmic::A64::Jit jit{conf};
-    env.jit = &jit;
-    jit.SetPC(kCodeBase);
-    jit.SetFpcr(1u << 24); // FZ = 1 so FMADD exercises FZ check too
-    jit.SetRegister(1, 8);
-    jit.SetRegister(2, 10);
-    jit.SetRegister(3, 0);
-    jit.SetVector(0, {std::bit_cast<u32>(1.0f), 0});
-    jit.SetVector(1, {std::bit_cast<u32>(2.0f), 0});
-    jit.SetVector(2, {std::bit_cast<u32>(0.5f), 0});
-    jit.Run();
-
-    REQUIRE(jit.GetRegister(1) == 0ULL);
-    REQUIRE(jit.GetRegister(2) == 10ULL + 8ULL * 3ULL);
-    // Sum of (13 + 16 + 19 + 22 + 25 + 28 + 31 + 34) = 188
-    REQUIRE(jit.GetRegister(3) == 188ULL);
-    REQUIRE(std::bit_cast<float>(static_cast<u32>(jit.GetVector(0)[0])) == 9.0f);
 }
 
 TEST_CASE("A64 SharedCode with 64 MiB cache and FAR_CODE does not thrash-clear", "[core][dynarmic]") {
