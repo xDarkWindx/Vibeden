@@ -7,7 +7,8 @@ morto nem caixa de correio: o que não é histórico não entra.
 ## Regra (usuário, 2026-12-09)
 
 - **Logs de trabalho** (braços de A/B, bisect, defeito em investigação) ficam no branch `logs` e na pasta local
-  `logs\archived`: no máximo **8 por jogo**, sem repetição do mesmo build e braço. Quem aplica é o
+  `logs\archived`: no máximo **8 por jogo**, sem repetição do mesmo build e braço; a sessão recente fica inteira
+  (24 h no branch, 3 dias na pasta local) para não cortar um debug. Quem aplica é o
   `tools/logs-prune/logs_prune.py`, chamado pelo `vibeden.ps1 logs -Push`/`-Pack` (`docs/tools.md`).
 - **Fora dessa conta fica só o histórico**: a linha de base medida (sem variável além do nível de estatísticas e do
   servidor de depuração, com CSV de quadros) que o `logs_prune.py` mantém por dia e máquina no branch `logs`, e o que

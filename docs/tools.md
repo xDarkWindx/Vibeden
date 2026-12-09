@@ -112,9 +112,11 @@ Se o ambiente real (Windows/MSVC/jogo) estiver disponível, prefira validação 
   - `python3 -I tools/code-index/code_index.py --check` (`--skeleton` imprime linhas faltantes)
   - `python3 -I tools/logs-index/logs_index.py --check` (regenera `docs/logs/INDEX.md`)
   - `python3 -I tools/logs-prune/logs_prune.py folder <pasta> --dry-run` / `branch --repo . --rev origin/logs
-    --dry-run` (o que a regra de retenção tiraria: por jogo, 8 partidas de trabalho sem repetição de build e braço,
-    a rodada do dia mais novo inteira e o histórico de desempenho fora da conta; regra no docstring. Sem
-    `--dry-run`, `folder` apaga e `branch` devolve um commit sem mover ref — quem chama é o `vibeden.ps1`)
+    --dry-run` (o que a regra de retenção tiraria: nada dos `--keep-days` dias antes da partida mais nova — 1 no
+    branch, `LogsKeepDays` = 3 na pasta local, repetição e partida que não abriu jogo incluídas —, depois por jogo
+    8 de trabalho sem repetição de build e braço, e o histórico de desempenho fora da conta; regra no docstring. Só
+    olha `logs\archived`, nunca `logs\` nem subpastas. Sem `--dry-run`, `folder` apaga e `branch` devolve um commit
+    sem mover ref — quem chama é o `vibeden.ps1`)
   - `python3 -I tools/stats-sites/stats_sites.py --check` (ao tocar sondas de `BackStats`)
   - `python3 -I tools/host-profile/host_profile.py check` (fatos Vulkan em `docs/reference/host-*/`)
   - `python3 -I tools/dumps/shader_zip.py` / `pipeline_cache.py` (corpus em `docs/dumps/`)
