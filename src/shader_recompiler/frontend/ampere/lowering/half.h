@@ -142,16 +142,17 @@ inline Outcome LowerHalfSetPredicateRegister(Context& ctx) {
 
 /// 0x434: HSETP2.<compare>.AND, packed immediate and independent half predicates.
 inline Outcome LowerHalfSetPredicateImmediate(Context& ctx) {
-    // The compare (76-79), the combining predicate (87-90, negated by 90), the combine operation (69-70), H_AND (71)
-    // use Maxwell's numbering, as in the register form above; bits 64-68, A's negate/abs (72-73), FTZ (80)
+    // The compare (76-79), the combining predicate (87-90, negated by 90), the combine operation (69-70), H_AND (71),
+    // and A's negate/abs (72-73) use Maxwell's numbering, as in the register form above; bits 64-68, FTZ (80)
     // and everything above bit 90 stay zero.
-    if (ctx.insn.Bits(16, 8) || (ctx.insn.words[2] & ~0x07fefce0U) ||
+    if (ctx.insn.Bits(16, 8) || (ctx.insn.words[2] & ~0x07feffe0U) ||
         (ctx.insn.Bits(74, 2) != 0 && ctx.insn.Bits(74, 2) != 2))
         return ctx.Fail("native packed half predicate mode");
     const auto a = ctx.HalfSourceOf(0), b = ctx.HalfSourceOf(2);
     ctx.Emit(MaxwellOp::HSetp2Register | ctx.predicate | (u64{ctx.insn.Bits(81, 3)} << 3) |
          ctx.insn.Bits(84, 3) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
          (u64{ctx.insn.Bits(76, 4)} << 35) | (u64{ctx.insn.Bits(87, 3)} << 39) | (u64{ctx.insn.Bits(90, 1)} << 42) |
+         (u64{a.negate} << 43) | (u64{a.absolute} << 44) |
          (u64{ctx.insn.Bits(69, 2)} << 45) | (u64{a.swizzle} << 47) | (u64{ctx.insn.Bits(71, 1)} << 49));
     return Outcome::Lowered;
 }
@@ -195,6 +196,41 @@ inline Outcome LowerHalfMinMax(Context& ctx) {
              (u64{2} << 10) | (u64{target} << 20));
     }
     ctx.Emit(ctx.Base(MaxwellOp::IScaddRegister) | (u64{ScratchA} << 8) | (u64{ScratchC} << 20) | (u64{16} << 39));
+    return Outcome::Lowered;
+}
+
+/// 0xc3e: F2FP.PACK_AB with a uniform second source (ported from lichii lower_to_maxwell.h:607).
+inline Outcome LowerPackHalfUniform(Context& ctx) {
+    const u32 source = ctx.UniformRegister(ctx.insn.Bits(32, 8));
+    if (ctx.Reg(24) == 255 && !(ctx.insn.words[1] & ~0xffU) &&
+        ctx.insn.words[2] == 0x080000ff && source != ~0U) {
+        ctx.Emit(ctx.Base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{2} << 10) |
+             (u64{source} << 20));
+        ctx.Emit(MaxwellOp::FSetRegister | ctx.predicate | ScratchA | (u64{source} << 8) |
+             (u64{source} << 20) | (u64{7} << 39) | (u64{8} << 48));
+        ctx.MovImm(ScratchB, 0x7e00);
+        ctx.Emit(MaxwellOp::LopRegister | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+             (u64{ScratchB} << 20) | (u64{7} << 48));
+        ctx.Emit(ctx.Base(MaxwellOp::LopRegister) | (ctx.dest << 8) | (u64{ScratchA} << 20) |
+             (u64{1} << 41) | (u64{7} << 48));
+        return Outcome::Lowered;
+    }
+    if (ctx.insn.Bits(62, 2) || ctx.insn.Bits(73, 5) || ctx.insn.Bits(79, 2) ||
+        ctx.insn.Bits(81, 10) || !ctx.insn.Bits(91, 1) || ctx.insn.Bits(72, 1) ||
+        (ctx.insn.words[1] & ~0xffU) || source == ~0U) {
+        return ctx.Fail("native uniform float packing mode");
+    }
+    const bool merge = ctx.insn.Bits(78, 1);
+    const u32 a = merge ? ctx.Reg(64) : ctx.Reg(24);
+    if (merge) {
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchA | (u64{a} << 20) | (u64{15} << 39));
+    } else {
+        ctx.Emit(MaxwellOp::F2FRegister | ctx.predicate | ScratchA | (u64{1} << 8) |
+             (u64{2} << 10) | (u64{a} << 20));
+    }
+    ctx.Emit(MaxwellOp::F2FRegister | ctx.predicate | ScratchB | (u64{1} << 8) |
+         (u64{2} << 10) | (u64{source} << 20));
+    ctx.Emit(ctx.Base(MaxwellOp::IScaddRegister) | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) | (u64{16} << 39));
     return Outcome::Lowered;
 }
 
@@ -260,6 +296,7 @@ inline constexpr std::array HalfHandlers{
     HandlerEntry{.opcode = 0x840, .handler = &LowerHalfMinMax, .registers = Declare(HalfOneRegisters)},
     HandlerEntry{.opcode = 0x23e, .handler = &LowerPackHalf, .registers = Declare(HalfPackRegisters)},
     HandlerEntry{.opcode = 0xa3e, .handler = &LowerPackHalf, .registers = Declare(HalfFusedOtherRegisters)},
+    HandlerEntry{.opcode = 0xc3e, .handler = &LowerPackHalfUniform, .registers = Declare(HalfFusedOtherRegisters, Shadow::Borrow)},
 };
 
 } // namespace Shader::Ampere::Lowering

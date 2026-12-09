@@ -180,13 +180,14 @@ inline Outcome LowerLeaConstantBase(Context& ctx) {
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{b} << 20));
         return Outcome::Lowered;
     }
+    const u32 carry_out = ctx.insn.Bits(81, 3);
     if (ctx.insn.Bits(72, 1) || ctx.insn.Bits(74, 1) || ctx.insn.Bits(80, 1) ||
-        ctx.insn.Bits(62, 2))
+        ctx.insn.Bits(62, 1) || (carry_out != 7 && ctx.insn.Bits(63, 1)))
         return ctx.Fail("native constant LEA carry mode");
     const u32 b = ctx.Operand(1, false);
     ctx.Emit(ctx.Base(MaxwellOp::IScaddRegister) | (u64{ctx.Reg(24)} << 8) |
-        (u64{b} << 20) | (u64{ctx.insn.Bits(75, 5)} << 39));
-    if (ctx.insn.Bits(81, 3) != 7) ctx.Emit(MaxwellOp::ISetpRegister | ctx.predicate | 7 | (u64{ctx.insn.Bits(81, 3)} << 3) |
+        (u64{b} << 20) | (u64{ctx.insn.Bits(75, 5)} << 39) | (u64{ctx.insn.Bits(63, 1)} << 48));
+    if (carry_out != 7) ctx.Emit(MaxwellOp::ISetpRegister | ctx.predicate | 7 | (u64{carry_out} << 3) |
         (ctx.dest << 8) | (u64{b} << 20) | (u64{7} << 39) | (u64{1} << 49));
     return Outcome::Lowered;
 }
@@ -195,8 +196,10 @@ inline Outcome LowerLeaConstantBase(Context& ctx) {
 inline Outcome LowerLea(Context& ctx) {
     if (ctx.opcode == 0xc11 && ((ctx.insn.words[1] & ~0xffU) || !ctx.insn.Bits(91, 1)))
         return ctx.Fail("native uniform effective address mode");
-    if (ctx.opcode == 0x211 && !(ctx.insn.words[1] & ~0xffU) && (ctx.insn.words[2] & ~(0x0780f800U | 0xffU)) == 0x000f0400U && !ctx.insn.Bits(62, 2)) {
-        const u32 base_high = ctx.Reg(32);
+    const u32 uniform_bit = ctx.opcode == 0xc11 ? 0x08000000U : 0U;
+    if ((ctx.opcode == 0x211 || ctx.opcode == 0xc11) && !(ctx.insn.words[1] & ~0xffU) &&
+        (ctx.insn.words[2] & ~(0x0780f800U | 0xffU | uniform_bit)) == 0x000f0400U && !ctx.insn.Bits(62, 2)) {
+        const u32 base_high = ctx.opcode == 0xc11 ? ctx.Operand(1, false) : ctx.Reg(32);
         ctx.Emit(MaxwellOp::ShfLeftImmediate | ctx.predicate | ScratchA | (u64{ctx.Reg(24)} << 8) |
              (u64{ctx.Reg(64)} << 39) | (u64{ctx.insn.Bits(75, 5)} << 20));
         ctx.MovImm(ScratchC, 1);
@@ -206,9 +209,10 @@ inline Outcome LowerLea(Context& ctx) {
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (ctx.dest << 8) | (u64{ScratchC} << 20));
         return Outcome::Lowered;
     }
-    if (ctx.opcode == 0x211 && (ctx.insn.words[2] & ~(0x07800000U | 0x0000f800U)) == 0x000f06ff &&
+    if ((ctx.opcode == 0x211 || ctx.opcode == 0xc11) &&
+        (ctx.insn.words[2] & ~(0x07800000U | 0x0000f800U | uniform_bit)) == 0x000f06ffU &&
         !(ctx.insn.words[1] & ~0xffU)) {
-        const u32 a = ctx.Reg(24), b = ctx.Reg(32);
+        const u32 a = ctx.Reg(24), b = ctx.opcode == 0xc11 ? ctx.Operand(1, false) : ctx.Reg(32);
         ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA | (u64{a} << 8) |
              (u64{32 - ctx.insn.Bits(75, 5)} << 20) | (u64{1} << 48));
         ctx.MovImm(ScratchC, 1);
@@ -231,9 +235,11 @@ inline Outcome LowerLea(Context& ctx) {
             (u64{b} << 20) | (u64{ctx.opcode == 0x211 ? ctx.insn.Bits(63, 1) : 0U} << 48));
         return Outcome::Lowered;
     }
-    if (ctx.opcode == 0x211 && (ctx.insn.words[2] & ~0x000ef800U) == 0x078000ffU &&
+    if ((ctx.opcode == 0x211 || ctx.opcode == 0xc11) &&
+        (ctx.insn.words[2] & ~(0x000ef800U | (ctx.opcode == 0xc11 ? 0x08000000U : 0U))) == 0x078000ffU &&
         !(ctx.insn.words[1] & ~0xffU) && ctx.insn.Bits(81, 3) != 7) {
-        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchC | (u64{ctx.Reg(32)} << 20) | (u64{15} << 39));
+        const u32 base_b = ctx.opcode == 0xc11 ? ctx.Operand(1, false) : ctx.Reg(32);
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchC | (u64{base_b} << 20) | (u64{15} << 39));
         const u32 target = ctx.dest == 255 ? ScratchA : static_cast<u32>(ctx.dest);
         ctx.Emit(MaxwellOp::IScaddRegister | ctx.predicate | target | (u64{ctx.Reg(24)} << 8) |
              (u64{ScratchC} << 20) | (u64{ctx.insn.Bits(75, 5)} << 39));
@@ -461,7 +467,7 @@ inline constexpr std::array IntegerHandlers{
     HandlerEntry{.opcode = 0xa11, .handler = &LowerLeaConstantBase, .registers = Declare(LeaConstantBaseRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x211, .handler = &LowerLea, .forms = LeaRegisterForms, .registers = Declare(IntegerRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x811, .handler = &LowerLea, .forms = LeaImmediateForms, .registers = Declare(IntegerTwoAndThirdRegisters)},
-    HandlerEntry{.opcode = 0xc11, .handler = &LowerLea, .registers = Declare(IntegerTwoAndThirdRegisters)},
+    HandlerEntry{.opcode = 0xc11, .handler = &LowerLea, .registers = Declare(IntegerTwoAndThirdRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x212, .handler = &LowerLogic3, .registers = Declare(IntegerThreeRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x812, .handler = &LowerLogic3, .registers = Declare(IntegerImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa12, .handler = &LowerLogic3, .forms = Logic3ConstantForms, .registers = Declare(IntegerTwoAndThirdRegisters)},
@@ -469,17 +475,20 @@ inline constexpr std::array IntegerHandlers{
     HandlerEntry{.opcode = 0x217, .handler = &LowerIntegerMinMax, .registers = Declare(IntegerTwoRegisters)},
     HandlerEntry{.opcode = 0x817, .handler = &LowerIntegerMinMax, .registers = Declare(IntegerOneRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxConstantForms, .registers = Declare(IntegerOneRegisters)},
-    HandlerEntry{.opcode = 0xc17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxUniformForms, .registers = Declare(IntegerOneRegisters)},
+    HandlerEntry{.opcode = 0xc17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxUniformForms, .registers = Declare(IntegerOneRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x213, .handler = &LowerIntegerAbsolute, .registers = Declare(AbsoluteRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa13, .handler = &LowerIntegerAbsolute, .registers = Declare(IntegerDestinationRegisters)},
     HandlerEntry{.opcode = 0xc13, .handler = &LowerIntegerAbsolute, .registers = Declare(IntegerDestinationRegisters)},
-    HandlerEntry{.opcode = 0x207, .handler = &LowerSelect, .forms = SelectRegisterForms, .registers = Declare(IntegerTwoRegisters)},
+    HandlerEntry{.opcode = 0x207, .handler = &LowerSelect, .forms = SelectRegisterForms, .registers = Declare(IntegerTwoRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x807, .handler = &LowerSelect, .forms = SelectImmediateForms, .registers = Declare(SelectImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa07, .handler = &LowerSelect, .forms = SelectConstantForms, .registers = Declare(IntegerOneRegisters)},
     HandlerEntry{.opcode = 0xc07, .handler = &LowerSelect, .forms = SelectUniformForms, .registers = Declare(IntegerOneRegisters)},
     HandlerEntry{.opcode = 0x208, .handler = &LowerSelect, .registers = Declare(IntegerTwoRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x808, .handler = &LowerSelect, .registers = Declare(SelectImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa08, .handler = &LowerSelect, .forms = FloatSelectConstantForms, .registers = Declare(IntegerOneRegisters)},
+    HandlerEntry{.opcode = 0xc08, .handler = &LowerSelect,
+                 .own = {{0xffffffffU, 0xc000003fU, 0x0f800300U, 0xfffffe00U}, "FSEL.UR (no ISA row)"},
+                 .registers = Declare(IntegerOneRegisters, Shadow::Borrow)},
 };
 
 } // namespace Shader::Ampere::Lowering

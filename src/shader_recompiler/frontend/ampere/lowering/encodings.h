@@ -114,6 +114,7 @@ inline constexpr u64 Atoms = 0xec00000000000000ULL; ///< ATOMS
 inline constexpr u64 Red = 0xebf8000000000000ULL; ///< RED
 inline constexpr u64 Suld = 0xeb00000000000000ULL; ///< SULD
 inline constexpr u64 Sust = 0xeb20000000000000ULL; ///< SUST
+inline constexpr u64 SustD = 0xeb38000000000000ULL; ///< SUST.D (byte-addressed direct surface store)
 inline constexpr u64 Ald = 0xefd8000000000000ULL; ///< ALD
 inline constexpr u64 Ast = 0xeff0000000000000ULL; ///< AST
 inline constexpr u64 Ipa = 0xe000000000000000ULL; ///< IPA

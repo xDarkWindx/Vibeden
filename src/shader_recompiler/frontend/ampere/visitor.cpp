@@ -501,6 +501,7 @@ void Visitor::Run() {
         STG();
         break;
     case 0xb9b:
+    case 0xb9d:
         SUST();
         break;
     case 0x593:

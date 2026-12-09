@@ -66,21 +66,32 @@ inline Outcome LowerUniformLoadConstant(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0x388, 0x984, 0x988: Shared memory load/store with scaled register offsets.
+/// 0x388, 0x984, 0x988: Shared memory load/store with scaled register offsets and optional uniform base.
 inline Outcome LowerSharedMemory(Context& ctx) {
     const u32 width = ctx.insn.Bits(73, 3), stride = ctx.insn.Bits(78, 2);
-    const u32 uniform_source = ctx.opcode == 0x988 ? ctx.insn.Bits(64, 8) : ctx.insn.Bits(32, 8);
-    const bool uniform_address = ((ctx.opcode == 0x984 && ctx.insn.words[2] == 0x08000800) ||
-        (ctx.opcode == 0x988 && (ctx.insn.words[2] & ~0xffU) == 0x08000800)) &&
-        ctx.Reg(24) == 255 && ctx.UniformRegister(uniform_source) != ~0U;
-    if (!uniform_address && (ctx.opcode == 0x988 || width > 6 || ctx.insn.words[2] != ((width << 9) | (stride << 14)) ||
-        (ctx.opcode == 0x984 && ctx.insn.Bits(32, 8))))
+    // LDS [Ra.Xn + URb + offset]: bit 91 adds a uniform register (bits 32-39); STS with one (0x988)
+    // puts the uniform register in bits 64-71 and the data in bits 32-39 (ported from lichii lower_to_maxwell.h).
+    const bool uniform_base = (ctx.opcode == 0x984 || ctx.opcode == 0x988) && ctx.insn.Bits(91, 1);
+    const u32 base_register = uniform_base ? ctx.UniformRegister(ctx.insn.Bits(ctx.opcode == 0x988 ? 64 : 32, 8)) : 255U;
+    const u32 ignored = uniform_base ? (ctx.opcode == 0x988 ? 0x080000ffU : 0x08000000U) : 0U;
+    if (width > 6 || (ctx.insn.words[2] & ~ignored) != ((width << 9) | (stride << 14)) ||
+        (ctx.opcode == 0x984 && !uniform_base && ctx.insn.Bits(32, 8)) ||
+        (ctx.opcode == 0x988 && !uniform_base) || base_register == ~0U)
         return ctx.Fail("native shared memory addressing mode");
-    u32 address = uniform_address ? ctx.UniformRegister(uniform_source) : ctx.Reg(24);
+    u32 address = ctx.Reg(24);
     if (stride && address != 255) {
         ctx.Emit(MaxwellOp::ShlImmediate | ctx.predicate | ScratchA |
             (u64{address} << 8) | (u64{stride + 1} << 20));
         address = ScratchA;
+    }
+    if (base_register != 255) {
+        if (address == 255) {
+            address = base_register;
+        } else {
+            ctx.Emit(MaxwellOp::IAddRegister | ctx.predicate | ScratchA |
+                (u64{address} << 8) | (u64{base_register} << 20));
+            address = ScratchA;
+        }
     }
     u32 data = (ctx.opcode == 0x388 || ctx.opcode == 0x988) ? ctx.Reg(32) : static_cast<u32>(ctx.dest);
     const u32 count = width == 5 ? 2U : width == 6 ? 4U : 1U;
@@ -116,11 +127,15 @@ inline Outcome LowerGlobalLoad(Context& ctx) {
             return ctx.Fail("native global vector load mode");
     } else {
         const u32 uniform_address = ctx.UniformRegister(ctx.insn.Bits(32, 6));
-        const bool descriptor_address = (ctx.insn.words[2] & ~0xe00U) == 0x0c1e1100;
+        // desc[URn][Ra.64] (including .STRONG.SM 0x0c1ebd00, ported from lichii lower_to_maxwell.h:2119).
+        const bool scoped_descriptor = (ctx.insn.words[2] & ~0xe00U) == 0x0c1eb100;
+        const bool descriptor_address = scoped_descriptor || (ctx.insn.words[2] & ~0xe00U) == 0x0c1e1100;
+        // Memory order 7 in bits 77-80 is .STRONG.GPU (coherent load, Maxwell LDG.CG).
+        const bool strong_gpu = ctx.insn.Bits(77, 4) == 7;
         // [merge-ldg-pred] Bits 64-67 are a reversed predicate operand (index 7 - bits 64-66,
         // negate in bit 67): when it is false the load returns zero. The default (0) is PT.
         load_predicate = descriptor_address ? 0U : ctx.insn.Bits(64, 4);
-        if ((!descriptor_address && (ctx.insn.words[2] & ~(0xe00U | 0x04000000U | 0x2000U | 0xfU)) != 0x081e8100) ||
+        if ((!descriptor_address && (ctx.insn.words[2] & ~(0xe00U | 0x04000000U | 0x2000U | (strong_gpu ? 0x4000U : 0U) | 0xfU)) != 0x081e8100) ||
             (load_predicate && (ctx.native_predicate != 7 || (load_predicate & 7) == 0)) ||
             ctx.insn.Bits(38, 2) || uniform_address == ~0U || (uniform_address & 1))
             return ctx.Fail("native global load uniform addressing mode");
@@ -155,13 +170,13 @@ inline Outcome LowerGlobalLoad(Context& ctx) {
 
 /// 0x386, 0x986: Global stores retain consecutive words and their 64-bit address.
 inline Outcome LowerGlobalStore(Context& ctx) {
-    const u32 data = ctx.Reg(32);
+    u32 data = ctx.Reg(32);
     u32 address = ctx.Reg(24);
     bool extended = ctx.insn.Bits(72, 1) != 0;
     const u32 width = ctx.insn.Bits(73, 3);
     const bool sized_store = ctx.opcode == 0x986 &&
         (ctx.insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c101100 &&
-        (width == 0 || width == 2 || width == 4 || width == 5);
+        (width == 0 || width == 2 || width == 4 || width == 5 || width == 6);
     // U8, S8, U16 and S16 stores take one register and need no splitting.
     const bool narrow = !sized_store && width < 4;
     if (narrow && data != 255 && data >= ctx.program.reserved_register)
@@ -170,8 +185,14 @@ inline Outcome LowerGlobalStore(Context& ctx) {
     if (!sized_store && !narrow && (width > 6 || (data != 255 &&
         ((data & ((1U << (width - 4)) - 1)) || data + (1U << (width - 4)) > ctx.program.reserved_register))))
         return ctx.Fail("native global store width/register range");
-    if (sized_store && width == 5 && ((data & 1) || data + 2 > ctx.program.reserved_register))
+    if (sized_store && data != 255 &&
+        ((width == 5 && ((data & 1) || data + 2 > ctx.program.reserved_register)) ||
+         (width == 6 && ((data & 3) || data + 4 > ctx.program.reserved_register))))
         return ctx.Fail("native global store data pair");
+    if (sized_store && data == 255 && width > 4) {
+        data = width == 6 ? ExtendedScratch8 : ScratchA;
+        for (u32 i = 0; i < (1U << (width - 4)); ++i) ctx.MovImm(data + i, 0);
+    }
     if (ctx.opcode == 0x986) {
         const u32 uniform_address = ctx.UniformRegister(ctx.insn.Bits(64, 6));
         if ((!sized_store && (ctx.insn.words[2] & ~(0x04000000U | 0x3fU)) != (0x0810a100U | (width << 9))) ||
@@ -274,25 +295,43 @@ inline Outcome LowerLocalMemory(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0xfae: LDGSTS.E.BYPASS.128, completed synchronously with zero fill.
+/// 0xfae: LDGSTS.E.BYPASS.128, completed synchronously with zero fill (descriptor and promoted forms).
 inline Outcome LowerGlobalToSharedCopy(Context& ctx) {
     const u32 global_address = ctx.Reg(24), shared_address = ctx.Reg(16);
+    const bool promoted_copy = (ctx.insn.words[2] & ~0x0780003fU) == 0x08101d40U;
     const u32 descriptor = ctx.insn.Bits(64, 6);
-    if (ctx.native_predicate != 7 || (global_address & 1) || global_address + 2 > ctx.program.reserved_register ||
-        descriptor >= 63 || (descriptor & 1) || (ctx.insn.words[1] & 0xf000U) ||
-        (ctx.insn.words[2] & ~(0x03800000U | 0x7fU)) != 0x0c101c00)
+    const bool descriptor_copy = (ctx.insn.words[2] & ~0x0380007fU) == 0x0c101c00U &&
+                                 descriptor < 63 && !(descriptor & 1);
+    if ((global_address & 1) || global_address + 2 > ctx.program.reserved_register ||
+        (shared_address != 255 && shared_address >= ctx.program.reserved_register) ||
+        (ctx.insn.words[1] & 0xf000U) || (!promoted_copy && !descriptor_copy))
         return ctx.Fail("native global-to-shared copy mode");
-    const u32 enable = ctx.insn.Bits(87, 3) | (ctx.insn.Bits(70, 1) << 3);
+    const u32 enable = ctx.insn.Bits(87, 3) | (ctx.insn.Bits(promoted_copy ? 90 : 70, 1) << 3);
     const u32 global_immediate = ctx.insn.words[1] & 0xfff;
     const s32 global_offset = static_cast<s32>(global_immediate) - (global_immediate & 0x800 ? 0x1000 : 0);
     const s32 shared_offset = static_cast<s32>(static_cast<s16>(ctx.insn.words[1] >> 16)) * 16;
     for (u32 component = 0; component < 4; ++component) ctx.MovImm(ExtendedScratch0 + component, 0);
-    // The uniform selector names the memory descriptor; the .64 register pair is the address.
-    if (enable != 15) for (u32 component = 0; component < 4; ++component) {
-        ctx.Emit(MaxwellOp::Ldg | (u64{enable} << 16) | (ExtendedScratch0 + component) |
-             (u64{global_address} << 8) |
-             (u64{static_cast<u32>(global_offset + component * 4) & 0xffffffU} << 20) |
-             (u64{1} << 45) | (u64{4} << 48));
+    // Disabled sources zero-fill without touching global memory (ported from lichii lower_to_maxwell.h:1807).
+    if (enable != 15) {
+        if (ctx.native_predicate == 7) {
+            for (u32 component = 0; component < 4; ++component) {
+                ctx.Emit(MaxwellOp::Ldg | (u64{enable} << 16) | (ExtendedScratch0 + component) |
+                     (u64{global_address} << 8) |
+                     (u64{static_cast<u32>(global_offset + component * 4) & 0xffffffU} << 20) |
+                     (u64{1} << 45) | (u64{4} << 48));
+            }
+        } else {
+            const u32 skip = static_cast<u32>(ctx.program.result.instructions.size());
+            ctx.Emit(0);
+            ctx.Emit(MaxwellOp::Ldg | ctx.predicate | ExtendedScratch0 |
+                 (u64{global_address} << 8) |
+                 (u64{static_cast<u32>(global_offset) & 0xffffffU} << 20) |
+                 (u64{1} << 45) | (u64{6} << 48));
+            const u32 target = static_cast<u32>(ctx.program.result.instructions.size());
+            const u32 distance = Program::AddressOf(target) - Program::AddressOf(skip) - 8;
+            ctx.program.result.instructions[skip] =
+                MaxwellOp::Bra | (u64{enable ^ 8U} << 16) | (u64{distance} << 20);
+        }
     }
     for (u32 component = 0; component < 4; ++component) {
         ctx.Emit(MaxwellOp::Sts | ctx.predicate | (ExtendedScratch0 + component) |

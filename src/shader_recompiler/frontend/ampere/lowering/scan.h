@@ -86,8 +86,8 @@ inline void ScanRegisterReserve(Program& program) {
         case 0x88c: case 0x887: case 0x958: case 0xabb:
             uses_extended_uniform_bank |= extended_uniform(instruction.Bits(24, 8));
             break;
-        case 0xc07: case 0xc09: case 0xd05: case 0xd06: case 0xc0a: case 0xc0b: case 0xc0c: case 0xc10: case 0xc11: case 0xc12: case 0xc13: case 0xc17: case 0xc20: case 0xc24:
-        case 0xc45: case 0xd08: case 0xc82: case 0xc02: case 0xd00: case 0xd09: case 0xe21: case 0xe23:
+        case 0xc07: case 0xc08: case 0xc09: case 0xd05: case 0xd06: case 0xc0a: case 0xc0b: case 0xc0c: case 0xc10: case 0xc11: case 0xc12: case 0xc13: case 0xc17: case 0xc20: case 0xc24:
+        case 0xc3e: case 0xc45: case 0xd08: case 0xc82: case 0xc02: case 0xd00: case 0xd09: case 0xe21: case 0xe23:
         case 0xe24: case 0xc23: case 0x2bd:
             uses_extended_uniform_bank |= extended_uniform(instruction.Bits(32, 8));
             break;
@@ -97,8 +97,13 @@ inline void ScanRegisterReserve(Program& program) {
         case 0x981:
             uses_extended_uniform_bank |= extended_uniform(instruction.Bits(32, 6));
             break;
-        case 0x986: case 0x9a8: case 0xfae:
+        case 0x986: case 0x9a8:
             uses_extended_uniform_bank |= extended_uniform(instruction.Bits(64, 6));
+            break;
+        case 0xfae:
+            if ((instruction.words[2] & ~0x0380007fU) == 0x0c101c00U) {
+                uses_extended_uniform_bank |= extended_uniform(instruction.Bits(64, 6));
+            }
             break;
         case 0x83b:
             if (instruction.Bits(91, 1)) uses_extended_uniform_bank |= extended_uniform(instruction.Bits(32, 8));
@@ -106,7 +111,7 @@ inline void ScanRegisterReserve(Program& program) {
         default: break;
         }
         uses_uniform_bank |= op == 0x499 || op == 0x2bf; // S15.63 item 2 (Fritchii 4f5c531)
-        uses_uniform_bank |= op == 0xc07; // S16: SEL with a uniform second source (Fritchii 4f5c531)
+        uses_uniform_bank |= op == 0xc07 || op == 0xc08 || op == 0xc3e; // S16: SEL/FSEL/F2FP with a uniform second source
         uses_uniform_bank |= op == 0xf60 || op == 0xf63 || op == 0xf66 || op == 0xf69 || op == 0xf6c || op == 0xd08 || (op == 0x83b && instruction.Bits(91, 1)) || op == 0x2be || op == 0x526 || op == 0x988 || op == 0x987 || (op == 0x983 && instruction.Bits(91, 1)) || (op == 0x984 && instruction.Bits(91, 1)) || op == 0xc11 || op == 0x883 || (op == 0x98e && instruction.Bits(91, 1)) || op == 0x291 || op == 0x896 || op == 0x892 || op == 0x89c || op == 0x3c4 || op == 0x2bd || op == 0xc10 || op == 0xc0a || op == 0xc0b || op == 0xc0c || op == 0x986 || op == 0x981 || op == 0x9a8 || op == 0xc12 || op == 0xc13 || op == 0xc17 || op == 0xe24 || op == 0xc24 || op == 0xd00 || op == 0xd09 || op == 0x9c3 || op == 0xc45 || op == 0x2a4 || op == 0x4a4 || op == 0x8a4 || op == 0x891 || op == 0x890 || op == 0x290 || op == 0x28c || op == 0x88c || op == 0x287 || op == 0x887 || op == 0x958 || op == 0xab9 || op == 0xabb || op == 0x899 || op == 0xc20 || op == 0xe21 || op == 0xc23 || op == 0xe23 || op == 0xc02 || op == 0x292 || op == 0x299 ||
                              op == 0xc09 || op == 0xd05 || op == 0xd06 || op == 0x2a5 || op == 0x8a5 || op == 0x886 || op == 0x3c2 || op == 0xc82 || op == 0x882 || (op == 0x81c && instruction.Bits(67, 1));
     }
@@ -120,12 +125,17 @@ inline void ScanRegisterReserve(Program& program) {
         const u32 op = instruction.Bits(0, 12);
         return (op == 0x225 || op == 0x227 || op == 0x625 || op == 0x825) && instruction.Bits(73, 1);
     });
+    const bool uses_extended_tex_scratch = std::any_of(program.code.begin(), program.code.end(), [](const auto& instruction) {
+        const u32 op = instruction.Bits(0, 12);
+        return op == 0xb60 || op == 0xf60 || op == 0x361;
+    });
     const u32 first_uniform = static_cast<u32>(std::find(used_low_uniform.begin(), used_low_uniform.end(), true) - used_low_uniform.begin());
     // UR16..UR62 sit just below UR0 (R216): UR16..31 in R200..215, UR32..47 in R184..199, UR48..62 in R168..183. A program
     // reserves down to the lowest register that one of its extended uniforms maps to (R168 only when it names UR48 or
     // above), not the whole R168..215 range as before (S5): a native register below that needs no shadow copy.
     const u32 register_limit = program.register_limit = uses_uniform_bank ? (uses_extended_uniform_bank || lowest_extended_register < UniformBankBase ? lowest_extended_register : std::min(SavedVectorPredicates, UniformBankBase + first_uniform)) :
-        uses_async_copy || uses_matrix || uses_signed_wide ? ExtendedScratch0 : ScratchA;
+        uses_async_copy || uses_matrix || uses_signed_wide ? ExtendedScratch0 :
+        uses_extended_tex_scratch ? ExtendedScratch6 : ScratchA;
     program.reserved_register = program.allow_register_spills ? register_limit & ~3U : register_limit;
 }
 

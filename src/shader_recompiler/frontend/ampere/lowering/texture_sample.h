@@ -33,9 +33,9 @@ inline Outcome LowerTextureSample(Context& ctx) {
     const bool depth_compare = ctx.insn.Bits(78, 1);
     const u32 dimension = ctx.insn.Bits(61, 3), lod = ctx.insn.Bits(87, 3);
     const u32 source_a = ctx.Reg(24), source_b = ctx.Reg(32);
-    if (half && ((dimension != 1 && dimension != 5) || depth_compare || ctx.insn.Bits(76, 2)))
+    if (half && depth_compare)
         return ctx.Fail("native half texture sample mode");
-    if (dimension == 1 && lod == 3 && ctx.insn.Bits(76, 2) == 1) {
+    if (dimension == 1 && lod == 3 && ctx.insn.Bits(76, 2) == 1 && !depth_compare && ctx.insn.Bits(60, 1)) {
         const u32 count = static_cast<u32>(std::popcount(mask));
         if (!ctx.insn.Bits(60, 1) || depth_compare || !count ||
             ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(59, 1) ||
@@ -65,7 +65,7 @@ inline Outcome LowerTextureSample(Context& ctx) {
                  ScratchA + component);
         return Outcome::Lowered;
     }
-    if (dimension == 7 && !depth_compare &&
+    if (dimension == 7 && !depth_compare && !half && !ctx.insn.Bits(76, 2) &&
         ((ctx.insn.Bits(60, 1) && lod == 0) || (!ctx.insn.Bits(60, 1) && lod == 3))) {
         const bool scalar = ctx.insn.Bits(60, 1);
         if (!mask || ctx.insn.Bits(76, 2) || ctx.insn.Bits(81, 3) != 7 ||
@@ -96,7 +96,8 @@ inline Outcome LowerTextureSample(Context& ctx) {
                  ScratchA + component);
         return Outcome::Lowered;
     }
-    if (dimension == 7 && depth_compare && lod == 0 && !split && mask == 1) {
+    if (dimension == 7 && depth_compare && lod == 0 && !split && mask == 1 &&
+        !ctx.insn.Bits(60, 1) && !ctx.insn.Bits(76, 2)) {
         if (ctx.insn.Bits(60, 1) || ctx.insn.Bits(76, 2) || ctx.insn.Bits(81, 3) != 7 ||
             ctx.insn.Bits(59, 1) || ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) >= 18 ||
             (source_a & 3) || source_a > 244 || source_b >= 248 || ctx.dest >= 248)
@@ -112,7 +113,8 @@ inline Outcome LowerTextureSample(Context& ctx) {
         return Outcome::Lowered;
     }
     const bool aoffi = ctx.insn.Bits(76, 1);
-    if (dimension == 1 && (lod == 2 || (lod <= 1 && (mask == 5 || mask == 6 || aoffi)))) {
+    if (dimension == 1 && !half && !depth_compare && ctx.insn.Bits(60, 1) && !ctx.insn.Bits(77, 1) &&
+        (lod == 2 || (lod <= 1 && (mask == 5 || mask == 6 || aoffi)))) {
         const u32 count = std::popcount(mask), binding = ctx.insn.Bits(54, 5);
         if (half || depth_compare || !mask || !ctx.insn.Bits(60, 1) || ctx.insn.Bits(77, 1) || (aoffi && lod > 1) ||
             ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(59, 1) || ctx.insn.Bits(40, 14) > 0x1fff ||
@@ -143,7 +145,8 @@ inline Outcome LowerTextureSample(Context& ctx) {
                  ScratchA + component);
         return Outcome::Lowered;
     }
-    if (dimension == 5 && depth_compare && lod <= 1 && !split && mask == 1) {
+    if (dimension == 5 && depth_compare && lod <= 1 && !split && mask == 1 &&
+        ctx.insn.Bits(60, 1) && !ctx.insn.Bits(76, 2)) {
         if (!ctx.insn.Bits(60, 1) || ctx.insn.Bits(76, 2) || ctx.insn.Bits(81, 3) != 7 ||
             ctx.insn.Bits(59, 1) || ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) >= 18 ||
             (source_a & 1) || (source_b & 1) || source_a + 1 >= ctx.program.reserved_register || source_b + 1 >= ctx.program.reserved_register || ctx.dest >= ctx.program.reserved_register)
@@ -163,7 +166,8 @@ inline Outcome LowerTextureSample(Context& ctx) {
              (u64{1} << 50) | (u64{7} << 51) | (u64{lod} << 55));
         return Outcome::Lowered;
     }
-    if (dimension == 5 && (lod == 2 || lod == 3)) { // [merge-tex-array2d-bias]
+    if (dimension == 5 && (lod == 2 || lod == 3) && !half && ctx.insn.Bits(60, 1) &&
+        !depth_compare && !ctx.insn.Bits(76, 2)) { // [merge-tex-array2d-bias]
         // Array2D bias (LB) and explicit-LOD (LL) samples split {array, x} and
         // {y, bias or LOD} across the two sources.
         const u32 count = static_cast<u32>(std::popcount(mask));
@@ -198,7 +202,8 @@ inline Outcome LowerTextureSample(Context& ctx) {
                  ScratchA + component);
         return Outcome::Lowered;
     }
-    if ((dimension == 3 && lod <= 3) || (dimension == 2 && lod <= 2)) {
+    if (!half && ctx.insn.Bits(60, 1) && !depth_compare && !ctx.insn.Bits(76, 2) &&
+        ((dimension == 3 && lod <= 3) || (dimension == 2 && lod <= 2))) {
         // [merge-tex-3d-bias] 3D bias (lod 2) takes the bias value from the register after Z, like cube explicit LOD.
         // Cube bias (lod 2, Donkey Kong Bananza) does the same.
         const bool lod_register = (dimension == 3 && lod >= 2) || (dimension == 2 && lod == 2);
@@ -254,48 +259,94 @@ inline Outcome LowerTextureSample(Context& ctx) {
         (!half && split && mask == 15 && ((second_dest & 1) || second_dest >= 254)) ||
         (depth_compare && (dimension != 1 || split || mask != 1 || (source_a & 1) || source_a >= 249)) ||
         (dimension == 5 && ((source_a & 1) || source_a >= 249))) {
-        // The two captured 3D LL forms have different ISA layouts (Mesa NAK 06751eb48c6e9cd361721663f79886b4a5825a00,
-        // nak_nir_lower_tex.c src0/src1 and sm70_encode.rs bit 60). Non-scalar: coordinates in Ra, metadata in Rb;
-        // scalar 2+2: x/y in Ra, z/LOD in Rb. Never infer a non-scalar split from the total number of values.
+        // General 0xb60 TEX lowering (ported from zortos293/lichii nx2 lower_to_maxwell.h:general_tex):
+        // handles ARRAY_2D/ARRAY_CUBE/3D/2D/1D, bias/explicit-LOD/LZ, depth_compare, offsets, NDV,
+        // mixed descriptor banks via TEX.B, and packed FP16 outputs. Preserves Vibeden's non-scalar
+        // 3D LL+offsets layout (coordinates in Ra, metadata in Rb); other non-scalar >=5 operand
+        // forms (e.g. ARRAY_2D LB+DC) pack 4 values in Ra and the rest in Rb per SM86 encoding.
         constexpr std::array<u32, 8> coordinate_count{1, 2, 3, 3, 2, 3, 0, 4};
         constexpr std::array<u32, 8> maxwell_type{0, 2, 4, 6, 1, 3, 0, 7};
         const u32 binding = ctx.insn.Bits(54, 5);
         const bool offsets = ctx.insn.Bits(76, 1) != 0;
-        const bool has_lod = lod == 2 || lod == 3;
+        const u32 ndv = ctx.insn.Bits(77, 1);
+        const bool has_lod = lod == 2 || lod == 3 || lod == 6 || lod == 7;
         const u32 coordinates = coordinate_count[dimension];
         const u32 values = coordinates + (has_lod ? 1U : 0U) + (offsets ? 1U : 0U) + (depth_compare ? 1U : 0U);
         const bool scalar = ctx.insn.Bits(60, 1) != 0;
-        const u32 in_a = scalar ? 2U : coordinates;
+        const bool nonscalar_3d_ll_offset = !scalar && dimension == 2 && lod == 3 && offsets && !depth_compare;
+        const u32 in_a = nonscalar_3d_ll_offset ? coordinates : (values <= 4 ? (values + 1) / 2 : 4U);
         const u32 limit = std::min(246U, ctx.program.reserved_register);
         const u32 components = static_cast<u32>(std::popcount(mask));
-        // Preserve the scalar 3D LL control, and the non-scalar 3D LL with offsets. Other fallback shapes
-        // remain explicitly unsupported until their layout/representability is proved; earlier specialized paths stay intact.
-        if (half || dimension != 2 || lod != 3 || depth_compare || scalar == offsets || ctx.insn.Bits(77, 1) || ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(59, 1) ||
-            ctx.insn.Bits(40, 14) > 0x1fff || binding >= 18 || lod > 3 || !mask || (depth_compare && mask != 1) ||
-            (!ctx.insn.Bits(60, 1) && values <= 4) ||
-            (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding) ||
-            source_a == 255 || (values > in_a && source_b == 255) ||
-            source_a + in_a > limit || (values > in_a && source_b + (values - in_a) > limit) ||
-            ctx.dest == 255 || ctx.dest + (split ? std::min(components, 2U) : components) > limit ||
-            (split && components > 2 && second_dest + (components - 2) > limit))
+        if (dimension == 6 || ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(59, 1) ||
+            ctx.insn.Bits(40, 14) > 0x1fff || binding >= 18 ||
+            (lod > 3 && lod != 6 && lod != 7) || (depth_compare && mask != 1) || !mask ||
+            (source_a != 255 && source_a + in_a > limit) ||
+            (values > in_a && source_b != 255 && source_b + (values - in_a) > limit) ||
+            (ctx.dest != 255 && ctx.dest + (half ? (components > 2 && !split ? 2U : 1U)
+                                                 : (split ? std::min(components, 2U) : components)) > limit) ||
+            (split && components > 2 && second_dest + (half ? 1U : (components - 2)) > limit))
             return ctx.Fail("native texture mode or descriptor binding");
-        ctx.program.result.required_texture_buffer = binding;
-        const auto value = [&](u32 i) { return i < in_a ? source_a + i : source_b + (i - in_a); };
+        const bool second_buffer =
+            ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding;
+        if (!second_buffer) ctx.program.result.required_texture_buffer = binding;
+        const u32 meta_count = (second_buffer ? 1U : 0U) + (has_lod ? 1U : 0U) +
+                               (offsets ? 1U : 0U) + (depth_compare ? 1U : 0U);
+        // Maxwell TEX increments meta_reg++ after reading the last metadata word; R254++ overflows into RZ.
+        const bool use_extended_meta = coordinates + meta_count > 4;
+        if ((use_extended_meta || half) && ctx.program.reserved_register > ExtendedScratch6)
+            return ctx.Fail("native texture scratch register reserve");
+        const u32 meta_base = use_extended_meta ? ExtendedScratch6 : (ScratchA + coordinates);
+        const auto value = [&](u32 i) -> u32 {
+            if (i < in_a) return source_a == 255 ? 255U : source_a + i;
+            return source_b == 255 ? 255U : source_b + (i - in_a);
+        };
         const auto copy = [&](u32 target, u32 source) {
             ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
         };
         for (u32 i = 0; i < coordinates; ++i) copy(ScratchA + i, value(i));
-        u32 meta = ExtendedScratch6, next = coordinates;
+        u32 meta = meta_base, next = coordinates;
+        if (second_buffer) {
+            ctx.Emit(MaxwellOp::MovCbufPt | meta++ | (u64{15} << 39) |
+                 (u64{ctx.insn.Bits(40, 14)} << 20) | (u64{binding} << 34));
+        }
         if (has_lod) copy(meta++, value(next++));
         if (offsets) copy(meta++, value(next++));
         if (depth_compare) copy(meta++, value(next++));
-        ctx.Emit(MaxwellOp::Tex | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
-             (u64{meta == ExtendedScratch6 ? 255U : ExtendedScratch6} << 20) | (u64{maxwell_type[dimension]} << 28) | (u64{mask} << 31) |
-             (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{depth_compare} << 50) |
-             (u64{7} << 51) | (u64{offsets} << 54) | (u64{lod} << 55));
-        for (u32 component = 0; component < components; ++component)
-            copy(!split || component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2,
-                 ScratchA + component);
+        if (second_buffer) {
+            ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+                 (u64{meta_base} << 20) | (u64{maxwell_type[dimension]} << 28) | (u64{mask} << 31) |
+                 (u64{ndv} << 35) | (u64{offsets} << 36) | (u64{lod} << 37) |
+                 (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{depth_compare} << 50) | (u64{7} << 51));
+        } else {
+            ctx.Emit(MaxwellOp::Tex | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+                 (u64{meta == meta_base ? 255U : meta_base} << 20) |
+                 (u64{maxwell_type[dimension]} << 28) | (u64{mask} << 31) | (u64{ndv} << 35) |
+                 (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
+                 (u64{depth_compare} << 50) | (u64{7} << 51) | (u64{offsets} << 54) | (u64{lod} << 55));
+        }
+        if (half) {
+            const auto pack = [&](u32 target, u32 low, u32 high) {
+                if (target == 255) return;
+                ctx.Emit(MaxwellOp::F2FRegister | ctx.predicate | ExtendedScratch6 | (u64{1} << 8) | (u64{2} << 10) |
+                     (u64{low} << 20));
+                ctx.Emit(MaxwellOp::F2FRegister | ctx.predicate | ExtendedScratch7 | (u64{1} << 8) | (u64{2} << 10) |
+                     (u64{high} << 20));
+                ctx.Emit(MaxwellOp::IScaddRegister | ctx.predicate | target | (u64{ExtendedScratch7} << 8) |
+                     (u64{ExtendedScratch6} << 20) | (u64{16} << 39));
+            };
+            pack(static_cast<u32>(ctx.dest), ScratchA, components > 1 ? ScratchB : 255U);
+            if (components > 2) {
+                pack(split ? second_dest : (ctx.dest == 255 ? 255U : static_cast<u32>(ctx.dest) + 1),
+                     ScratchC, components > 3 ? ScratchD : 255U);
+            }
+            return Outcome::Lowered;
+        }
+        for (u32 component = 0; component < components; ++component) {
+            u32 target = 255;
+            if (!split || component < 2) target = ctx.dest == 255 ? 255U : static_cast<u32>(ctx.dest) + component;
+            else target = second_dest + (component - 2);
+            if (target != 255) copy(target, ScratchA + component);
+        }
         return Outcome::Lowered;
     }
     const u32 binding = ctx.insn.Bits(54, 5);
@@ -422,9 +473,10 @@ inline Outcome LowerBindlessSampleGeneral(Context& ctx, u32 handle) {
 /// 0x361: Scalar bindless cube sample: XY, then Z and descriptor handle.
 inline Outcome LowerBindlessCubeSample(Context& ctx) {
     const u32 a = ctx.Reg(24), b = ctx.Reg(32);
-    // S19 (StarFox, PRAGMATA): packed 3D and ARRAY_1D, and packed 2D with LZ, which the specific paths below refuse.
+    // S19 (StarFox, PRAGMATA, Kirby Air Riders): packed 3D and ARRAY_1D, and packed 2D with LZ/LB/LL, which the
+    // specific paths below refuse.
     if (ctx.insn.Bits(60, 1) && (ctx.insn.Bits(61, 3) == 2 || ctx.insn.Bits(61, 3) == 4 ||
-                                 (ctx.insn.Bits(61, 3) == 1 && ctx.insn.Bits(87, 3) == 1)))
+                                 (ctx.insn.Bits(61, 3) == 1 && ctx.insn.Bits(87, 3) != 0)))
         return LowerBindlessSampleGeneral(ctx, 255);
     if ((ctx.insn.words[1] & ~0xffU) == 0x38000000) {
         // Rb holds the descriptor handle, then the texel offset (bit 76) and then the depth reference (bit 78), the same

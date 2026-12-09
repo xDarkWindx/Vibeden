@@ -283,7 +283,13 @@ inline Outcome LowerWarpSync(Context& ctx) {
                                  static_cast<s64>(raw << 14) >> 14;
             if (s64{previous + 1} * 16 + relative == s64{ctx.index} * 16) reached = true;
         }
-        if (reached) return ctx.Fail("native warp synchronization mode");
+        if (reached) {
+            if (!full_mask_sync) return ctx.Fail("native warp synchronization mode");
+            // Full-mask WARPSYNC (0xffffffff): warp reconvergence is implicit in lowered Maxwell
+            // IR; retain CTA memory ordering (consistent with lichii lower_to_maxwell.h:4105).
+            ctx.Emit(MaxwellOp::Membar | ctx.predicate | (u64{1} << 8));
+            return Outcome::Lowered;
+        }
         ctx.Emit(MaxwellOp::Nop | ctx.predicate);
         return Outcome::Lowered;
     }

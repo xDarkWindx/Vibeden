@@ -121,8 +121,18 @@ inline Outcome LowerMultiFunction(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0x307, 0xb07: FRND.F32, round to an integral floating-point value (0xb07: constant buffer)
+/// 0x307, 0xb07: FRND.F32 / FRND.F16, round to an integral floating-point value (0xb07: constant buffer)
 inline Outcome LowerFloatRound(Context& ctx) {
+    if (ctx.opcode == 0x307 &&
+        (ctx.insn.words[2] == 0x00100800 || ctx.insn.words[2] == 0x0010c800)) {
+        // FRND.F16.RN / FRND.F16.TRUNC (ported from lichii lower_to_maxwell.h:3115).
+        if (ctx.insn.Bits(24, 8) || (ctx.insn.words[1] & ~0x100000ffU))
+            return ctx.Fail("native half round mode");
+        ctx.Emit(ctx.Base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{1} << 10) |
+             (u64{ctx.Reg(32)} << 20) | (u64{8 + ctx.insn.Bits(78, 2)} << 39) |
+             (u64{ctx.insn.Bits(60, 1)} << 41));
+        return Outcome::Lowered;
+    }
     if (ctx.insn.Bits(75, 2) != 2 || ctx.insn.Bits(84, 2) != 2 || ctx.insn.Bits(81, 3) ||
         ctx.insn.Bits(86, 6)) return ctx.Fail("native floating round format");
     if (ctx.opcode == 0xb07 && !ctx.ValidCbuf()) return ctx.Fail("native constant buffer address");
@@ -170,7 +180,9 @@ inline Outcome LowerFloatToInteger(Context& ctx) {
     // Bit 91 is part of the uniform-register form's encoding.
     const u32 mode = ctx.insn.words[2] & ~(ctx.opcode == 0xd05 ? 0x08000000U : 0U);
     // F16 source: bit 72 signs the result as in the other forms, bit 60 picks H0/H1.
-    const bool half = ctx.opcode == 0x305 && (mode & ~0x100U) == 0x0010f000;
+    // signed_half handles F2I.F16.NTZ / F2I.F16.FLOOR to S32 (ported from lichii lower_to_maxwell.h:2289).
+    const bool signed_half = ctx.opcode == 0x305 && (mode == 0x00103100 || mode == 0x00107100);
+    const bool half = signed_half || (ctx.opcode == 0x305 && (mode & ~0x100U) == 0x0010f000);
     const bool small = mode == 0x00212800;
     const bool floor = (mode & ~0x10100U) == 0x00207000;
     const bool nearest = (mode & ~0x10100U) == 0x00203000;
@@ -202,6 +214,32 @@ inline Outcome LowerFloatToInteger(Context& ctx) {
     // R252 rather than Eglantine's R249: programs here may use registers up to R249.
     // The unsigned path below reads it into R250 before reusing R252.
     if (absolute || negate) source = ctx.Materialize(0, source, ScratchC, absolute, negate);
+    if (signed_half) {
+        // Finite FP16 values fit in (-65536, 65536): map NaN -> 0, +Inf -> INT32_MAX, -Inf -> INT32_MIN.
+        ctx.MovImm(ScratchD, 0x47800000);
+        ctx.Emit(MaxwellOp::FSetRegister | ctx.predicate | ScratchA | (u64{ScratchC} << 8) |
+             (u64{ScratchD} << 20) | (u64{7} << 39) | (u64{1} << 48) | (u64{1} << 54));
+        ctx.Emit(MaxwellOp::FSetRegister | ctx.predicate | ScratchB | (u64{ScratchC} << 8) |
+             (u64{ScratchD} << 20) | (u64{7} << 39) | (u64{4} << 48));
+        ctx.MovImm(ScratchD, 0xc7800000);
+        ctx.Emit(MaxwellOp::FSetRegister | ctx.predicate | ScratchD | (u64{ScratchC} << 8) |
+             (u64{ScratchD} << 20) | (u64{7} << 39) | (u64{1} << 48));
+        ctx.Emit(MaxwellOp::LopRegister | ctx.predicate | ScratchC | (u64{ScratchC} << 8) |
+             (u64{ScratchA} << 20) | (u64{7} << 48));
+        ctx.Emit(ctx.Base(MaxwellOp::F2IRegister) | (u64{2} << 8) | (u64{2} << 10) |
+             (u64{1} << 12) | (u64{ScratchC} << 20) | (u64{ctx.insn.Bits(78, 2)} << 39));
+        ctx.MovImm(ScratchA, 0x7fffffff);
+        ctx.Emit(MaxwellOp::LopRegister | ctx.predicate | ScratchB | (u64{ScratchB} << 8) |
+             (u64{ScratchA} << 20) | (u64{7} << 48));
+        ctx.MovImm(ScratchA, 0x80000000);
+        ctx.Emit(MaxwellOp::LopRegister | ctx.predicate | ScratchD | (u64{ScratchD} << 8) |
+             (u64{ScratchA} << 20) | (u64{7} << 48));
+        ctx.Emit(ctx.Base(MaxwellOp::LopRegister) | (ctx.dest << 8) | (u64{ScratchB} << 20) |
+             (u64{1} << 41) | (u64{7} << 48));
+        ctx.Emit(ctx.Base(MaxwellOp::LopRegister) | (ctx.dest << 8) | (u64{ScratchD} << 20) |
+             (u64{1} << 41) | (u64{7} << 48));
+        return Outcome::Lowered;
+    }
     if (!is_signed) {
         // Clear NaNs without consuming a guest predicate. Clamp the
         // conversion below 2^32, retaining an overflow mask for saturation.

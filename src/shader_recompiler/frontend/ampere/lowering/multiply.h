@@ -357,7 +357,7 @@ inline constexpr std::array MultiplyHandlers{
     HandlerEntry{.opcode = 0x424, .handler = &LowerIntegerMultiplyAddImmediateAddend, .forms = IntegerMultiplyAddImmediateAddendForms, .registers = Declare(MultiplyImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x624, .handler = &LowerIntegerMultiplyAddImmediateAddend, .forms = IntegerMultiplyAddConstantAddendForms, .registers = Declare(MultiplyImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x824, .handler = &LowerIntegerMultiplyAddImmediate, .forms = IntegerMultiplyAddImmediateForms, .registers = Declare(MultiplyImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xa24, .handler = &LowerIntegerMultiplyAddConstant, .forms = IntegerMultiplyAddConstantForms, .registers = Declare(MultiplyConstantRegisters)},
+    HandlerEntry{.opcode = 0xa24, .handler = &LowerIntegerMultiplyAddConstant, .forms = IntegerMultiplyAddConstantForms, .registers = Declare(MultiplyConstantRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xc24, .handler = &LowerIntegerMultiplyAddUniform, .registers = Declare(MultiplyConstantRegisters)},
     HandlerEntry{.opcode = 0xe24, .handler = &LowerIntegerMultiplyAddUniform, .registers = Declare(MultiplyConstantRegisters)},
     HandlerEntry{.opcode = 0x225, .handler = &LowerWideMultiplyAdd, .registers = Declare(WideMultiplyRegisters, Shadow::Borrow)},

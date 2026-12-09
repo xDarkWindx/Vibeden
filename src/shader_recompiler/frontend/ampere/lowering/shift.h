@@ -113,9 +113,15 @@ inline Outcome LowerShiftImmediate(Context& ctx) {
     }
     // U64 left shifts through 32 have the same high word as a 32-bit funnel shift (Kirby Air Riders geometry:
     // SHF.L.U64.HI R16 = R16:R5 << 16); as Frizti/Fritchii fritchii-v5.8.4 4f5c531 accepts (case 0x819).
+    // Wrapped (.W, bit 75) immediate right shifts mask the amount to 5 bits (PRAGMATA SHF.R.W.U32.HI).
     const bool u64_left = ctx.insn.Bits(73, 2) == 1 && !ctx.insn.Bits(76, 1);
-    if ((ctx.insn.Bits(73, 2) != 3 && !is_signed && !u64_left) || ctx.insn.Bits(75, 1) || !ctx.insn.Bits(80, 1) || ctx.insn.words[1] > 32) return ctx.Fail("native funnel-shift mode");
-    const u32 low = ctx.Reg(24), high = ctx.Reg(64), shift = ctx.insn.words[1];
+    const bool wrap = ctx.insn.Bits(75, 1) != 0;
+    const bool right_wrap = wrap && ctx.insn.Bits(76, 1) && ctx.insn.Bits(73, 2) == 3;
+    if ((ctx.insn.Bits(73, 2) != 3 && !is_signed && !u64_left) || (wrap && !right_wrap) ||
+        !ctx.insn.Bits(80, 1) || (!right_wrap && ctx.insn.words[1] > 32))
+        return ctx.Fail("native funnel-shift mode");
+    const u32 low = ctx.Reg(24), high = ctx.Reg(64);
+    const u32 shift = right_wrap ? (ctx.insn.words[1] & 31U) : ctx.insn.words[1];
     if (ctx.insn.Bits(76, 1)) {
         if (low != 255) return ctx.Fail("native nonzero low right-shift word");
         ctx.Emit(ctx.Base(MaxwellOp::ShrImmediate) | (u64{high} << 8) | (u64{shift} << 20) |
@@ -127,22 +133,31 @@ inline Outcome LowerShiftImmediate(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0x299: USHF by a uniform register amount, one register shifted (SHL/SHR; bit 75 wraps a left shift).
+/// 0x299: USHF by a uniform register amount, one register shifted (SHL/SHR; bit 75 wraps),
+/// or USHF.R.U64 low word. Ported from zortos293/lichii nx2 (lower_to_maxwell.h:case 0x299).
 inline Outcome LowerUniformShiftRegister(Context& ctx) {
-    const u32 low = ctx.insn.Bits(24, 8), high = ctx.insn.Bits(64, 8);
-    const bool right = ctx.insn.Bits(76, 1) != 0, high_result = ctx.insn.Bits(80, 1) != 0, wrap = ctx.insn.Bits(75, 1) != 0;
+    const u32 dst = ctx.UniformRegister(ctx.insn.Bits(16, 8));
+    const u32 low = ctx.UniformRegister(ctx.insn.Bits(24, 8));
+    const u32 source = ctx.UniformRegister(ctx.insn.Bits(32, 8));
+    const u32 high = ctx.UniformRegister(ctx.insn.Bits(64, 8));
+    const bool right = ctx.insn.Bits(76, 1) != 0, high_result = ctx.insn.Bits(80, 1) != 0;
+    const bool wrap = ctx.insn.Bits(75, 1) != 0;
+    if ((ctx.insn.words[2] & ~0xffU) == 0x08001200U && !(ctx.insn.words[1] & ~0xffU) &&
+        dst != ~0U && dst != 255 && low != ~0U && source != ~0U && high != ~0U) {
+        ctx.RightShiftU64Low(dst, low, high, source);
+        return Outcome::Lowered;
+    }
     // U32 in bits 73-74; only the wrap, right and high-word flags may differ from the base pattern.
-    if ((ctx.insn.words[2] & ~0x000118ffU) != 0x08000600U || (right && wrap)) {
+    if ((ctx.insn.words[2] & ~0x000118ffU) != 0x08000600U || (ctx.insn.words[1] & ~0xffU) ||
+        dst == ~0U || dst == 255 || low == ~0U || source == ~0U || high == ~0U) {
         return ctx.Fail("native uniform shift mode");
     }
-    const u32 source = ctx.UniformRegister(ctx.insn.words[1]);
     // (high:0) shifted, high word, or (0:low) shifted, low word; both words live would need a funnel shift.
     u32 carrier = ~0U;
-    if (high_result && low == 63) carrier = ctx.UniformRegister(high);
-    else if (!high_result && high == 63) carrier = ctx.UniformRegister(low);
-    if (ctx.dest >= 63 || ctx.insn.words[1] >= 64 || source == ~0U || carrier == ~0U || ctx.native_predicate != 7)
-        return ctx.Fail("native uniform shift mode");
-    ctx.Emit((right ? MaxwellOp::ShrRegisterPt : MaxwellOp::ShlRegisterPt) | ctx.UniformRegister(static_cast<u32>(ctx.dest)) |
+    if (high_result && low == 255) carrier = high;
+    else if (!high_result && high == 255) carrier = low;
+    if (carrier == ~0U) return ctx.Fail("native uniform shift mode");
+    ctx.Emit((right ? MaxwellOp::ShrRegister : MaxwellOp::ShlRegister) | ctx.predicate | dst |
          (u64{carrier} << 8) | (u64{source} << 20) | (u64{wrap} << 39));
     return Outcome::Lowered;
 }
