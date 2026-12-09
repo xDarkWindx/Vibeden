@@ -1804,6 +1804,12 @@ bool PipelineCache::CanSkipDraw() const noexcept {
     if (draw_state.index_buffer.count <= 6 || draw_state.vertex_buffer.count <= 6) {
         return false;
     }
+    // Switch 2 titles also populate persistent atlases (e.g. font glyphs) with >6 vertices and no
+    // depth test; skipping those draws loses the glyph for the session (Eglantine #785 / 7a940ca1).
+    if (maxwell3d->GetNativeMacroEngine().native_turing &&
+        (maxwell3d->regs.zeta_enable == 0 || maxwell3d->regs.depth_test_enable == 0)) {
+        return false;
+    }
     return true;
 }
 
