@@ -445,11 +445,57 @@ private:
     std::array<bool, 8> m_event_taken{};
 };
 
+class IChatUserLayoutCustomizationShimScopedObject final
+    : public ServiceFramework<IChatUserLayoutCustomizationShimScopedObject> {
+public:
+    explicit IChatUserLayoutCustomizationShimScopedObject(Core::System& system_)
+        : ServiceFramework(system_, "nn::chat::IUserLayoutCustomizationShimScopedObject"),
+          m_context{system_, "chat:u:layout"} {
+        // clang-format off
+        static const FunctionInfo functions[] = {
+            {0, &IChatUserLayoutCustomizationShimScopedObject::ReplyZeroed, "Initialize"},
+            {1, D<&IChatUserLayoutCustomizationShimScopedObject::GetEvent>, "GetEvent"},
+            {12, &IChatUserLayoutCustomizationShimScopedObject::ReplyZeroed, "EndFullScreenWithLocalCameraAvailableSection"},
+        };
+        // clang-format on
+        RegisterHandlers(functions);
+        m_event = m_context.CreateEvent("ChatUserLayoutCustomizationEvent");
+    }
+
+    ~IChatUserLayoutCustomizationShimScopedObject() override {
+        m_context.CloseEvent(m_event);
+    }
+
+    Result GetEvent(OutCopyHandle<Kernel::KReadableEvent> out_event) {
+        LOG_DEBUG(Service_NGC, "called");
+        *out_event = &m_event->GetReadableEvent();
+        R_SUCCEED();
+    }
+
+private:
+    void ReplyZeroed(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_NGC, "called cmd={}", ctx.GetCommand());
+        IPC::ResponseBuilder rb{ctx, 4};
+        rb.Push(ResultSuccess);
+        rb.Push<u64>(0);
+    }
+
+    KernelHelpers::ServiceContext m_context;
+    Kernel::KEvent* m_event{};
+};
+
 class IChatVirtualCameraShimScopedObject final
     : public ServiceFramework<IChatVirtualCameraShimScopedObject> {
 public:
     explicit IChatVirtualCameraShimScopedObject(Core::System& system_)
         : ServiceFramework(system_, "nn::chat::IVirtualCameraShimScopedObject") {}
+};
+
+class IChatUserSelectiveTalkShimScopedObject final
+    : public ServiceFramework<IChatUserSelectiveTalkShimScopedObject> {
+public:
+    explicit IChatUserSelectiveTalkShimScopedObject(Core::System& system_)
+        : ServiceFramework(system_, "nn::chat::IUserSelectiveTalkShimScopedObject") {}
 };
 
 class IChatUserService final : public ServiceFramework<IChatUserService> {
@@ -458,7 +504,20 @@ public:
         // clang-format off
         static const FunctionInfo functions[] = {
             {0, D<&IChatUserService::GetUserShimScopedObject>, "GetUserShimScopedObject"},
+            {2, D<&IChatUserService::GetUserLayoutCustomizationShimScopedObject>, "GetUserLayoutCustomizationShimScopedObject"},
             {3, D<&IChatUserService::GetVirtualCameraShimScopedObject>, "GetVirtualCameraShimScopedObject"},
+            {4, D<&IChatUserService::GetUserSelectiveTalkShimScopedObject>, "GetUserSelectiveTalkShimScopedObject"},
+            {11, &IChatUserService::GetRoomInfo, "GetRoomInfo"},
+            {14, &IChatUserService::ReplyZeroed, "GetLocalCameraImageProcessingMode"},
+            {15, &IChatUserService::ReplyZeroed, "SetLocalCameraZoomMagnification"},
+            {16, &IChatUserService::ReplyZeroed, "GetLocalCameraZoomMagnification"},
+            {21, &IChatUserService::ReplyZeroed, "SetScreenSharingDisallowList"},
+            {22, &IChatUserService::ReplyZeroed, "ClearScreenSharingDisallowList"},
+            {23, &IChatUserService::ReplyZeroed, "SetScreenSharingMode"},
+            {40, &IChatUserService::ReplyZeroed, "GetRealtimeAudioLevels"},
+            {51, &IChatUserService::ReplyZeroed, "CalculateRequiredAudioStreamWorkBufferSize"},
+            {60, &IChatUserService::ReplyZeroed, "SetSharingKey"},
+            {61, &IChatUserService::ReplyZeroed, "ClearSharingKey"},
         };
         // clang-format on
         RegisterHandlers(functions);
@@ -470,11 +529,43 @@ public:
         R_SUCCEED();
     }
 
+    Result GetUserLayoutCustomizationShimScopedObject(
+        OutInterface<IChatUserLayoutCustomizationShimScopedObject> out_interface) {
+        LOG_DEBUG(Service_NGC, "called");
+        *out_interface = std::make_shared<IChatUserLayoutCustomizationShimScopedObject>(system);
+        R_SUCCEED();
+    }
+
     Result GetVirtualCameraShimScopedObject(OutInterface<IChatVirtualCameraShimScopedObject> out_interface,
                                             ClientProcessId process_id) {
         LOG_DEBUG(Service_NGC, "called, pid={}", process_id.pid);
         *out_interface = std::make_shared<IChatVirtualCameraShimScopedObject>(system);
         R_SUCCEED();
+    }
+
+    Result GetUserSelectiveTalkShimScopedObject(
+        OutInterface<IChatUserSelectiveTalkShimScopedObject> out_interface) {
+        LOG_DEBUG(Service_NGC, "called");
+        *out_interface = std::make_shared<IChatUserSelectiveTalkShimScopedObject>(system);
+        R_SUCCEED();
+    }
+
+private:
+    // Command 11 writes the 0xF0-byte nn::chat::RoomInfo (all zeroes outside a GameChat room,
+    // ported from Eglantine-Community/Eglantine c952e189).
+    void GetRoomInfo(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_NGC, "called");
+        constexpr std::array<u8, 0xF0> room_info{};
+        ctx.WriteBuffer(room_info);
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void ReplyZeroed(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_NGC, "called cmd={}", ctx.GetCommand());
+        IPC::ResponseBuilder rb{ctx, 4};
+        rb.Push(ResultSuccess);
+        rb.Push<u64>(0);
     }
 };
 
