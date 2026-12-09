@@ -697,14 +697,15 @@ bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
     // GPUBack when LookAtNativeAcquire resumed without DrainBack (acquire_equal=latched / acquire_answer=noted).
     OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->InvalidateGPUCache(); });
     // Suspending a native channel on a semaphore and resuming it is the normal flow (Bananza: ~40/s each). Log the
-    // first ones and then a running total, instead of a warning per event; the statistics count them all.
-    static std::atomic<u64> resumes{};
-    if (const u64 count = ++resumes; count <= 16 || count % 4096 == 0) {
+    // first ones and then the running total at powers of two (bounded in a long session; the budget restarts with the
+    // game), instead of a warning per event; the statistics count them all.
+    static Common::LogBudget resume_budget{16};
+    if (const auto note = resume_budget.Next(); note.log) {
         LOG_WARNING(HW_GPU,
                     "Native channel resumed after semaphore: channel={}, address={:#x}, current={}, required={} "
                     "(resumes so far: {})",
                     dma_pusher.channel_state.bind_id, native_acquire->address, acquire_observed,
-                    native_acquire->value, count);
+                    native_acquire->value, note.total);
     }
     native_acquire.reset();
     resume_memo.Clear();
@@ -835,10 +836,10 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                                 BackStats::Add(BackStats::shared.acquire_ops[0], 1);
                                 BackStats::Add(BackStats::shared.acquire_suspended, 1);
                             }
-                            static std::atomic<u64> no_drain_suspends{};
-                            if (const u64 n = no_drain_suspends.fetch_add(1, std::memory_order_relaxed) + 1;
-                                n == 1 || (n & 4095ULL) == 0) {
-                                LOG_INFO(HW_GPU, "[AcquireNoDrain] suspended without drain: total={}", n);
+                            // The first one, then the total at powers of two: bounded in a long session.
+                            static Common::LogBudget no_drain_budget{1};
+                            if (const auto note = no_drain_budget.Next(); note.log) {
+                                LOG_INFO(HW_GPU, "[AcquireNoDrain] suspended without drain: total={}", note.total);
                             }
                             return;
                         }
