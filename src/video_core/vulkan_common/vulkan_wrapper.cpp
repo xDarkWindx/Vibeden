@@ -994,8 +994,15 @@ std::vector<VkPhysicalDeviceToolProperties> PhysicalDevice::GetPhysicalDeviceToo
         return {};
     }
     dld->vkGetPhysicalDeviceToolProperties(physical_device, &num, nullptr);
-    std::vector<VkPhysicalDeviceToolProperties> properties(num);
-    dld->vkGetPhysicalDeviceToolProperties(physical_device, &num, properties.data());
+    // RenderDoc 1.47 on AMD's driver (instance 1.3) appends its own entry at index *pToolCount of the
+    // fill call, one past the capacity passed, whatever that capacity is: the heap broke at startup.
+    // The vector keeps one spare element past the capacity, and entries the call left blank are dropped.
+    std::vector<VkPhysicalDeviceToolProperties> properties(num + 1, VkPhysicalDeviceToolProperties{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TOOL_PROPERTIES, .pNext = nullptr});
+    u32 count = num;
+    dld->vkGetPhysicalDeviceToolProperties(physical_device, &count, properties.data());
+    properties.resize((std::min)(count, num + 1));
+    std::erase_if(properties, [](const VkPhysicalDeviceToolProperties& tool) { return tool.name[0] == 0; });
     return properties;
 }
 

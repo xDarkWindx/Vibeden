@@ -82,8 +82,12 @@ You can either use RenderDoc UI to launch Eden, or you can make Eden attach it i
 On Windows PowerShell:
 ```powershell
 $env:ENABLE_VULKAN_RENDERDOC_CAPTURE='1'
+$env:EDEN_POLICY='capture_compat=on'
 .\vibeden.exe
 ```
+`capture_compat=on` turns off what capture tools cannot follow (fastmem, descriptor buffers, the render thread and
+others; `src/core/policy_registry.h`). The AMD PC captured Bananza with RenderDoc 1.47 this way. A capture can be
+replayed and inspected from a script: `qrenderdoc.exe --python <script.py>` (the script has no `__file__`).
 When RenderDoc is attached, Eden logs the default Windows capture folder:
 ```text
 %LOCALAPPDATA%\Temp\RenderDoc
