@@ -13,6 +13,9 @@
     Branch       = 'dev'
     # Branch of origin that 'logs -Push' sends the saved logs to (optional; default 'logs').
     # LogsBranch = 'logs'
+    # Working runs kept per game by 'logs -Push' and 'logs -Pack', in logs\archived and on that branch (optional;
+    # default 8; 0 keeps everything). The performance history and the runs of the newest day stay outside the count.
+    # LogsKeepPerGame = 8
 
     BuildDir     = 'build'
     # Where -Pgo keeps the profile database and the training runs (optional; default <Install>\pgo).

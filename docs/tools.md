@@ -21,7 +21,7 @@ Pastas na máquina do usuário:
 | `vibeden.ps1 run -Profile <spec>` | Executa com ambiente limpo (sem herdar `EDEN_*`), salva log + `.info` + CSV + resumo `perf_report` |
 | `vibeden.ps1 run -Profile medio -Game <caminho> -DebugServer` | Abre o jogo direto com servidor de depuração (`127.0.0.1:6545`) |
 | `vibeden.ps1 tests [-Filter '<tag>'] [-Scenarios]` | Compila e roda `tests.exe` em `build-tests` (não toca o executável do jogo) |
-| `vibeden.ps1 logs -Push` / `logs -Pack` | Envia logs + CSVs para o branch remoto `logs` / empacota zip local |
+| `vibeden.ps1 logs -Push` / `logs -Pack` | Envia logs + CSVs para o branch remoto `logs` / empacota zip local. Os dois podam depois (`tools/logs-prune`): `logs\archived` e, no push, o branch |
 
 **Perfis** (`tools/windows/vibeden.profiles.psd1`): `play` (sem variáveis), `base` (`EDEN_BACK_THREAD_STATS=1`),
 `medio` (`=2`), `full` (`=3`), `verify`. Podem ser compostos na linha de comando:
@@ -111,6 +111,10 @@ Se o ambiente real (Windows/MSVC/jogo) estiver disponível, prefira validação 
   - `python3 -I tools/docs-check/docs_check.py --check` e `--commits <base>..<head>`
   - `python3 -I tools/code-index/code_index.py --check` (`--skeleton` imprime linhas faltantes)
   - `python3 -I tools/logs-index/logs_index.py --check` (regenera `docs/logs/INDEX.md`)
+  - `python3 -I tools/logs-prune/logs_prune.py folder <pasta> --dry-run` / `branch --repo . --rev origin/logs
+    --dry-run` (o que a regra de retenção tiraria: por jogo, 8 partidas de trabalho sem repetição de build e braço,
+    a rodada do dia mais novo inteira e o histórico de desempenho fora da conta; regra no docstring. Sem
+    `--dry-run`, `folder` apaga e `branch` devolve um commit sem mover ref — quem chama é o `vibeden.ps1`)
   - `python3 -I tools/stats-sites/stats_sites.py --check` (ao tocar sondas de `BackStats`)
   - `python3 -I tools/host-profile/host_profile.py check` (fatos Vulkan em `docs/reference/host-*/`)
   - `python3 -I tools/dumps/shader_zip.py` / `pipeline_cache.py` (corpus em `docs/dumps/`)

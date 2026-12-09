@@ -25,7 +25,8 @@
                  takes a name, several composed ('medio combo'), NAME=value pairs, or a mix (README, "Profiles");
                  without it, the profile 'play' (no variables)
       logs       list the saved logs, pack them into a zip to send (-Pack), or push them to the logs branch of
-                 origin for the planner to fetch (-Push)
+                 origin for the planner to fetch (-Push). Both then prune logs\archived, and -Push the branch too
+                 (tools\logs-prune: 8 working runs per game plus the performance history; LogsKeepPerGame)
       tests      configure and build the Catch2 'tests' target in its own build folder (TestBuildDir), run it
                  with a filter (-Filter, else TestFilter of the config, else every test) and save its output
                  as a log; -Scenarios also runs the L4 isolated-process scenarios (needs Python)
@@ -879,6 +880,35 @@ function Get-LogItems($out) {
         $_.Name -like '*.txt' -or $_.Name -like '*.txt.info' -or $_.Name -like '*.txt.frametimes*.csv' -or $_.Name -like '*.json' })
 }
 
+# Keeps the saved logs that still serve and removes the rest: tools\logs-prune (the user's rule of 2026-12-09: per
+# game, the round of the newest day whole, 8 working runs without repeats of a build and arm, and the performance
+# history outside that count). $toolArgs is 'folder <dir>' or 'branch --repo <dir> --rev <commit>'. Returns the
+# tool's RESULT ('unchanged', 'removed=<n>', 'commit=<id>') or $null when it did not run. Never fails a push or a
+# pack: without Python or the script, or on an error of the tool, it says so and the logs stay as they are.
+function Invoke-LogsPrune($cfg, $toolArgs) {
+    $keep = 8
+    if ($cfg.ContainsKey('LogsKeepPerGame')) { $keep = [int]$cfg.LogsKeepPerGame }
+    if ($keep -le 0) { Write-Host 'Logs not pruned: LogsKeepPerGame is 0 in the config.' -ForegroundColor Yellow; return $null }
+    $script = Join-Path $cfg.Source 'tools\logs-prune\logs_prune.py'
+    if (-not (Test-Path $script)) { Write-Host "Logs not pruned: $script not found." -ForegroundColor Yellow; return $null }
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
+    if (-not $py) { Write-Host 'Logs not pruned: no python in PATH.' -ForegroundColor Yellow; return $null }
+    # Windows PowerShell turns a redirected stderr line of a native command into an error under 'Stop'.
+    $ErrorActionPreference = 'Continue'
+    $text = @(& $py.Source -I $script @toolArgs --keep $keep 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    $result = $null
+    foreach ($line in $text) {
+        if ($line -like 'RESULT *') { $result = $line.Substring(7).Trim() } else { Write-Host $line }
+    }
+    if ($code -ne 0 -or -not $result) {
+        Write-Host "Logs not pruned: logs_prune.py failed (exit $code); nothing was removed." -ForegroundColor Yellow
+        return $null
+    }
+    return $result
+}
+
 # Sends the saved logs to the 'logs' branch of origin (LogsBranch in the config), one commit per push, under a folder
 # per day, and moves them to logs\archived like -Pack does. The planner fetches that branch: no zip to attach. It is
 # built with git plumbing on a temporary index, so neither the working tree nor the index of the source tree is touched,
@@ -923,6 +953,10 @@ function Invoke-PushLogs($cfg) {
         if ($parent) { $commit = (& git @identity -C $dir commit-tree $tree -p $parent -m $message) }
         else { $commit = (& git @identity -C $dir commit-tree $tree -m $message) }
         if ($LASTEXITCODE -ne 0 -or -not $commit) { throw 'git commit-tree failed.' }
+        # One push carries the new logs and the removal of the ones that no longer serve: the tool writes a commit
+        # on top of this one (its own temporary index, no ref moved). The runs of today all stay.
+        $pruned = Invoke-LogsPrune $cfg @('branch', '--repo', $dir, '--rev', $commit)
+        if ($pruned -like 'commit=*') { $commit = $pruned.Substring(7) }
         & git -C $dir push origin "${commit}:refs/heads/$branch"
         if ($LASTEXITCODE -ne 0) { throw "git push to the $branch branch failed (the logs stay in $out; -Pack still works)." }
     } finally {
@@ -936,6 +970,7 @@ function Invoke-PushLogs($cfg) {
     New-Item -ItemType Directory -Force $archived | Out-Null
     $items | Move-Item -Destination $archived -Force
     Write-Host "Moved $($items.Count) files to $archived" -ForegroundColor Green
+    $null = Invoke-LogsPrune $cfg @('folder', $archived)
 }
 
 function Invoke-Logs($cfg) {
@@ -957,6 +992,7 @@ function Invoke-Logs($cfg) {
     New-Item -ItemType Directory -Force $archived | Out-Null
     $items | Move-Item -Destination $archived
     Write-Host "Moved $($items.Count) files to $archived" -ForegroundColor Green
+    $null = Invoke-LogsPrune $cfg @('folder', $archived)
 }
 
 # ---------------------------------------------------------------------------------------------- misc
