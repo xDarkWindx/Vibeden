@@ -91,7 +91,8 @@ verbosidade ou atraso desnecessários.
   exclusivo: pode ser ajuste por título). Porte próprio em contrato/dono/thread/padrão, sempre melhorado; referência
   não é teto.
 - **Políticas e diagnóstico:** escolha duradoura entra em `src/core/policy_registry.h` (`EDEN_POLICY`); diagnóstico
-  desligado por padrão, com teste barato no caminho quente e interferência declarada (5.9, 5.10).
+  desligado por padrão, com teste barato no caminho quente e interferência declarada (5.9, 5.10). Log padrão: sem
+  linha periódica.
 
 ### 4.1 Mitigações declaradas e experimentos
 
