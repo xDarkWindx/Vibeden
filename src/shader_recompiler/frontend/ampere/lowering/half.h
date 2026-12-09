@@ -70,11 +70,15 @@ inline Outcome LowerHalfFusedMultiplyAdd(Context& ctx) {
     auto a = ctx.HalfSourceOf(0);
     auto b = ctx.HalfSourceOf(1);
     const auto c = ctx.HalfSourceOf(2);
-    if (ctx.insn.Bits(86, 1)) { // H0_NH1: negate only the upper packed component.
+    if (ctx.insn.Bits(86, 1)) {
         if (b.swizzle != 0 || b.absolute || b.reg >= 250)
             return ctx.Fail("native half mixed-sign source mode");
-        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchB | (u64{b.reg} << 8) |
-             (u64{0x80000000} << 20) | (u64{2} << 53));
+        // H0_NH1 swaps the FP16 halves and negates the new low half (ported from Eglantine 77952c8d
+        // / zortos293/lichii lower_to_maxwell.h:692).
+        ctx.Emit(MaxwellOp::ShfLeftImmediate | ctx.predicate | ScratchB | (u64{b.reg} << 8) |
+                 (u64{16} << 20) | (u64{b.reg} << 39));
+        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchB | (u64{ScratchB} << 8) |
+                 (u64{0x8000} << 20) | (u64{2} << 53));
         b.reg = ScratchB;
     }
     if (b.absolute || c.absolute || (a.absolute && a.reg >= 248))
@@ -91,6 +95,16 @@ inline Outcome LowerHalfFusedMultiplyAdd(Context& ctx) {
          (u64{ctx.insn.Bits(77, 1)} << 32) | (u64{c.swizzle} << 35) |
          (u64{precision} << 37) | (u64{c.reg} << 39) | (u64{a.swizzle} << 47));
     if (relu) {
+        // Ampere's trailing predicate enables ReLU; it is not a predicate output.
+        // Keep the ordinary FMA result when it is false, including negative zero (ported from
+        // zortos293/lichii lower_to_maxwell.h:715).
+        const u32 relu_predicate = ctx.insn.Bits(87, 4);
+        if (relu_predicate != 7) {
+            ctx.Emit(ctx.Base(MaxwellOp::MovRegister) | (u64{ScratchE} << 20) | (u64{15} << 39));
+            ctx.program.relocations.push_back(
+                {static_cast<u32>(ctx.program.result.instructions.size()), ctx.index + 1});
+            ctx.Emit(MaxwellOp::Bra | (u64{relu_predicate ^ 8U} << 16));
+        }
         // Clamp the rounded binary16 lanes, preserving positive infinity
         // and canonicalizing either sign of NaN without saturating to one.
         ctx.SavePredicate();
@@ -116,9 +130,6 @@ inline Outcome LowerHalfFusedMultiplyAdd(Context& ctx) {
             }
         }
         ctx.RestorePredicate();
-        if (ctx.insn.Bits(87, 4) != 7)
-            ctx.Emit(ctx.Base(MaxwellOp::SelRegister) | (ctx.dest << 8) | (u64{ScratchE} << 20) |
-                 (u64{ctx.insn.Bits(87, 4)} << 39));
     }
     return Outcome::Lowered;
 }

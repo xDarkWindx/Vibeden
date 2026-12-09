@@ -75,7 +75,10 @@
 //     surface stores with coherent image barriers and packed R16 shadow backing.
 //   Translation 15 (records unchanged): TexturePass skips memory loads, texture results, and float math when
 //     tracking cbuf handles across reused-register Phi webs, with cycle protection for BitwiseOr32.
+//   Translation 16 (records unchanged): SPIR-V UndefU1/UndefU32 emit false/0 instead of OpUndef by default.
+//   Record 13 / Translation 17: Ampere HFMA2 H0_NH1 swaps halves and negates low half, HFMA2.RELU predicate
+//     preserves un-clamped value on false, and SPIR-V Clamp/FPMin/FPMax use NaN-defined OpNMin/OpNMax.
 namespace Shader {
-inline constexpr u32 RECORD_REVISION = 12;
-inline constexpr u32 TRANSLATION_REVISION = 15;
+inline constexpr u32 RECORD_REVISION = 13;
+inline constexpr u32 TRANSLATION_REVISION = 17;
 } // namespace Shader
