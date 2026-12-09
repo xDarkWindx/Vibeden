@@ -108,9 +108,15 @@ inline std::vector<CaptureIndirectBranch> TrackCaptureIndirectBranches(std::span
         std::optional<u32> shift_index;
         for (u32 index = *load_index; index-- > 0;) {
             const auto& instruction = code[index];
-            if (instruction.Bits(0, 12) == 0x819 && instruction.Bits(12, 4) == 7 &&
+            const bool is_shf_l2 =
+                instruction.Bits(0, 12) == 0x819 && instruction.Bits(12, 4) == 7 &&
                 instruction.Bits(16, 8) == selector && instruction.words[1] == 2 &&
-                instruction.words[2] == 0x000006ff) {
+                instruction.words[2] == 0x000006ff;
+            const bool is_imad_mul4 =
+                instruction.Bits(0, 12) == 0x824 && instruction.Bits(12, 4) == 7 &&
+                instruction.Bits(16, 8) == selector && instruction.words[1] == 4 &&
+                instruction.words[2] == 0x078e00ff;
+            if (is_shf_l2 || is_imad_mul4) {
                 shift_index = index;
                 break;
             }

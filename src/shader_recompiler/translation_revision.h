@@ -80,7 +80,10 @@
 //     preserves un-clamped value on false, and SPIR-V Clamp/FPMin/FPMax use NaN-defined OpNMin/OpNMax.
 //   Translation 18 (records unchanged): native LDG.CG propagates coherent global memory to SPIR-V SSBO Coherent
 //     decoration, and OpControlBarrier carries UniformMemory/ImageMemory when global/image memory is written or coherent.
+//   Record 14 / Translation 19: Ampere USEL scans back up to 8 non-uniform non-branching instructions to fold
+//     UISETP + USEL into IMNMX.U32 for indirect jump-table tracking (ported from Djihads80/eglantine cefcf3a9);
+//     ProgramCapture recognizes IMAD.SHL.U32 (0x824 * 4) beside SHF.L for BRX jump-table capture.
 namespace Shader {
-inline constexpr u32 RECORD_REVISION = 13;
-inline constexpr u32 TRANSLATION_REVISION = 18;
+inline constexpr u32 RECORD_REVISION = 15;
+inline constexpr u32 TRANSLATION_REVISION = 20;
 } // namespace Shader

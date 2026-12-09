@@ -9,6 +9,7 @@
 // integer family. The scan lists (uniform bank use) stay in lowering/scan.h.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include "common/common_types.h"
 #include "shader_recompiler/frontend/ampere/lowering/context.h"
@@ -54,11 +55,31 @@ inline Outcome LowerUniformSelect(Context& ctx) {
     if (condition > 6 || target == ~0U || a == ~0U || b == ~0U || guard == 15 ||
         (ctx.insn.words[2] & ~0x07800000U) != 0x08000000U)
         return ctx.Fail("native uniform select mode");
-    if (ctx.opcode == 0x887 && guard == 7 && ctx.index > 0 && ctx.insn.words[1] <= 0x7ffff &&
-        ctx.program.code[ctx.index - 1].Bits(0, 12) == 0x88c &&
-        ctx.program.code[ctx.index - 1].Bits(24, 8) == ctx.insn.Bits(24, 8) &&
-        ctx.program.code[ctx.index - 1].words[1] == ctx.insn.words[1] &&
-        ctx.program.code[ctx.index - 1].words[2] == (0x0bf01070U | (condition << 17)) &&
+    // The clamp's UISETP may sit a few instructions back, with only instructions between that
+    // write no uniform state and do not branch, and no branch seen so far landing between them
+    // (ported from Djihads80/eglantine cefcf3a9 / bf70d95e).
+    u32 compare = ctx.index;
+    for (u32 back = 1; back <= 8 && back <= ctx.index; ++back) {
+        const u32 earlier = ctx.program.code[ctx.index - back].Bits(0, 12);
+        const u32 datapath = earlier & 0x1ff;
+        if (earlier == 0x88c) {
+            compare = ctx.index - back;
+            break;
+        }
+        if ((datapath >= 0x080 && datapath <= 0x0bf) || (datapath >= 0x1c2 && datapath <= 0x1c4) ||
+            (earlier >= 0x940 && earlier <= 0x95f)) {
+            break;
+        }
+    }
+    const bool target_between = std::ranges::any_of(ctx.program.relocations, [&](const Relocation& r) {
+        return r.target > compare && r.target <= ctx.index;
+    });
+    if (ctx.opcode == 0x887 && guard == 7 && compare < ctx.index && !target_between &&
+        ctx.insn.words[1] <= 0x7ffff &&
+        ctx.program.code[compare].Bits(12, 4) == 7 &&
+        ctx.program.code[compare].Bits(24, 8) == ctx.insn.Bits(24, 8) &&
+        ctx.program.code[compare].words[1] == ctx.insn.words[1] &&
+        ctx.program.code[compare].words[2] == (0x0bf01070U | (condition << 17)) &&
         ctx.insn.words[2] == (0x08000000U | (condition << 23))) {
         // Preserve the unsigned clamp idiom for indirect-table analysis.
         ctx.Emit(MaxwellOp::IMnmxImmediatePt | target | (u64{a} << 8) |
