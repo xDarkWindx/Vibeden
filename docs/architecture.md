@@ -14,9 +14,10 @@ para cumpri-los é fundação (`AGENTS.md` 4.2), com teto medido antes.
 
 - **Regras práticas do núcleo:**
   1. **Zero `if` por jogo:** toda descoberta vira regra geral do hardware no contrato responsável, com teste que roda
-     sem o jogo (harness, programa em `docs/dumps/`, roteiro em `tools/debug-server/routes/`). Casar por identidade
-     (hash de macro ou de programa) só como substituto equivalente ao caminho geral, que segue existindo como queda
-     (`HLE_MACRO_ELEM` e `Fallback` em `video_core/macro.cpp`); nunca para mudar o resultado de um título.
+     sem o jogo (harness, programa em `docs/dumps/`; quando precisa do jogo ao vivo, roteiro em
+     `tools/debug-server/routes/`). Casar por identidade (hash de macro ou de programa) só como substituto equivalente
+     ao caminho geral, que segue existindo como queda (`HLE_MACRO_ELEM` e `Fallback` em `video_core/macro.cpp`); nunca
+     para mudar o resultado de um título.
   2. **Paga quem usa:** caminho caro atrás de teste barato, sempre medido.
   3. **Uma fonte de verdade por fato, com dono:** os caches (thread de trás) são donos do conteúdo e das faixas exatas;
      outras threads consomem o que eles publicam, sem consultar os caches diretamente.
@@ -35,14 +36,15 @@ para cumpri-los é fundação (`AGENTS.md` 4.2), com teto medido antes.
      produtor dos bytes (escrito pela GPU, o guest ainda não os tem). Produtor só é descartado com caminho de
      devolução, ou sob mitigação declarada com alarme (`contained_images=discard`, `[ContainedImages]`).
   9. **Um fato, um número:** não fundir num contador de "versão" fatos com dono e ritmo diferentes (tabela em 2).
-  10. **Decidir sem efeito, aplicar idempotente:** decisão nova (acerto/falta, postar/emprestar) é função pura de
-      valores, devolve motivo (como `LendReason`) e mora em header sem Vulkan, trava, `getenv` ou log, testado em
-      harness na nuvem; aplicar é "garanta que está em dia", não evento entregue uma única vez.
+  10. **Decidir sem efeito, preparar idempotente:** para código que fica (experimentos seguem `AGENTS.md` 4.1), decisão
+      nova (acerto/falta, postar/emprestar) é função pura de valores, devolve motivo (como `LendReason`) e mora em
+      header sem Vulkan, trava, `getenv` ou log, testado em harness na nuvem; preparar/sincronizar estado é "garanta
+      que está em dia", não evento entregue uma única vez (emissão de draw, query ou marcação de escrita não se repete).
 - **Técnica de engine, na forma que serve a um emulador:**
   - *Dados:* contíguos nas tabelas quentes e arena por quadro onde medido; sem ECS.
   - *Referências:* o que cruza thread ou sobrevive ao tick vai como valor (índice + geração ou tick) ou cópia no
-    pacote (`render_thread.h`), nunca ponteiro para estado da dona. `Common::SlotId` é índice sem geração: só vale
-    dentro da thread dona do cache.
+    pacote (`render_thread.h`), nunca ponteiro para estado mutável da dona. `Common::SlotId` é índice sem geração: só
+    vale dentro da thread dona do cache.
   - *Dependências:* cada operação declara o que lê e escreve para emitir a barreira mínima e não encerrar render pass
     à toa (`video_core/feedback_barrier.h`); a ordem é a do guest, sem render graph que reordene.
   - *Backend:* sem RHI enquanto o Vulkan for o único backend de desempenho; o corte é regra neutra ↔ adaptador `vk_*`.
@@ -64,13 +66,13 @@ para cumpri-los é fundação (`AGENTS.md` 4.2), com teto medido antes.
 | --- | --- |
 | Versão dos bytes (CPU ou GPU escreveu por último) | `GPUDirtyMemoryManager`, `buffer_cache/word_manager.h` (`Type`), `buffer_cache/buffer_write_states.h` |
 | Identidade do mapeamento GPU → dispositivo | `MapGeneration` (`video_core/map_generation.h`) |
-| Geração do descritor (entrada de tabela mudou) | `DescriptorTable` (`texture_cache/descriptor_table.h`) |
+| Geração de view/descritor (view, banco, slot ou payload mudou) | `TextureCache::view_generation`/`bank_generation` (`texture_cache/texture_cache_base.h`), `ConfirmedGpuImages` (`slot_generation`), `UpdateDescriptorQueue::Generation` (`renderer_vulkan/vk_update_descriptor.h`); bytes TIC/TSC em `DescriptorTable` (`texture_cache/descriptor_table.h`) |
 | Trabalho processado (posição no anel) | `GpuSplit` (`write_position`, `consumed`; `video_core/gpu_split.h`) |
 | Dependência satisfeita (acquire × release) | `ReleaseNotes` (`engines/acquire_answer.h`), `GpuSplit::NoteQueuedRelease` |
 | Conclusão física na GPU | `FenceManager`, tick de `vk_master_semaphore.h` |
 | Publicação para outra thread | `query_cache/query_publication.h`, `DiscardWatch::Publish` |
 | Vida do objeto na GPU | `DelayedDestructionRing`, `vk_resource_pool.h` |
-| Invalidação com motivo | `InvalidateDescriptor` (`video_core/staging_invalidate.h`), `DiscardedRanges` |
+| Descarte / invalidação com motivo (e visibilidade host separada) | `DiscardedRanges` (`texture_cache/discarded_ranges.h`), `SupersededTarget::Reason` (`texture_cache/superseded_target.h`); visibilidade CPU/VMA em downloads é outro fato (`InvalidateDescriptor` em `video_core/staging_invalidate.h`) |
 
 **Invariantes de núcleo (não quebrar):**
 - `GPUDirtyMemoryManager` (`src/core/gpu_dirty_memory_manager.h`): preservar **W1** (um escritor por gerenciador) e
@@ -100,18 +102,20 @@ para cumpri-los é fundação (`AGENTS.md` 4.2), com teto medido antes.
 [GPUBack — Trás (E)]     vk_rasterizer.cpp, caches, render_view.h
   • Dona de BufferCache, TextureCache, QueryCache e PipelineCache.
   • Prepara metade de buffers/estado e decide o que postar vs. emprestar.
-  uniform_keep_reuse=pool, exact_query_flush=on, payload_query_on_engine=fence,
-    coalesced_signal_wait=none, handle_table_read=staged,
-    e2_samples_budget=e2-2 (com uniform-align), posted_blit=on, wfi_guest_sync=carry,
-    native_acquire_fences=idle.
+    Padrões: uniform_keep_reuse=pool, exact_query_flush=on,
+    payload_query_on_engine=fence, coalesced_signal_wait=none,
+    handle_table_read=staged, e2_samples_budget=e2-2 (com uniform-align),
+    posted_blit=on, posted_buffer_ops=on, posted_fence=on,
+    wfi_guest_sync=carry, native_acquire_fences=idle,
+    inline_upload_defer=caches, feedback_barrier=written, color_feedback=written.
        │ pacotes em anel SPSC (render_thread.h)
        ▼
 [GPURender — Render (R)] render_thread.h (render_thread=on, só Vulkan)
   • Consome pacotes postados por E (draws simples, tabelas de handle, clears,
-    blits, reports de amostras, WFI guest sync; opt-in: posted_dispatch,
-    posted_fence, posted_buffer_ops) e grava comandos Vulkan em paralelo.
+    blits, buffer ops, reports de amostras, WFI guest sync; opt-in:
+    posted_dispatch=on, posted_fence=post) e grava comandos Vulkan em paralelo.
   • Casos fora do conjunto elegível usam LendDraw (E estaciona, R executa).
-  • Recusada automaticamente no driver proprietário AMD (OpenGL roda off).
+  • OpenGL ignora a chave e roda tudo na thread que prepara.
        │ command buffers / fences
        ▼
 [Vulkan Worker + Fence Thread]  fence_manager.h, vk_scheduler.cpp
@@ -126,15 +130,15 @@ para cumpri-los é fundação (`AGENTS.md` 4.2), com teto medido antes.
   - páginas quietas (`quiet_pages.h`, `QuietOwner`),
   - páginas escritas pela GPU (`gpu_written_pages.h`, `gpu_written_registry.h`),
   - espelho sem trava de escritas seguradas (`held_write_answer=mirror`, reduz disputa em `buffer_cache.mutex`),
-  - imagens vivas (`LiveImagePages`), keeps de uniforme (`UniformKeepPages` e `UniformPoolPages` sob
+  - imagens vivas (`LiveImagePages`), keeps de uniforme (`UniformKeepPages` e `UniformPoolPages`, opt-in sob
     `uniform_keep_index=page`),
-  - marcas de render (`RenderMarks` sob `render_marks=ledger`) e reports ativos (`ActiveReportPages`).
+  - marcas de render (`RenderMarks`, opt-in sob `render_marks=ledger`) e reports ativos (`ActiveReportPages`).
 - **Escritas da CPU do convidado:** `GPUDirtyMemoryManager` com grão padrão de 4 B (`held_write_grain=grain-4`);
-  caminhos opt-in para reduzir espera em `OnCPUWrite`: `cpu_write_texture_notice=map` (texturas) e
+  caminhos padrão para reduzir espera em `OnCPUWrite`: `cpu_write_texture_notice=map` (texturas) e
   `cpu_write_buffer_notice=self` (BW3, buffers com estado de 2 bits em `buffer_write_states.h`).
 - **Leituras da CPU do convidado (`native_read_back=trap-early`):** em canais nativos Vulkan, escritas da GPU armam
   armadilhas nas páginas em vez de copiar tudo em cada fence; páginas já lidas recebem cópia adiantada e pousam em lote
-  (`read_landing=batch`, teto 8 MiB/quadro e 64 em voo). Proteção seletiva por dono opt-in:
+  (`read_landing=batch`, teto 8 MiB/quadro e 64 em voo). Proteção seletiva por dono padrão:
   `guest_read_protection=owner` (`src/core/read_trap_pages.h`).
 - **Command lists escritas pela GPU (`gpu_written_lists=indirect`):** entradas suportadas vão por draw indireto sem
   leitura de volta pela frente (`gpu_written_list_indirect.h`); demais entradas caem no `cut` (`gpu_list_reads=auto`).
@@ -156,7 +160,7 @@ para cumpri-los é fundação (`AGENTS.md` 4.2), com teto medido antes.
 
 ### 3.4 Políticas L4 (`src/core/policy_registry.h`)
 
-- Fonte única de verdade das ~48 políticas (`EDEN_POLICY=nome=modo,...`), lidas uma vez por processo (transação
+- Fonte única de verdade das 51 políticas (`EDEN_POLICY=nome=modo,...`), lidas uma vez por processo (transação
   atômica: erro em qualquer item descarta o `EDEN_POLICY` e loga `LOG_ERROR`) e anunciadas em `[Policy] effective`.
 - Muitas políticas têm modo `verify` (roda o caminho exato e compara com o relaxado, exigindo `0` divergências antes
   de virar padrão).
