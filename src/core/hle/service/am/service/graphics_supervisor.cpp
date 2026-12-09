@@ -674,8 +674,10 @@ public:
             {272, &IVi2Session::UnregisterRequestGroupMonitor, "UnregisterDisplayMonitor272"},
             {301, &IVi2Session::SetDisplayParameter301, "SetDisplayParameter301"},
             {51, &IVi2Session::ConfigureRequestGroups, "ConfigureRequestGroups"},
+            {53, &IVi2Session::GetRecordedTimestamps, "GetRecordedTimestamps"},
             {101, &IVi2Session::OpenDisplay, "OpenDisplay"},
             {102, &IVi2Session::CloseDisplay, "CloseDisplay"},
+            {103, &IVi2Session::QueryDisplayRefreshRate, "QueryDisplayRefreshRate"},
             {111, &IVi2Session::OpenEndpoint, "OpenEndpoint"},
             {112, &IVi2Session::CloseEndpoint, "CloseEndpoint"},
             {201, &IVi2Session::RegisterClientState, "RegisterClientState"},
@@ -1071,6 +1073,9 @@ private:
         }
         state.queued[slot] = queue_slot;
         state.available &= ~(u64{1} << slot);
+        if (const u32 recorder = packet[18] & 0xf; recorder != 0) {
+            m_recorded_ticks[recorder - 1] = system.CoreTiming().GetClockTicks();
+        }
         if (fence_id != ~u32{0}) {
             const std::weak_ptr<IVi2Session> weak =
                 std::static_pointer_cast<IVi2Session>(shared_from_this());
@@ -1287,6 +1292,51 @@ private:
     }
     static constexpr u32 SdrPeakLuminanceNits = 400;
     static constexpr u32 HdrPaperWhiteNits = 203;
+
+    // nn::vi2::QueryDisplayRefreshRate(display name): u32 refresh rate in Hz, then a bool (u64 total).
+    // Ported from zortos293/lichii nx2 (nx2_gsv.h:QueryDisplayRefreshRate).
+    void QueryDisplayRefreshRate(HLERequestContext& ctx) {
+        const auto* packet = ctx.CommandBuffer();
+        const u64 name = u64{packet[2]} | (u64{packet[3]} << 32);
+        Result result = Kernel::ResultInvalidCombination;
+        if (packet[0] == 0x77 && packet[1] == 2) {
+            result = name == 0 ? Result{ErrorModule::VI, 4}
+                               : IsKnownDisplayName(name) ? ResultSuccess : Result{ErrorModule::VI, 7};
+        }
+        IPC::ResponseBuilder rb{ctx, 4};
+        rb.Push(result.raw);
+        rb.Push<u32>(result.IsSuccess() ? 60U : 0U);
+        rb.Push<u32>(0);
+    }
+
+    // Command 53: GetRecordedTimestamps(B buffer, u32 recorder, u64 checkpoint bits, u64 max count).
+    // Returns one u64 tick per requested checkpoint bit from the matching present recorder (word 18).
+    // Ported from zortos293/lichii nx2 (nx2_gsv.h:GetRecordedTimestamps).
+    void GetRecordedTimestamps(HLERequestContext& ctx) {
+        const auto* w = ctx.CommandBuffer();
+        const u32 recorder = w[5];
+        const u64 checkpoints = (u64{w[6]} | (u64{w[7]} << 32)) & 0x1f;
+        const u64 max_count = u64{w[8]} | (u64{w[9]} << 32);
+        if (recorder >= m_recorded_ticks.size() || !m_recorded_ticks[recorder]) {
+            IPC::ResponseBuilder rb{ctx, 5};
+            rb.Push(ResultSuccess.raw);
+            rb.Push<u32>(0);
+            rb.Push<u32>(0);
+            rb.Push<u32>(1);
+            return;
+        }
+        const size_t count = static_cast<size_t>((std::min<u64>)(std::popcount(checkpoints), max_count));
+        std::vector<u64> ticks(count, *m_recorded_ticks[recorder]);
+        const size_t size = (std::min)(ticks.size() * sizeof(u64), ctx.GetWriteBufferSize(0));
+        if (size != 0) {
+            ctx.WriteBuffer(ticks.data(), size, 0);
+        }
+        IPC::ResponseBuilder rb{ctx, 5};
+        rb.Push(ResultSuccess.raw);
+        rb.Push<u32>(static_cast<u32>(size));
+        rb.Push<u32>(0);
+        rb.Push<u32>(0);
+    }
 
     void GetHdrStatus(HLERequestContext& ctx) {
         const auto* packet = ctx.CommandBuffer();
@@ -1620,6 +1670,7 @@ private:
     std::shared_ptr<NativeImageRegistry> m_images;
     u64 m_images_queued{};              ///< images queued for display by this session (QueueNativeImage), exact
     Common::LogBudget m_queued_budget{}; ///< which of them get a log line
+    std::array<std::optional<u64>, 15> m_recorded_ticks{}; ///< command 53 recorders, keyed by present word 18
     std::shared_ptr<Core::Timing::EventType> m_release_poll;
     std::shared_ptr<Core::Timing::EventType> m_release_now;
     std::atomic<bool> m_release_now_pending{false};
