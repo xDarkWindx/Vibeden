@@ -63,7 +63,9 @@
 //   Translation 10 (records unchanged): every SPIR-V compare-exchange loop (emulated atomics, sub-word stores) carries
 //     the value the exchange returned instead of loading the word again each turn (a stale load never matched on AMD:
 //     a GPU hang in an Ocarina compute program, docs/findings.md); the f16x2 loops store a U32 word.
+//   Translation 11 (records unchanged): dynamic texture arrays combined with a separate fixed secondary sampler word
+//     are tracked and bound with an unindexed secondary word; conditional Phis are resolved before buffer-handle checks.
 namespace Shader {
 inline constexpr u32 RECORD_REVISION = 9;
-inline constexpr u32 TRANSLATION_REVISION = 10;
+inline constexpr u32 TRANSLATION_REVISION = 11;
 } // namespace Shader

@@ -826,7 +826,7 @@ const VideoCommon::CompactTextureTable* GraphicsPipeline::LookupOrDecodeSharedCb
         const u64 offset = u64{index} << desc.size_shift;
         if (desc.has_secondary) {
             const u32 lhs_raw{primary_word(offset) << desc.shift_left};
-            const u32 rhs_raw{secondary_word(offset) << desc.secondary_shift_left};
+            const u32 rhs_raw{secondary_word(0) << desc.secondary_shift_left};
             decode_handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
         } else {
             decode_handles.push_back(TexturePair(primary_word(offset), via_header_index));
@@ -1154,14 +1154,14 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                     return refuse();
                 }
                 const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
+                const u64 s_span = sizeof(u32);
                 const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
                 const GPUVAddr secondary =
                     desc.has_secondary ? cbufs[desc.secondary_cbuf_index].address + desc.secondary_cbuf_offset : 0;
                 const u64 last_offset = u64{desc.cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
-                const u64 last_secondary = u64{desc.secondary_cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
-                if (last_offset > 0xffffffffull || (desc.has_secondary && last_secondary > 0xffffffffull) ||
+                if (last_offset > 0xffffffffull ||
                     memory.OverlapsSyncpointShim(primary, span) ||
-                    (desc.has_secondary && memory.OverlapsSyncpointShim(secondary, span))) {
+                    (desc.has_secondary && memory.OverlapsSyncpointShim(secondary, s_span))) {
                     return refuse();
                 }
                 // Compact capture: only copy bytes actually inside the bound constant buffer(s);
@@ -1169,13 +1169,13 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 const u64 p_inside =
                     VideoCommon::CbufArrayRead::BytesInside(span, desc.cbuf_offset, cbufs[desc.cbuf_index].size);
                 const u64 s_inside = desc.has_secondary
-                                         ? VideoCommon::CbufArrayRead::BytesInside(span, desc.secondary_cbuf_offset,
+                                         ? VideoCommon::CbufArrayRead::BytesInside(s_span, desc.secondary_cbuf_offset,
                                                                                    cbufs[desc.secondary_cbuf_index].size)
                                          : u64{0};
                 RV::BlockCapture& block = capture.AddBlock(desc_key);
                 block.primary_inside_bytes = static_cast<u32>(p_inside);
                 block.secondary_inside_bytes = static_cast<u32>(s_inside);
-                block.past_bound_bytes = (span - p_inside) + (desc.has_secondary ? (span - s_inside) : u64{0});
+                block.past_bound_bytes = (span - p_inside) + (desc.has_secondary ? (s_span - s_inside) : u64{0});
                 const std::span<u8> dst = capture.AllocateBlockBytes(block, p_inside + s_inside);
                 const auto read_into = [&](GPUVAddr base, u8* out, u64 bytes) {
                     if (bytes == 0) {
@@ -1547,9 +1547,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
             }
             for (u32 index = 0; index < desc.count; ++index) {
                 add(desc.cbuf_index, desc.cbuf_offset, desc.size_shift, index);
-                if (desc.has_secondary) {
-                    add(desc.secondary_cbuf_index, desc.secondary_cbuf_offset, desc.size_shift, index);
-                }
+            }
+            if (desc.has_secondary && desc.count > 0) {
+                add(desc.secondary_cbuf_index, desc.secondary_cbuf_offset, 0, 0);
             }
         }
         for (const auto& desc : info.image_descriptors) {
@@ -1837,7 +1837,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                           std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
                 if (desc.has_secondary) {
                     ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
-                    const u32 second_offset{desc.secondary_cbuf_offset + index_offset};
+                    const u32 second_offset{desc.secondary_cbuf_offset};
                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
                                                  second_offset};
                     const u32 lhs_raw{word_in(desc.cbuf_index, offset, addr) << desc.shift_left};
@@ -2107,6 +2107,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable* {
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
+            const u64 s_span = sizeof(u32);
             const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
             GPUVAddr secondary{};
             if (desc.has_secondary) {
@@ -2116,17 +2117,16 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             // read_handle computes offsets in 32 bits; keep to arrays where that cannot wrap, and away
             // from the syncpoint shim (Read<u32> serves it from the syncpoint manager).
             const u64 last_offset = u64{desc.cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
-            const u64 last_secondary = u64{desc.secondary_cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
-            if (last_offset > 0xffffffffull || (desc.has_secondary && last_secondary > 0xffffffffull) ||
+            if (last_offset > 0xffffffffull ||
                 gpu_memory->OverlapsSyncpointShim(primary, span) ||
-                (desc.has_secondary && gpu_memory->OverlapsSyncpointShim(secondary, span))) {
+                (desc.has_secondary && gpu_memory->OverlapsSyncpointShim(secondary, s_span))) {
                 return nullptr;
             }
             // S18 D1: only the bytes inside the bound constant buffer are read; the rest of the array reads as 0.
             const u64 p_inside =
                 VideoCommon::CbufArrayRead::BytesInside(span, desc.cbuf_offset, cbufs[desc.cbuf_index].size);
             const u64 s_inside = desc.has_secondary
-                                     ? VideoCommon::CbufArrayRead::BytesInside(span, desc.secondary_cbuf_offset,
+                                     ? VideoCommon::CbufArrayRead::BytesInside(s_span, desc.secondary_cbuf_offset,
                                                                                cbufs[desc.secondary_cbuf_index].size)
                                      : u64{0};
             cbuf_words.resize(p_inside + s_inside);
@@ -2136,7 +2136,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             if (s_inside != 0) {
                 gpu_memory->ReadBlockUnsafe(secondary, cbuf_words.data() + p_inside, s_inside);
             }
-            const u64 past_bound = (span - p_inside) + (desc.has_secondary ? (span - s_inside) : u64{0});
+            const u64 past_bound = (span - p_inside) + (desc.has_secondary ? (s_span - s_inside) : u64{0});
             if (stats) {
                 compact_stats.cbuf_past_bound_bytes += past_bound;
             }
@@ -2887,7 +2887,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                           std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
                 if (desc.has_secondary) {
                     ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
-                    const u32 second_offset{desc.secondary_cbuf_offset + index_offset};
+                    const u32 second_offset{desc.secondary_cbuf_offset};
                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
                                                  second_offset};
                     const u32 lhs_raw{word_in(desc.cbuf_index, offset, addr) << desc.shift_left};
@@ -3206,21 +3206,21 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                     CountCaptureResult(RV::CaptureResult::Miss); // read below from memory, ahead of E (declared, counted)
                 }
                 const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                const u64 s_span = sizeof(u32);
                 GPUVAddr secondary{};
                 if (desc.has_secondary) {
                     ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
                     secondary = cbufs[desc.secondary_cbuf_index].address + desc.secondary_cbuf_offset;
                 }
                 const u64 last_offset = u64{desc.cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
-                const u64 last_secondary = u64{desc.secondary_cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
-                if (last_offset > 0xffffffffull || (desc.has_secondary && last_secondary > 0xffffffffull) ||
+                if (last_offset > 0xffffffffull ||
                     gpu_memory->OverlapsSyncpointShim(primary, span) ||
-                    (desc.has_secondary && gpu_memory->OverlapsSyncpointShim(secondary, span))) {
+                    (desc.has_secondary && gpu_memory->OverlapsSyncpointShim(secondary, s_span))) {
                     return nullptr;
                 }
                 p_inside = VideoCommon::CbufArrayRead::BytesInside(span, desc.cbuf_offset, cbufs[desc.cbuf_index].size);
                 s_inside = desc.has_secondary
-                               ? VideoCommon::CbufArrayRead::BytesInside(span, desc.secondary_cbuf_offset,
+                               ? VideoCommon::CbufArrayRead::BytesInside(s_span, desc.secondary_cbuf_offset,
                                                                          cbufs[desc.secondary_cbuf_index].size)
                                : u64{0};
                 cbuf_words.resize(p_inside + s_inside);
@@ -3230,7 +3230,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 if (s_inside != 0) {
                     gpu_memory->ReadBlockUnsafe(secondary, cbuf_words.data() + p_inside, s_inside);
                 }
-                past_bound = (span - p_inside) + (desc.has_secondary ? (span - s_inside) : u64{0});
+                past_bound = (span - p_inside) + (desc.has_secondary ? (s_span - s_inside) : u64{0});
                 cbuf_words_view = cbuf_words;
                 if (active.capture != nullptr && !reading_capture) [[unlikely]] {
                     CountCaptureResult(RV::CompareBlock(*active.capture, captured, 0, past_bound, cbuf_words_view));

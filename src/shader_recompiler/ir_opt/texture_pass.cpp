@@ -360,13 +360,14 @@ static inline bool IsTexturePixelFormatIntegerCached(Environment& env,
 
 std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
 static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
-    if (const IR::Inst* key = v.TryInstRecursive()) {
+    const IR::Value resolved{ResolveConditionalPhi(v, block)};
+    if (const IR::Inst* key = resolved.TryInstRecursive(); key && !resolved.Resolve().IsPhi()) {
         if (auto it = env.track_cache.find(key); it != env.track_cache.end()) return it->second;
-        auto found = Track(v, env, host_info, block);
+        auto found = Track(resolved, env, host_info, block);
         if (found) env.track_cache.emplace(key, *found);
         return found;
     }
-    return Track(v, env, host_info, block);
+    return Track(resolved, env, host_info, block);
 }
 
 std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
@@ -431,12 +432,14 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
         if (lhs->has_secondary || rhs->has_secondary) {
             return std::nullopt;
         }
-        if (lhs->count > 1 || rhs->count > 1) {
-            // S18-B1: a dynamic texture with a separate fixed sampler. The binding would index the sampler's
-            // address too (read_handle, cbuf_handles); refusing here keeps the search from taking one operand alone.
-            throw NotImplementedException("Dynamic texture array with a separate sampler word");
+        if (lhs->count > 1 && rhs->count > 1) {
+            return std::nullopt;
         }
-        if (lhs->shift_left > 0 || lhs->index > rhs->index || lhs->offset > rhs->offset) {
+        // Keep a dynamic array on the primary side and a fixed word (count == 1) on the secondary
+        // side; all pipeline consumers read secondary as a single unindexed u32 (lichii texture_pass.cpp).
+        if (rhs->count > 1 ||
+            (lhs->count == 1 &&
+             (lhs->shift_left > 0 || lhs->index > rhs->index || lhs->offset > rhs->offset))) {
             std::swap(lhs, rhs);
         }
         return ConstBufferAddr{
@@ -446,8 +449,8 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
             .secondary_index = rhs->index,
             .secondary_offset = rhs->offset,
             .secondary_shift_left = rhs->shift_left,
-            .dynamic_offset = {},
-            .count = 1,
+            .dynamic_offset = lhs->dynamic_offset,
+            .count = lhs->count,
             .has_secondary = true,
         };
     }
@@ -556,7 +559,8 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
 TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, IR::Inst& inst, const HostTranslateInfo& host_info, u32& buffer_references, u32& single_records, BufferTexture::Tracker& buffer_tracker) {
     ConstBufferAddr addr{};
     if (IsBindless(inst)) {
-        if (const auto source = buffer_tracker.FindForUse(inst.Arg(0), block)) {
+        const IR::Value handle_value{ResolveConditionalPhi(inst.Arg(0), block)};
+        if (const auto source = buffer_tracker.FindForUse(handle_value, block)) {
             if (!host_info.support_buffer_texture_handles || program.stage == Stage::Compute)
                 throw NotImplementedException("Buffer-backed textures on this renderer or shader stage");
             auto flags = inst.Flags<IR::TextureInstInfo>();
@@ -645,8 +649,9 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
             ++buffer_references;
             return TextureInst{addr, &inst, block};
         }
-        if (BufferTexture::ContainsLoadedHandle(inst.Arg(0))) {
-            const auto* root = inst.Arg(0).TryInstRecursive();
+        if (BufferTexture::ContainsLoadedHandle(
+                handle_value, [block](IR::Value v) { return ResolveConditionalPhi(v, block); })) {
+            const auto* root = handle_value.TryInstRecursive();
             const auto& forms = buffer_tracker.Forms();
             throw NotImplementedException("Unresolved buffer-backed texture expression {} after {} references ({} recovered origins; forms acted on: {} next-record, {} uniform-wrapper, {} shift-product, {} address-select; wrappers refused for lack of a uniformity proof: {}; float arms accepted without an exclusion proof: {})",
                 root ? IR::NameOf(root->GetOpcode()) : "immediate", buffer_references, buffer_tracker.ResolvedCount(),
@@ -655,9 +660,9 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
         }
         std::optional<ConstBufferAddr> track_addr;
         try {
-            track_addr = TrackCached(inst.Arg(0), env, host_info, block);
+            track_addr = TrackCached(handle_value, env, host_info, block);
         } catch (const NotImplementedException& error) {
-            const auto* root = inst.Arg(0).TryInstRecursive();
+            const auto* root = handle_value.TryInstRecursive();
             throw NotImplementedException("Texture handle expression {} after {} buffer references: {}",
                 root ? IR::NameOf(root->GetOpcode()) : "immediate", buffer_references, error.what());
         }

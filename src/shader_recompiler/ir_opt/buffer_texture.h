@@ -866,11 +866,12 @@ private:
     bool accept_unproven_arms{};
 };
 
-inline bool ContainsLoadedHandle(IR::Value value) {
-    std::vector<IR::Value> pending{value};
+template <typename Resolve>
+inline bool ContainsLoadedHandle(IR::Value value, Resolve&& resolve) {
+    std::vector<IR::Value> pending{resolve(value)};
     std::unordered_set<const IR::Inst*> visited;
     while (!pending.empty()) {
-        const auto current = pending.back(); pending.pop_back();
+        const auto current = resolve(pending.back()); pending.pop_back();
         const auto* inst = current.TryInstRecursive();
         if (!inst || !visited.insert(inst).second) continue;
         switch (inst->GetOpcode()) {
@@ -887,6 +888,10 @@ inline bool ContainsLoadedHandle(IR::Value value) {
         }
     }
     return false;
+}
+
+inline bool ContainsLoadedHandle(IR::Value value) {
+    return ContainsLoadedHandle(value, [](IR::Value v) { return v; });
 }
 
 } // namespace BufferTexture
