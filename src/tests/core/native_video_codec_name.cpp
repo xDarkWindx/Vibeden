@@ -7,6 +7,7 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "core/hle/service/am/service/native_video_codec_name.h"
+#include "core/hle/service/am/service/native_video_input_queue.h"
 
 namespace {
 using namespace Service::AM;
@@ -102,4 +103,68 @@ TEST_CASE("A Configure failure with an empty buffer still reports the buffer", "
     const auto text = FormatConfigureFailure(1, "r", "i", std::span<const u8>{}, "w");
     REQUIRE(text.find("buffer: name \"\"") != std::string::npos);
     REQUIRE(text.find(", 0 bytes") != std::string::npos);
+}
+
+TEST_CASE("H.264 extradata detection recognizes Annex B and avcC and refuses MIME or junk", "[native-video-name]") {
+    const std::vector<u8> annexb_4{0x00, 0x00, 0x00, 0x01, 0x67, 0x4d, 0x40, 0x28};
+    const std::vector<u8> annexb_3{0x00, 0x00, 0x01, 0x67, 0x4d};
+    const std::vector<u8> avcc{0x01, 0x4d, 0x40, 0x28, 0xff, 0xe1, 0x00, 0x10};
+    REQUIRE(IsH264Extradata(annexb_4));
+    REQUIRE(IsH264Extradata(annexb_3));
+    REQUIRE(IsH264Extradata(avcc));
+
+    const std::vector<u8> forbidden_bit{0x00, 0x00, 0x00, 0x01, 0x87};
+    const std::vector<u8> bad_nal{0x00, 0x00, 0x00, 0x01, 0x00};
+    const std::vector<u8> avcc_zero_sps{0x01, 0x4d, 0x40, 0x28, 0xff, 0xe0, 0x00};
+    REQUIRE_FALSE(IsH264Extradata(std::span<const u8>{}));
+    REQUIRE_FALSE(IsH264Extradata(Bytes("video/vp9", 10)));
+    REQUIRE_FALSE(IsH264Extradata(Bytes("video/hevc", 11)));
+    REQUIRE_FALSE(IsH264Extradata(forbidden_bit));
+    REQUIRE_FALSE(IsH264Extradata(bad_nal));
+    REQUIRE_FALSE(IsH264Extradata(avcc_zero_sps));
+}
+
+TEST_CASE("NativeVideoInputQueue holds refused packets for callers that ignore busy and deduplicates retries",
+          "[native-video-name]") {
+    NativeVideoInputQueue q;
+    u64 next_id = 1;
+    u64 assigned = 0;
+    bool promoted = false;
+    constexpr u64 MaxBytes = 1 << 20;
+    for (u64 i = 0; i < NativeVideoInputQueue::RefuseAt; ++i) {
+        REQUIRE(q.Submit({u8(i)}, i * 16667, false, MaxBytes, next_id, assigned, promoted));
+        REQUIRE_FALSE(promoted);
+        REQUIRE(assigned == i + 1);
+    }
+    REQUIRE_FALSE(q.HasRoom(MaxBytes));
+
+    // Refused packet is held; retrying the exact same packet after room opens does not duplicate it.
+    REQUIRE_FALSE(q.Submit({0xAA, 0xBB}, 900, false, MaxBytes, next_id, assigned, promoted));
+    REQUIRE_FALSE(promoted);
+    (void)q.Pop();
+    REQUIRE(q.HasRoom(MaxBytes));
+    REQUIRE(q.Submit({0xAA, 0xBB}, 900, false, MaxBytes, next_id, assigned, promoted));
+    REQUIRE_FALSE(promoted);
+    REQUIRE(q.PreservedRefusedCount() == 0);
+    REQUIRE(q.Size() == NativeVideoInputQueue::RefuseAt);
+
+    // Caller that ignores busy and sends a new packet has the refused packet preserved ahead of it.
+    REQUIRE_FALSE(q.Submit({0x11}, 1000, false, MaxBytes, next_id, assigned, promoted));
+    REQUIRE_FALSE(q.Submit({0x22}, 1016, false, MaxBytes, next_id, assigned, promoted));
+    REQUIRE(promoted);
+    REQUIRE(q.PreservedRefusedCount() == 1);
+    // EOS is never refused and also flushes the held packet ahead of it.
+    REQUIRE(q.Submit({}, 1033, true, MaxBytes, next_id, assigned, promoted));
+    REQUIRE(promoted);
+    REQUIRE(q.PreservedRefusedCount() == 2);
+
+    std::vector<u64> timestamps;
+    while (!q.Empty()) {
+        timestamps.push_back(q.Pop().timestamp);
+    }
+    REQUIRE(q.PendingBytes() == 0);
+    REQUIRE(timestamps.size() == NativeVideoInputQueue::RefuseAt + 3);
+    REQUIRE(timestamps[timestamps.size() - 3] == 1000);
+    REQUIRE(timestamps[timestamps.size() - 2] == 1016);
+    REQUIRE(timestamps[timestamps.size() - 1] == 1033);
 }

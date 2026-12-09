@@ -23,6 +23,7 @@
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
 #include "video_core/host1x/host1x.h"
 #include "core/hle/service/am/service/native_video_codec_name.h"
+#include "core/hle/service/am/service/native_video_input_queue.h"
 #include "core/hle/service/am/service/native_video_layout.h"
 #include "core/hle/service/nvdrv/nvdrv_interface.h"
 #include "core/hle/service/nvdrv/core/container.h"
@@ -145,8 +146,7 @@ private:
         decode_worker = std::jthread{};
         decode_busy = false;
         decode_error.reset();
-        pending_inputs.clear();
-        pending_input_bytes = 0;
+        pending_inputs.Clear();
         output_properties.clear();
         decoded_frames.clear();
         decoder.reset();
@@ -154,7 +154,7 @@ private:
         h264_context.reset();
         h264_decoder.reset();
         h264_timestamps.clear();
-        ffmpeg_vp9 = false;
+        ffmpeg_codec = FfmpegCodec::None;
         deferred_initialization.reset();
         if (transfer_memory) transfer_memory->Close(kernel);
         transfer_memory = nullptr;
@@ -183,24 +183,15 @@ private:
         std::chrono::steady_clock::duration decode_time{};
     };
 
-    // Eight, as in Eglantine and Lichii: a full queue rejects submissions (0x1c266f) and holds back
-    // the submission event, which stalled Donkey Kong Bananza's movie restart.
-    static constexpr size_t MaximumPendingInputs = 8;
     // AV1 frames the decode worker may hold decoded ahead of the images the game hands back.
     static constexpr size_t MaximumDecodedAhead = 2;
-
-    struct PendingInput {
-        std::vector<u8> bytes;
-        u64 submission_id;
-        u64 timestamp;
-        bool eos;
-    };
 
     void Submit(HLERequestContext& ctx) {
         const auto* packet = ctx.CommandBuffer();
         Result result = Kernel::ResultInvalidCombination;
         u64 submission_id{};
         u64 consumed_size{};
+        u64 pending_bytes{};
         if (packet[0] == 0x10007d && packet[1] == 3 && (packet[7] & 0xff) <= 1) {
             result = Kernel::ResultInvalidState;
             if (started && Initialized() && configuration) {
@@ -208,15 +199,19 @@ private:
                 result = Kernel::ResultInvalidSize;
                 if (input.size() <= configuration->input_capacity && (input.empty() == bool(packet[7] & 0xff))) {
                     result = Result{0x1c266f};
+                    const u64 timestamp = u64{packet[5]} | (u64{packet[6]} << 32);
+                    const bool eos = bool(packet[7] & 0xff);
+                    bool promoted_held = false;
+                    u64 preserved_count = 0;
                     std::unique_lock lock{decode_mutex};
-                    if (pending_inputs.size() < MaximumPendingInputs &&
-                        pending_input_bytes + input.size() <= transfer_memory->GetSize()) {
-                        submission_id = next_submission_id++;
+                    const bool accepted = pending_inputs.Submit(
+                        std::vector<u8>{input.begin(), input.end()}, timestamp, eos, transfer_memory->GetSize(),
+                        next_submission_id, submission_id, promoted_held);
+                    pending_bytes = pending_inputs.PendingBytes();
+                    preserved_count = pending_inputs.PreservedRefusedCount();
+                    if (accepted) {
                         stream_ended = false;
-                        const u64 timestamp = u64{packet[5]} | (u64{packet[6]} << 32);
                         consumed_size = input.size();
-                        pending_input_bytes += input.size();
-                        pending_inputs.push_back({std::vector<u8>{input.begin(), input.end()}, submission_id, timestamp, bool(packet[7] & 0xff)});
                         lock.unlock();
                         decode_cv.notify_all();
                         result = PumpOutput();
@@ -224,10 +219,14 @@ private:
                         lock.unlock();
                         if (submission_event) submission_event->Clear(kernel);
                     }
+                    if (promoted_held && (preserved_count <= 4 || (preserved_count & (preserved_count - 1)) == 0)) {
+                        LOG_INFO(Service_AM, "native video preserved a refused input packet after caller advanced "
+                                             "(x{} so far)", preserved_count);
+                    }
                 }
             }
         }
-        LOG_DEBUG(Service_AM, "native video submit id={}, pending_bytes={}, result={:#x}", submission_id, pending_input_bytes, result.raw);
+        LOG_DEBUG(Service_AM, "native video submit id={}, pending_bytes={}, result={:#x}", submission_id, pending_bytes, result.raw);
         IPC::ResponseBuilder rb{ctx, 4};
         rb.Push(result.raw);
         rb.Push(result.IsSuccess() ? consumed_size : u64{0});
@@ -241,7 +240,13 @@ private:
         }
         if (decoder) return "AV1 (libgav1)";
         if (av1_ffmpeg) return "AV1 (FFmpeg)";
-        if (h264_context) return ffmpeg_vp9 ? "VP9 (FFmpeg)" : "H.264 (FFmpeg)";
+        if (h264_context) {
+            switch (ffmpeg_codec) {
+            case FfmpegCodec::Vp9: return "VP9 (FFmpeg)";
+            case FfmpegCodec::Vp8: return "VP8 (FFmpeg)";
+            default: return "H.264 (FFmpeg)";
+            }
+        }
         return "none";
     }
 
@@ -307,7 +312,7 @@ private:
     }
 
     Result DecodePendingH264() {
-        const auto& input = pending_inputs.front();
+        const auto& input = pending_inputs.Front();
         if (input.eos) {
             DrainH264();
             // As Eglantine does, the last picture carries the end of stream; an empty frame only
@@ -323,15 +328,19 @@ private:
                 frame.timestamp = input.timestamp;
                 decoded_frames.push_back(std::move(frame));
             }
-            pending_inputs.pop_front();
+            (void)pending_inputs.Pop();
             R_SUCCEED();
         }
-        auto bytes = ffmpeg_vp9 ? input.bytes : ToAnnexB(input.bytes);
+        auto bytes = ffmpeg_codec == FfmpegCodec::H264 ? ToAnnexB(input.bytes) : input.bytes;
         const size_t size = bytes.size();
         bytes.resize(size + AV_INPUT_BUFFER_PADDING_SIZE);
         FFmpeg::Packet packet(std::span<const u8>{bytes.data(), size});
         packet.GetPacket()->pts = static_cast<s64>(input.submission_id);
         packet.GetPacket()->dts = static_cast<s64>(input.submission_id);
+        // Hidden VP9 altref frames never emit an output picture: keep the map bounded over long movies.
+        while (h264_timestamps.size() >= 64) {
+            h264_timestamps.erase(h264_timestamps.begin());
+        }
         h264_timestamps[input.submission_id] = input.timestamp;
         LOG_DEBUG(Service_AM, "native H.264 input submission={}, bytes={}, head={:02x}{:02x}{:02x}{:02x}{:02x}",
                   input.submission_id, input.bytes.size(), input.bytes.size() > 0 ? input.bytes[0] : 0,
@@ -342,14 +351,13 @@ private:
             R_THROW(Kernel::ResultInvalidArgument);
         }
         CollectH264Frames();
-        pending_input_bytes -= input.bytes.size();
-        pending_inputs.pop_front();
+        (void)pending_inputs.Pop();
         R_SUCCEED();
     }
 
     // H.264 decodes synchronously, from PumpOutput. AV1 decodes on the decode worker.
     Result DecodePendingInput() {
-        if (pending_inputs.empty()) R_SUCCEED();
+        if (pending_inputs.Empty()) R_SUCCEED();
         return DecodePendingH264();
     }
 
@@ -390,7 +398,7 @@ private:
 
     // Decodes one AV1 input on the decode worker (the only user of the libgav1 decoder while it
     // runs; Stop and Flush wait for it to be idle before touching the decoder).
-    Result DecodeAv1(const PendingInput& input, std::optional<DecodedFrame>& out) {
+    Result DecodeAv1(const NativeVideoPendingInput& input, std::optional<DecodedFrame>& out) {
         if (av1_ffmpeg) {
             const auto start = std::chrono::steady_clock::now();
             std::vector<FFmpeg::NativeAv1Frame> pictures;
@@ -471,12 +479,10 @@ private:
         Common::SetCurrentThreadName("NativeVideoDecode");
         std::unique_lock lock{decode_mutex};
         while (decode_cv.wait(lock, stop, [&] {
-            return !pending_inputs.empty() && !decode_error && decoded_frames.size() < MaximumDecodedAhead;
+            return !pending_inputs.Empty() && !decode_error && decoded_frames.size() < MaximumDecodedAhead;
         })) {
             if (stop.stop_requested()) break;
-            PendingInput input = std::move(pending_inputs.front());
-            pending_inputs.pop_front();
-            pending_input_bytes -= input.bytes.size();
+            NativeVideoPendingInput input = pending_inputs.Pop();
             decode_busy = true;
             lock.unlock();
             std::optional<DecodedFrame> frame;
@@ -496,8 +502,7 @@ private:
     // frame it is on, so the caller may use the libgav1 decoder. Holds the decode lock.
     std::unique_lock<std::mutex> QuiesceAv1Decoding() {
         std::unique_lock lock{decode_mutex};
-        pending_inputs.clear();
-        pending_input_bytes = 0;
+        pending_inputs.Clear();
         decode_cv.wait(lock, [&] { return !decode_busy; });
         decode_error.reset();
         return lock;
@@ -512,7 +517,7 @@ private:
             DecodedFrame frame;
             if (h264_context) {
                 if (decoded_frames.empty()) {
-                    if (pending_inputs.empty()) break;
+                    if (pending_inputs.Empty()) break;
                     R_TRY(DecodePendingInput());
                     continue;
                 }
@@ -524,7 +529,7 @@ private:
                 // call, since the game then waits on the image's fence and may make no other call.
                 std::unique_lock lock{decode_mutex};
                 decode_cv.wait(lock, [&] {
-                    return !decoded_frames.empty() || decode_error || (pending_inputs.empty() && !decode_busy);
+                    return !decoded_frames.empty() || decode_error || (pending_inputs.Empty() && !decode_busy);
                 });
                 if (decode_error) {
                     const Result error = *decode_error;
@@ -567,8 +572,8 @@ private:
                     }
                 }
                 const u64 offset = u64{image->index} * pool.layout.image_stride;
-                system.GPU().InvalidateRegion(pool.device_address + offset, nv12.size());
                 R_UNLESS(process->GetMemory().WriteBlock(pool.address + offset, nv12.data(), nv12.size()), Kernel::ResultInvalidAddress);
+                system.GPU().InvalidateRegion(pool.device_address + offset, nv12.size());
             } else if (has_picture) {
                 auto stage_start = std::chrono::steady_clock::now();
                 const auto lap = [&](std::chrono::steady_clock::duration& total) {
@@ -648,8 +653,8 @@ private:
                 }
                 lap(timing.convert);
                 const u64 offset = u64{image->index} * pool.layout.image_stride;
-                system.GPU().InvalidateRegion(pool.device_address + offset, tiled.size());
                 R_UNLESS(process->GetMemory().WriteBlock(pool.address + offset, tiled.data(), tiled.size()), Kernel::ResultInvalidAddress);
+                system.GPU().InvalidateRegion(pool.device_address + offset, tiled.size());
                 lap(timing.write);
             }
             if (has_picture && ++timing.frames == 60) {
@@ -693,13 +698,12 @@ private:
         // H.264 decodes ahead of the images, as AV1's worker and Eglantine's decoder do: inputs
         // waiting for an image kept the queue full, and Donkey Kong Bananza, restarting its
         // looping movie with both images filled, waited for room to submit that never came.
-        while (h264_context && decoded_frames.size() < MaximumDecodedAhead && !pending_inputs.empty()) {
+        while (h264_context && decoded_frames.size() < MaximumDecodedAhead && !pending_inputs.Empty()) {
             R_TRY(DecodePendingInput());
         }
         if (submission_event) {
             std::unique_lock lock{decode_mutex};
-            const bool room = transfer_memory && pending_inputs.size() < MaximumPendingInputs &&
-                              pending_input_bytes < transfer_memory->GetSize();
+            const bool room = transfer_memory && pending_inputs.HasRoom(transfer_memory->GetSize());
             lock.unlock();
             if (room) submission_event->Signal(kernel);
             else submission_event->Clear(kernel);
@@ -723,7 +727,7 @@ private:
         {
             std::scoped_lock lock{decode_mutex};
             LOG_DEBUG(Service_AM, "native video output properties result={:#x}, image={}, eos={}, pending_frames={}, pending_inputs={}",
-                      result.raw, properties[0], properties[8], decoded_frames.size(), pending_inputs.size());
+                      result.raw, properties[0], properties[8], decoded_frames.size(), pending_inputs.Size());
         }
         IPC::ResponseBuilder rb{ctx, 18};
         rb.Push(result.raw);
@@ -786,9 +790,9 @@ private:
                         return value != nullptr && value[0] != '0';
                     }();
                     std::unique_lock queue_lock{decode_mutex};
-                    const bool idle_stream = pending_inputs.empty() && decoded_frames.empty();
+                    const bool idle_stream = pending_inputs.Empty() && decoded_frames.empty();
                     queue_lock.unlock();
-                    if (release_now && stream_ended && idle_stream) {
+                    if (!started || (release_now && stream_ended && idle_stream)) {
                         const u32 reached = system.Host1x().GetSyncpointManager().GetGuestSyncpointValue(*operation_syncpoint);
                         next_completion_value = reached;
                         for (auto& other : registered_images) {
@@ -798,8 +802,8 @@ private:
                         image->completion_value = reached;
                         completion_value = reached;
                         result = ResultSuccess;
-                        LOG_DEBUG(Service_AM, "native video release after end of stream image={}, fence={} (reached)",
-                                  packet[2], reached);
+                        LOG_DEBUG(Service_AM, "native video release while {} image={}, fence={} (reached)",
+                                  !started ? "stopped" : "at end of stream", packet[2], reached);
                     } else { // Hand the image back to the decoder.
                         result = Kernel::ResultInvalidState;
                         if (!image->available) {
@@ -908,8 +912,7 @@ private:
                     started = false;
                     flushed = false;
                     stream_ended = false;
-                    pending_inputs.clear();
-                    pending_input_bytes = 0;
+                    pending_inputs.Clear();
                     decoded_frames.clear();
                     output_properties.clear();
                     if (submission_event) submission_event->Clear(kernel);
@@ -970,10 +973,9 @@ private:
                     std::unique_lock lock{decode_mutex};
                     ReclaimUnfetchedOutputs();
                     LOG_DEBUG(Service_AM, "native H.264 flush drops inputs={}, frames={}",
-                              pending_inputs.size(), decoded_frames.size());
+                              pending_inputs.Size(), decoded_frames.size());
                     decoded_frames.clear();
-                    pending_inputs.clear();
-                    pending_input_bytes = 0;
+                    pending_inputs.Clear();
                     lock.unlock();
                     avcodec_flush_buffers(h264_context->GetCodecContext());
                     h264_timestamps.clear();
@@ -991,11 +993,10 @@ private:
                     // already reached). libgav1 is reset so the next input may start a new sequence.
                     const auto lock = QuiesceAv1Decoding();
                     LOG_DEBUG(Service_AM, "native AV1 flush drops inputs={}, frames={}, outputs={}",
-                              pending_inputs.size(), decoded_frames.size(), output_properties.size());
+                              pending_inputs.Size(), decoded_frames.size(), output_properties.size());
                     ReclaimUnfetchedOutputs();
                     decoded_frames.clear();
-                    pending_inputs.clear();
-                    pending_input_bytes = 0;
+                    pending_inputs.Clear();
                     result = ResetAv1();
                     if (result.IsSuccess() && submission_event && transfer_memory) {
                         submission_event->Signal(kernel);
@@ -1008,7 +1009,7 @@ private:
         }
         if (result.IsError()) {
             LOG_WARNING(Service_AM, "native video flush failed: {:#x}, codec={}, pending_inputs={}",
-                        result.raw, h264_context ? "H.264" : "AV1", pending_inputs.size());
+                        result.raw, DescribeInitialization(), pending_inputs.Size());
         } else {
             LOG_DEBUG(Service_AM, "native video flush result={:#x}", result.raw);
         }
@@ -1062,30 +1063,61 @@ private:
                 mime = ctx.ReadBuffer();
                 mime_read = true;
                 // The name is read up to its first zero byte (padding and a different buffer length do not matter);
-                // av01 is a synonym of av1.
+                // av01 is a synonym of av1. H.264 initializations may pass codec-specific data (Annex B SPS/PPS or
+                // avcC) or an empty buffer instead of a MIME string.
                 const auto parsed_name = ParseVideoCodecName(mime);
                 const bool name_is_av1 = parsed_name.codec == VideoCodecName::Av1;
                 const bool name_is_vp9 = parsed_name.codec == VideoCodecName::Vp9;
+                const bool name_is_vp8 = parsed_name.codec == VideoCodecName::Vp8;
+                const bool name_is_h264 = parsed_name.codec == VideoCodecName::H264;
+                const bool h264_extradata =
+                    parsed_name.codec == VideoCodecName::Unknown && IsH264Extradata(mime);
+                const bool h264_empty =
+                    parsed_name.codec == VideoCodecName::Unknown && mime.empty() &&
+                    deferred_initialization && deferred_initialization->codec == 0;
                 LOG_DEBUG(Service_AM, "native video configure buffer bytes={}, head={:02x}{:02x}{:02x}{:02x}",
                           mime.size(), mime.size() > 0 ? mime[0] : 0, mime.size() > 1 ? mime[1] : 0,
                           mime.size() > 2 ? mime[2] : 0, mime.size() > 3 ? mime[3] : 0);
-                // AV1 passes its mime string in the buffer. The H.264 initializer's trailing
-                // (pointer, size) pair is codec-specific data (parameter sets) instead; when present
-                // it is given to FFmpeg as extradata by reopening the decoder.
                 result = Kernel::ResultNotImplemented;
                 reason = "codec name not supported by this decoder";
-                if (deferred_initialization) {
-                    if (name_is_vp9) {
-                        auto ffmpeg_decoder = std::make_unique<FFmpeg::Decoder>(
-                            Tegra::Host1x::NvdecCommon::VideoCodec::VP9);
-                        if (ffmpeg_decoder->GetCodec()) {
-                            auto ffmpeg_context = std::make_unique<FFmpeg::DecoderContext>(*ffmpeg_decoder);
-                            if (ffmpeg_context->OpenContext(*ffmpeg_decoder)) {
-                                h264_decoder = std::move(ffmpeg_decoder);
-                                h264_context = std::move(ffmpeg_context);
-                                ffmpeg_vp9 = true;
-                                deferred_initialization.reset();
+                auto open_ffmpeg = [&](Tegra::Host1x::NvdecCommon::VideoCodec codec_id, FfmpegCodec kind_tag,
+                                       std::span<const u8> extradata) -> bool {
+                    auto ffmpeg_decoder = std::make_unique<FFmpeg::Decoder>(codec_id);
+                    if (!ffmpeg_decoder->GetCodec()) {
+                        return false;
+                    }
+                    auto ffmpeg_context = std::make_unique<FFmpeg::DecoderContext>(*ffmpeg_decoder);
+                    if (!extradata.empty()) {
+                        if (!ffmpeg_context->OpenContext(*ffmpeg_decoder, extradata)) {
+                            LOG_ERROR(Service_AM, "Native H.264 extradata rejected");
+                            ffmpeg_context = std::make_unique<FFmpeg::DecoderContext>(*ffmpeg_decoder);
+                            if (!ffmpeg_context->OpenContext(*ffmpeg_decoder)) {
+                                return false;
                             }
+                        }
+                    } else if (!ffmpeg_context->OpenContext(*ffmpeg_decoder)) {
+                        return false;
+                    }
+                    h264_decoder = std::move(ffmpeg_decoder);
+                    h264_context = std::move(ffmpeg_context);
+                    ffmpeg_codec = kind_tag;
+                    return true;
+                };
+                if (deferred_initialization) {
+                    const bool recognized =
+                        name_is_vp9 || name_is_vp8 || name_is_av1 || name_is_h264 || h264_extradata || h264_empty;
+                    if (name_is_vp9) {
+                        if (open_ffmpeg(Tegra::Host1x::NvdecCommon::VideoCodec::VP9, FfmpegCodec::Vp9, {})) {
+                            deferred_initialization.reset();
+                        }
+                    } else if (name_is_vp8) {
+                        if (open_ffmpeg(Tegra::Host1x::NvdecCommon::VideoCodec::VP8, FfmpegCodec::Vp8, {})) {
+                            deferred_initialization.reset();
+                        }
+                    } else if (name_is_h264 || h264_extradata || h264_empty) {
+                        const auto extradata = h264_extradata ? mime : std::span<const u8>{};
+                        if (open_ffmpeg(Tegra::Host1x::NvdecCommon::VideoCodec::H264, FfmpegCodec::H264, extradata)) {
+                            deferred_initialization.reset();
                         }
                     } else if (name_is_av1) {
                         if (InitializeAv1()) {
@@ -1093,7 +1125,7 @@ private:
                             deferred_initialization.reset();
                         }
                     }
-                    if (deferred_initialization && (name_is_vp9 || name_is_av1)) {
+                    if (deferred_initialization && recognized) {
                         reason = "the codec was selected by name but the decoder failed to open";
                     }
                 }
@@ -1101,14 +1133,6 @@ private:
                     result = Kernel::ResultInvalidSize;
                     reason = "input capacity exceeds the transfer memory";
                     if (request->input_capacity <= transfer_memory->GetSize()) {
-                        if (h264_context && !ffmpeg_vp9 && !mime.empty()) {
-                            auto reopened = std::make_unique<FFmpeg::DecoderContext>(*h264_decoder);
-                            if (reopened->OpenContext(*h264_decoder, mime)) {
-                                h264_context = std::move(reopened);
-                            } else {
-                                LOG_ERROR(Service_AM, "Native H.264 extradata rejected");
-                            }
-                        }
                         if (!submission_event) submission_event = context.CreateEvent("VideoSubmissionReady");
                         result = submission_event ? ResultSuccess : Kernel::ResultOutOfResource;
                         reason = "the submission event could not be created";
@@ -1170,25 +1194,12 @@ private:
         Result result = Kernel::ResultInvalidCombination;
         if (request) {
             result = Kernel::ResultNotImplemented;
-            // Output format 3 pairs with NV12 pools (image kind 1) and 2 with RGBA pools (kind 5).
-            // Codec 3 is the AV1 decoder, codec 0 the H.264 decoder: nn::codec::InitializeH264Decoder
-            // sends codec 0 (hard-coded in the SDK helper) and the AV1 initializer sends 3.
-            // The command 200 helper (Kirby Air Riders) sends codec 1, input format 3 and output format 3
-            // (NV12 pools): treated as the AV1 decoder, the only decoder whose input format is 3. This
-            // pairing is inferred, the codec numbering of the real server was not decoded.
-            const bool is_av1 = kind == NativeVideoKind::Decoder &&
-                                ((!is_200 && request->codec == 3 && request->output_format == 2) ||
-                                 (is_200 && request->codec == 1 && request->output_format == 3)) &&
-                                request->input_format == 3 && request->output_mode == 1;
-            const bool is_h264 = kind == NativeVideoKind::Decoder && request->codec == 0 &&
-                                 request->input_format == 1 && (request->output_format == 2 || request->output_format == 3) &&
-                                 request->output_mode == 1;
-            // Donkey Kong Bananza's command 200 movie decoder matches neither pairing (2001-0033
-            // made it abort when the movie started). Accept such an initialization with its work
-            // memory and let Configure pick the codec by name ("video/vp9" or "video/av1").
-            const bool deferred = !is_av1 && !is_h264 && kind == NativeVideoKind::Decoder &&
-                                  ctx.GetCommand() >= 200 && ctx.GetCommand() <= 201;
-            if (deferred) {
+            // Commands 200 and 201 carry numeric codec/format tags whose meaning is not unique across
+            // SDK versions (e.g. command 200 codec=1/input=3/output=3 is used with "video/vp9", and
+            // command 201 codec=0/input=3/output=2 is used with H.264 Annex B extradata). Nothing uses
+            // the codec backend before Configure (101), so accept the work memory here and let
+            // Configure open the exact codec from its MIME name or H.264 extradata.
+            if (kind == NativeVideoKind::Decoder && ctx.GetCommand() >= 200 && ctx.GetCommand() <= 201) {
                 result = Kernel::ResultInvalidState;
                 if (!Initialized()) {
                     auto memory = ctx.GetObjectFromHandle<Kernel::KTransferMemory>(ctx.GetCopyHandle(0));
@@ -1200,42 +1211,9 @@ private:
                             transfer_memory->Open(kernel);
                             deferred_initialization = *request;
                             result = ResultSuccess;
-                            LOG_INFO(Service_AM, "native video decoder initialized without a known codec (command {}: "
-                                                 "codec={}, input_format={}, output_format={}); Configure picks it by name",
+                            LOG_INFO(Service_AM, "native video decoder initialized (command {}: "
+                                                 "codec={}, input_format={}, output_format={}); Configure selects the codec",
                                      ctx.GetCommand(), request->codec, request->input_format, request->output_format);
-                        }
-                    }
-                }
-            } else if (is_av1 || is_h264) {
-                result = Kernel::ResultInvalidState;
-                if (!Initialized()) {
-                    auto memory = ctx.GetObjectFromHandle<Kernel::KTransferMemory>(ctx.GetCopyHandle(0));
-                    result = Kernel::ResultInvalidHandle;
-                    if (!memory.IsNull() && memory->GetOwner() == process) {
-                        result = Kernel::ResultInvalidSize;
-                        if (request->memory_size != 0 && request->memory_size == memory->GetSize()) {
-                            result = Kernel::ResultOutOfResource;
-                            if (is_h264) {
-                                auto ffmpeg_decoder = std::make_unique<FFmpeg::Decoder>(
-                                    Tegra::Host1x::NvdecCommon::VideoCodec::H264);
-                                if (ffmpeg_decoder->GetCodec()) {
-                                    auto ffmpeg_context = std::make_unique<FFmpeg::DecoderContext>(*ffmpeg_decoder);
-                                    if (ffmpeg_context->OpenContext(*ffmpeg_decoder)) {
-                                        transfer_memory = memory.GetPointerUnsafe();
-                                        transfer_memory->Open(kernel);
-                                        h264_decoder = std::move(ffmpeg_decoder);
-                                        h264_context = std::move(ffmpeg_context);
-                                        result = ResultSuccess;
-                                    }
-                                }
-                            } else {
-                                if (InitializeAv1()) {
-                                    transfer_memory = memory.GetPointerUnsafe();
-                                    transfer_memory->Open(kernel);
-                                    decode_worker = std::jthread{[this](std::stop_token stop) { DecodeWorker(stop); }};
-                                    result = ResultSuccess;
-                                }
-                            }
                         }
                     }
                 }
@@ -1268,8 +1246,7 @@ private:
     std::vector<RegisteredImage> registered_images;
     std::deque<std::array<u32, 16>> output_properties;
     std::deque<DecodedFrame> decoded_frames;
-    std::deque<PendingInput> pending_inputs;
-    u64 pending_input_bytes{};
+    NativeVideoInputQueue pending_inputs;
     u64 next_submission_id{1};
     bool started{};
     bool flushed{}; // Flushed since the last Start: Start may resume decoding.
@@ -1280,11 +1257,11 @@ private:
     Kernel::KTransferMemory* transfer_memory{};
     std::unique_ptr<libgav1::Decoder> decoder;
     std::unique_ptr<FFmpeg::NativeAv1Decoder> av1_ffmpeg;
-    // The FFmpeg decoder serves H.264 and VP9; ffmpeg_vp9 tells them apart (Annex B input and
-    // extradata are H.264's).
+    enum class FfmpegCodec : u8 { None, H264, Vp9, Vp8 };
+    // The FFmpeg decoder serves H.264, VP9 and VP8; ffmpeg_codec tells them apart (Annex B framing is H.264's).
     std::unique_ptr<FFmpeg::Decoder> h264_decoder;
     std::unique_ptr<FFmpeg::DecoderContext> h264_context;
-    bool ffmpeg_vp9{};
+    FfmpegCodec ffmpeg_codec{FfmpegCodec::None};
     // Command 200/201 initializations this decoder does not recognize by their numbers: the work
     // memory is kept and Configure picks the codec by its name, as Eglantine's decoder does.
     std::optional<GraphicsSupervisorProtocol::VideoDecoderInitialization> deferred_initialization;

@@ -14,9 +14,28 @@
 
 namespace Service::AM {
 
-/// Codecs a game can name in the Configure (101) buffer of the native video decoder. Only Av1 and Vp9 are
-/// decoded here; the rest are recognized so that a refusal can say what was asked.
+/// Codecs a game can name in the Configure (101) buffer of the native video decoder. Av1, Vp9, Vp8 and H264
+/// are decoded here; Hevc is recognized so that a refusal can say what was asked.
 enum class VideoCodecName { Unknown, Av1, Vp9, Vp8, H264, Hevc };
+
+/// Whether a Configure (101) buffer carries raw H.264 codec-specific data (Annex B 3/4-byte start code
+/// followed by a valid NAL header, or an avcC decoder configuration record) rather than a MIME name.
+/// Ported from zortos293/lichii (nx2, cc549b0, nx2_video_decoder.cpp IsH264Stream).
+[[nodiscard]] inline bool IsH264Extradata(std::span<const u8> buffer) {
+    if (buffer.size() >= 4 && buffer[0] == 0 && buffer[1] == 0 && buffer[2] == 1) {
+        const u8 nal_type = buffer[3] & 0x1Fu;
+        return (buffer[3] & 0x80u) == 0 && nal_type >= 1 && nal_type <= 23;
+    }
+    if (buffer.size() >= 5 && buffer[0] == 0 && buffer[1] == 0 && buffer[2] == 0 && buffer[3] == 1) {
+        const u8 nal_type = buffer[4] & 0x1Fu;
+        return (buffer[4] & 0x80u) == 0 && nal_type >= 1 && nal_type <= 23;
+    }
+    if (buffer.size() >= 7 && buffer[0] == 1 && (buffer[4] & 0xFCu) == 0xFCu &&
+        (buffer[5] & 0xE0u) == 0xE0u && (buffer[5] & 0x1Fu) > 0) {
+        return true;
+    }
+    return false;
+}
 
 struct ParsedVideoCodecName {
     VideoCodecName codec{VideoCodecName::Unknown};
