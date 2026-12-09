@@ -8,19 +8,15 @@ contratos, threads ou donos de estado (não acrescente histórico por rodada).
 ## 1. Princípios de arquitetura (direção, não trava)
 
 No choque com compatibilidade ou desempenho real, vale a ordem de `AGENTS.md` 1 (**imagem certa > velocidade >
-exatidão > forma**). Estes princípios orientam o desenho para incorporar jogos e otimizações com mudanças localizadas:
+exatidão > forma**). Num emulador o quadro é do jogo: ordem dos comandos, tempo e aliases vêm do guest, então técnica
+de engine só entra na forma adaptada abaixo. Os princípios valem para código novo ou tocado; reescrever o herdado
+para cumpri-los é fundação (`AGENTS.md` 4.2), com teto medido antes.
 
-- **Separação entre dados, lógica e orquestração:**
-  - *Velocidade:* dados contíguos em cache (DOD/ECS), alocadores de memória customizados e paralelismo por tarefas
-    (Job Systems).
-  - *Segurança:* Generational Handles no lugar de ponteiros crus e snapshots imutáveis isolando simulação e
-    renderização.
-  - *Estabilidade:* Render Graph declarativo, simulação em fixed timestep e recursos de fallback contra falhas de
-    ativos.
-  - *Maleabilidade:* configurações orientadas a dados (data-driven), RHI enxuta para abstrair APIs gráficas e sistemas
-    sem estado que viabilizam hot-reloading seguro.
 - **Regras práticas do núcleo:**
-  1. **Zero `if` por jogo:** toda descoberta vira regra geral do hardware no contrato responsável, com teste.
+  1. **Zero `if` por jogo:** toda descoberta vira regra geral do hardware no contrato responsável, com teste que roda
+     sem o jogo (harness, programa em `docs/dumps/`, roteiro em `tools/debug-server/routes/`). Casar por identidade
+     (hash de macro ou de programa) só como substituto equivalente ao caminho geral, que segue existindo como queda
+     (`HLE_MACRO_ELEM` e `Fallback` em `video_core/macro.cpp`); nunca para mudar o resultado de um título.
   2. **Paga quem usa:** caminho caro atrás de teste barato, sempre medido.
   3. **Uma fonte de verdade por fato, com dono:** os caches (thread de trás) são donos do conteúdo e das faixas exatas;
      outras threads consomem o que eles publicam, sem consultar os caches diretamente.
@@ -29,9 +25,28 @@ exatidão > forma**). Estes princípios orientam o desenho para incorporar jogos
   5. **Falha fechada e visível:** instrução/estado não suportado vira recusa contada ou erro logado, nunca lixo
      silencioso.
   6. **Defender no ponto de consumo:** dados vindos de produtores que podem falhar ou atrasar são validados antes de
-     alterar estado compartilhado.
+     alterar estado compartilhado. Resultado guardado só vale se o que ele leu não mudou (conteúdo ou geração,
+     protocolo do leitor em `video_core/map_generation.h`); notificação que pode faltar não é prova.
   7. **Concorrência sem degradar a trás:** todo pacote de desempenho declara travas novas, esperas novas e trabalho que
      entra na trás; estrutura lida por outra thread prefere escritor único + leitura sem trava (*wait-free*/pré-filtro).
+     Espera nova nomeia o que espera (posição do anel, fence, publicação); o `DrainBack` completo de 2 é exceção
+     herdada, não modelo.
+  8. **Cache ou produtor, declarado:** objeto do host é cache do guest (some e é refeito sem mudar a imagem) ou é o
+     produtor dos bytes (escrito pela GPU, o guest ainda não os tem). Produtor só é descartado com caminho de
+     devolução, ou sob mitigação declarada com alarme (`contained_images=discard`, `[ContainedImages]`).
+  9. **Um fato, um número:** não fundir num contador de "versão" fatos com dono e ritmo diferentes (tabela em 2).
+  10. **Decidir sem efeito, aplicar idempotente:** decisão nova (acerto/falta, postar/emprestar) é função pura de
+      valores, devolve motivo (como `LendReason`) e mora em header sem Vulkan, trava, `getenv` ou log, testado em
+      harness na nuvem; aplicar é "garanta que está em dia", não evento entregue uma única vez.
+- **Técnica de engine, na forma que serve a um emulador:**
+  - *Dados:* contíguos nas tabelas quentes e arena por quadro onde medido; sem ECS.
+  - *Referências:* o que cruza thread ou sobrevive ao tick vai como valor (índice + geração ou tick) ou cópia no
+    pacote (`render_thread.h`), nunca ponteiro para estado da dona. `Common::SlotId` é índice sem geração: só vale
+    dentro da thread dona do cache.
+  - *Dependências:* cada operação declara o que lê e escreve para emitir a barreira mínima e não encerrar render pass
+    à toa (`video_core/feedback_barrier.h`); a ordem é a do guest, sem render graph que reordene.
+  - *Backend:* sem RHI enquanto o Vulkan for o único backend de desempenho; o corte é regra neutra ↔ adaptador `vk_*`.
+  - *Não se aplicam:* fixed timestep (o tempo é do guest) e hot-reload de sistemas.
 
 ---
 
@@ -42,6 +57,20 @@ exatidão > forma**). Estes princípios orientam o desenho para incorporar jogos
 | **Memória** | Quem produziu estes bytes, qual versão o consumidor precisa e até quando vale? | Thread de trás (`BufferCache`, `TextureCache`, `QueryCache`) |
 | **Sincronização** | Qual condição precisa ser satisfeita, quem satisfaz e como esperar sem bloquear o produtor? | Frente (`puller.cpp`, `dma_pusher.cpp`) + `FenceManager` / `SyncpointManager` |
 | **Apresentação** | Quando a imagem está pronta, exibível e seus recursos podem ser reutilizados? | Serviços de vídeo (`vi2`, decodificador nativo) + thread de trás |
+
+**Fatos que não se fundem** (regra 9; desenho de contrato diz quais toca e quem é o dono de cada um):
+
+| Fato | Onde vive hoje |
+| --- | --- |
+| Versão dos bytes (CPU ou GPU escreveu por último) | `GPUDirtyMemoryManager`, `buffer_cache/word_manager.h` (`Type`), `buffer_cache/buffer_write_states.h` |
+| Identidade do mapeamento GPU → dispositivo | `MapGeneration` (`video_core/map_generation.h`) |
+| Geração do descritor (entrada de tabela mudou) | `DescriptorTable` (`texture_cache/descriptor_table.h`) |
+| Trabalho processado (posição no anel) | `GpuSplit` (`write_position`, `consumed`; `video_core/gpu_split.h`) |
+| Dependência satisfeita (acquire × release) | `ReleaseNotes` (`engines/acquire_answer.h`), `GpuSplit::NoteQueuedRelease` |
+| Conclusão física na GPU | `FenceManager`, tick de `vk_master_semaphore.h` |
+| Publicação para outra thread | `query_cache/query_publication.h`, `DiscardWatch::Publish` |
+| Vida do objeto na GPU | `DelayedDestructionRing`, `vk_resource_pool.h` |
+| Invalidação com motivo | `InvalidateDescriptor` (`video_core/staging_invalidate.h`), `DiscardedRanges` |
 
 **Invariantes de núcleo (não quebrar):**
 - `GPUDirtyMemoryManager` (`src/core/gpu_dirty_memory_manager.h`): preservar **W1** (um escritor por gerenciador) e

@@ -27,7 +27,8 @@ Leia junto com `AGENTS.md` e `docs/status.md`. Não leia `docs/_archive/`.
   código se algum fallback anula o caminho no jogo alvo; (3) conferir o que cada contador usado como critério realmente
   conta; (4) checar travas novas, atômicos e *false sharing* no caminho quente.
 - **Desenho de contrato (rodada única):** rascunho curto em `docs/tasks/<item>.md` (problema verificado, mecanismo,
-  dono/thread/lifetime, não muda, testes/medidas, pare se) → 1 revisão → fechamento sobrescrevendo o rascunho.
+  dono/thread/lifetime, fatos tocados da tabela de `docs/architecture.md` 2, não muda, testes/medidas, pare se) →
+  1 revisão → fechamento sobrescrevendo o rascunho.
 - **Caminho curto de compatibilidade:** lacuna já resolvida em fork de referência (shader, serviço, SVC, formato) vai
   direto ao codador como porte (sempre melhorado), salvo se mudar contrato/dono/thread/padrão de caminho comum.
 - **Passagem de tarefas:** tarefa rápida ou subagente na mesma sessão vai direto no prompt. Tarefa entre sessões usa
