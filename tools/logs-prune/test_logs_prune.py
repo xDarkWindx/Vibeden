@@ -95,7 +95,7 @@ class FolderCase(Runs, unittest.TestCase):
         names = [self.add_run(second, GAME_A) for second in range(1, 11)]
         result = self.run_ok()
         self.assertEqual(self.left(), sorted(name + tail for name in names[2:] for tail in TAILS))
-        self.assertIn('8 working (0 of the newest day) + 0 history of 10 run(s)', result.stdout)
+        self.assertIn('8 working (0 of the last 24 h) + 0 history of 10 run(s)', result.stdout)
         self.assertEqual(result.stdout.strip().splitlines()[-1], 'RESULT removed=6')
 
     def test_a_title_the_output_cannot_encode_does_not_stop_the_pruning(self):
@@ -148,7 +148,7 @@ class FolderCase(Runs, unittest.TestCase):
         menu = self.add_run(2)
         result = self.run_ok()
         self.assertEqual(self.left(), sorted(kept + tail for tail in TAILS))
-        self.assertIn('no game booted: 0 of 1', result.stdout)
+        self.assertIn('no game booted: 0 of 1 run(s) kept (those of the last 24 h)', result.stdout)
         self.assertNotIn(menu, self.left())
 
     def test_repeat_of_a_build_and_arm_goes_even_below_the_count(self):
@@ -183,7 +183,7 @@ class FolderCase(Runs, unittest.TestCase):
         for name in history + arms[1:]:
             self.assertIn(name, left)
         self.assertNotIn(arms[0], left)
-        self.assertIn('8 working (0 of the newest day) + 3 history of 12 run(s)', result.stdout)
+        self.assertIn('8 working (0 of the last 24 h) + 3 history of 12 run(s)', result.stdout)
 
     def test_history_needs_baseline_variables_and_a_frame_csv(self):
         self.fill_working_set()
@@ -224,25 +224,83 @@ class FolderCase(Runs, unittest.TestCase):
         for name in runs[1:]:
             self.assertIn(name, left)
 
-    def test_runs_of_the_newest_day_all_stay_and_count_for_the_working_set(self):
+    def test_runs_of_the_last_day_all_stay_and_count_for_the_working_set(self):
         today = [self.add_run(second, GAME_A, day='20270101', commit='abcdef0') for second in range(1, 6)]  # repeats
-        older = [self.add_run(second, GAME_A, day='20261231') for second in range(1, 7)]
+        older = [self.add_run(second, GAME_A, day='20261230') for second in range(1, 7)]
         result = self.run_ok()
         left = self.left()
         for name in today + older[3:]:
             self.assertIn(name, left)
         for name in older[:3]:
             self.assertNotIn(name, left)
-        self.assertIn('8 working (5 of the newest day)', result.stdout)
+        self.assertIn('8 working (5 of the last 24 h)', result.stdout)
 
-    def test_a_round_above_the_count_stays_whole_while_it_is_the_newest_day(self):
+    def test_a_round_above_the_count_stays_whole_while_it_is_recent(self):
         today = [self.add_run(second, GAME_A, day='20270101') for second in range(1, 13)]
-        older = self.add_run(1, GAME_A, day='20261231')
+        older = self.add_run(1, GAME_A, day='20261230')
         self.run_ok()
         left = self.left()
         for name in today:
             self.assertIn(name, left)
         self.assertNotIn(older, left)
+
+    def test_a_session_across_midnight_is_one_session(self):
+        # The newest run is at 02:00:00: the 24 h before it reach back to 02:00:00 of the day before, not to midnight.
+        night = self.add_run(20000, GAME_A, day='20270102', commit='abcdef0')
+        evening = [self.add_run(213000 + index, GAME_A, day='20270101', commit='abcdef0') for index in range(10)]
+        inside = self.add_run(20001, GAME_A, day='20270101', commit='abcdef0')
+        outside = self.add_run(20000, GAME_A, day='20270101', commit='abcdef0')
+        result = self.run_ok()
+        left = self.left()
+        for name in [night, inside] + evening:  # repeats of one build and arm, above the count: all of the session
+            self.assertIn(name, left)
+        self.assertNotIn(outside, left)
+        self.assertIn('12 working (12 of the last 24 h)', result.stdout)
+
+    def test_keep_days_widens_what_is_never_removed(self):
+        def build():
+            self.add_run(120000, GAME_A, day='20270104', commit='abcdef0')
+            return ([self.add_run(100000 + index, GAME_A, day='20270102', commit='abcdef0') for index in range(10)],
+                    self.add_run(100000, GAME_A, day='20270101', commit='abcdef0'))
+        two_days_ago, three_days_ago = build()
+        result = self.run_ok('--keep-days', '3')
+        left = self.left()
+        for name in two_days_ago:
+            self.assertIn(name, left)
+        self.assertNotIn(three_days_ago, left)
+        self.assertIn('the last 72 h whole', result.stdout)
+        self.assertIn('11 working (11 of the last 72 h)', result.stdout)
+        # with the default of one day the same runs are repeats of a build and arm: only the newest stays
+        self.run_ok()
+        left = self.left()
+        self.assertEqual(sum(name in left for name in two_days_ago), 0)
+
+    def test_a_recent_run_without_a_game_stays(self):
+        # A start that failed and the output of the tests are what a debugging session is about.
+        failed = self.add_run(5, day='20270101', profile='play', csv=False)
+        tests = self.add_run(6, day='20270101', profile='tests', csv=False, info=False)
+        old = self.add_run(7, day='20261230', profile='tests', csv=False, info=False)
+        result = self.run_ok()
+        left = self.left()
+        for name in (failed, failed + '.info', tests):
+            self.assertIn(name, left)
+        self.assertNotIn(old, left)
+        self.assertIn('no game booted: 2 of 3 run(s) kept (those of the last 24 h)', result.stdout)
+
+    def test_a_name_that_is_no_date_is_another_file_and_stops_nothing(self):
+        names = [self.add_run(second, GAME_A) for second in range(1, 11)]
+        self.write('20261340-256199_Main_custom_abcdef0.txt', log_text([GAME_A], 'CPU One'))
+        result = self.run_ok()
+        left = self.left()
+        self.assertIn('20261340-256199_Main_custom_abcdef0.txt', left)
+        self.assertNotIn(names[0], left)
+        self.assertIn('other files (not of a run): 1 of 1 kept', result.stdout)
+        self.assertIn('of 11 run(s) stay', result.stdout)
+
+    def test_keep_days_below_one_is_refused(self):
+        result = prune('folder', self.base, '--keep-days', '0')
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn('RESULT', result.stdout)
 
     def test_other_files_keep_the_newest_and_orphan_sidecars_go(self):
         self.add_run(1, GAME_A)
@@ -333,6 +391,28 @@ class BranchCase(Runs, unittest.TestCase):
         self.assertEqual(self.git('rev-parse', 'HEAD'), head)
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assertIn('drop 3 run(s), 9 file(s)', self.git('log', '-1', '--format=%s', commit))
+
+    def test_a_push_keeps_its_own_runs_whatever_they_are(self):
+        # What a push adds is of the last day: a start that failed, the output of the tests and the repeats of a
+        # session stay in the commit that carries the removal of the old ones.
+        old = [self.add_run(second, GAME_A, folder='2026-01-01/') for second in range(1, 11)]
+        failed = self.add_run(1, day='20270101', folder='2027-01-01/', profile='play', csv=False)
+        tests = self.add_run(2, day='20270101', folder='2027-01-01/', profile='tests', csv=False, info=False)
+        session = [self.add_run(second, GAME_A, day='20270101', folder='2027-01-01/', commit='abcdef0')
+                   for second in range(3, 15)]
+        head = self.commit()
+        result = prune('branch', '--repo', self.base, '--rev', head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commit = result.stdout.strip().splitlines()[-1].split('=', 1)[1]
+        files = self.files(commit)
+        for path in [failed, tests] + session:
+            self.assertIn(path, files)
+        for path in old:
+            self.assertNotIn(path, files)
+        self.assertIn('no game booted: 2 of 2 run(s) kept', result.stdout)
+        # a wider window, as the caller asks for a local folder, keeps the older days whole too
+        wide = prune('branch', '--repo', self.base, '--rev', head, '--keep-days', '400')
+        self.assertEqual(wide.stdout.strip().splitlines()[-1], 'RESULT unchanged', wide.stdout)
 
     def test_nothing_to_remove_makes_no_commit(self):
         self.add_run(1, GAME_A, folder='2026-01-01/')
