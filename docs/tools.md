@@ -68,6 +68,8 @@ python3 -I tools/perf-report/perf_report.py <log>[.gz] --summary [--from S --to 
   desmarcar *"Coherent Memory Write Watches"* no Nsight.
 - **RenderDoc (captura e inspeção por linha de comando):** `vibeden.ps1 run -Profile renderdoc`, depois
   `python -I tools/renderdoc/rdc.py capture|actions|draw|history|walk|script` (`docs/Debug.md`, "RenderDoc").
+- **Simbolização de crash MSVC (Windows):** `python -I tools/windows/symbolize_pdb.py build/bin/vibeden.pdb <rva...>`
+  (resolve RVA ou `modulo+0x...` em símbolo + arquivo:linha via `dbghelp.dll`).
 
 ---
 
@@ -81,6 +83,7 @@ python -I tools/debug-server/debug_mcp.py --call '{"method":"status"}'
 python -I tools/debug-server/debug_mcp.py --call '{"method":"screenshot","params":{"height":720}}' --out shot.png
 python -I tools/debug-server/debug_mcp.py --call '{"method":"input_sequence","params":{"steps":[{"buttons":["A"],"frames":5},{"frames":60}]}}'
 python -I tools/debug-server/run_route.py tools/debug-server/routes/ocarina-under-balcony.json
+python -I tools/debug-server/ctl.py status|shot|press|seq|readmem|log|call|quit
 ```
 Sem `--call`, `debug_mcp.py` roda como servidor MCP via stdio. Métodos: `status`, `frame_times`, `screenshot`,
 `log_tail`, `log_filter`, `input`, `input_sequence` (em quadros apresentados), `speed_limit`, `read_memory`,
