@@ -19,6 +19,7 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/div_ceil.h"
+#include "common/log_budget.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/device_memory.h"
@@ -502,10 +503,13 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
     WalkBlock(
         address, size,
         [&](size_t copy_amount, DAddr current_vaddr) {
-            LOG_ERROR(
-                HW_Memory,
-                "Unmapped Device ReadBlock @ {:#016x} (start address = {:#016x}, size = {})",
-                current_vaddr, address, size);
+            static Common::LogBudget unmapped_read_budget;
+            if (const auto note = unmapped_read_budget.Next(); note.log) {
+                LOG_ERROR(HW_Memory,
+                          "Unmapped Device ReadBlock @ {:#016x} (start address = {:#016x}, "
+                          "size = {}, total={})",
+                          current_vaddr, address, size, note.total);
+            }
             std::memset(dest_pointer, 0, copy_amount);
         },
         [&](size_t copy_amount, const u8* const src_ptr) {
@@ -565,10 +569,13 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
             if (unmapped) {
                 *unmapped = true;
             } else {
-                LOG_ERROR(
-                    HW_Memory,
-                    "Unmapped Device ReadBlock @ {:#016x} (start address = {:#016x}, size = {})",
-                    current_vaddr, address, size);
+                static Common::LogBudget unmapped_read_unsafe_budget;
+                if (const auto note = unmapped_read_unsafe_budget.Next(); note.log) {
+                    LOG_ERROR(HW_Memory,
+                              "Unmapped Device ReadBlock @ {:#016x} (start address = {:#016x}, "
+                              "size = {}, total={})",
+                              current_vaddr, address, size, note.total);
+                }
             }
             std::memset(dest_pointer, 0, copy_amount);
         },
