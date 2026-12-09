@@ -621,17 +621,49 @@ void ASTCDecoderPass::Assemble(Image& image, const StagingBufferRef& map,
     const Target target{
         .image = image.Handle(),
         .aspect_mask = image.AspectMask(),
-        .initialized = image.ExchangeInitialization(),
+        .initialized = image.IsInitialized(),
         .level_view = [&image](s32 level) { return image.StorageImageView(level); },
+        .levels = image.HostMipLevels(),
     };
     AssembleInto(image.info, image.guest_size_bytes, target, map, swizzles,
                  image.host_level_offset);
+    void(image.ExchangeInitialization());
     // Batch ASTC decode submits (8 textures or 16 MiB decoded RGBA8) instead of flushing on every
     // single texture upload (FEFW-Stable vk_compute_pass.cpp).
     const u64 block_w = VideoCore::Surface::DefaultBlockWidth(image.info.format);
     const u64 block_h = VideoCore::Surface::DefaultBlockHeight(image.info.format);
     unflushed_decodes += 1;
     unflushed_bytes += (u64{image.guest_size_bytes} * block_w * block_h) / 4;
+    if (unflushed_decodes >= 8 || unflushed_bytes >= (16ULL << 20)) {
+        const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::AstcComputePass}; // EDEN_LOT_CENSUS (SB1)
+        scheduler.Flush();
+        unflushed_decodes = 0;
+        unflushed_bytes = 0;
+    }
+}
+
+void ASTCDecoderPass::AssembleLayers(Image& image, const StagingBufferRef& map,
+                                     std::span<const VideoCommon::SwizzleParameters> swizzles,
+                                     std::span<const u32> layers) {
+    const Target target{
+        .image = image.Handle(),
+        .aspect_mask = image.AspectMask(),
+        .initialized = image.IsInitialized(),
+        .level_view = [&image](s32 level) { return image.StorageImageView(level); },
+        .layers = layers,
+        .layer_view =
+            [&image](s32 host_level, u32 layer) {
+                return image.StorageImageLayerView(host_level, layer);
+            },
+        .levels = image.HostMipLevels(),
+    };
+    AssembleInto(image.info, image.guest_size_bytes, target, map, swizzles,
+                 image.host_level_offset);
+    void(image.ExchangeInitialization());
+    const u32 total_layers = (std::max)(static_cast<u32>(image.info.resources.layers), 1U);
+    unflushed_decodes += 1;
+    unflushed_bytes +=
+        (VideoCommon::HostAccountedImageSize(image) * layers.size()) / total_layers;
     if (unflushed_decodes >= 8 || unflushed_bytes >= (16ULL << 20)) {
         const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::AstcComputePass}; // EDEN_LOT_CENSUS (SB1)
         scheduler.Flush();
@@ -659,8 +691,9 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, size_t gu
         const VkImageMemoryBarrier image_barrier{
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .pNext = nullptr,
-            .srcAccessMask = static_cast<VkAccessFlags>(is_initialized ? VK_ACCESS_SHADER_WRITE_BIT
-                                                                       : VK_ACCESS_NONE),
+            .srcAccessMask = static_cast<VkAccessFlags>(
+                is_initialized ? (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)
+                               : VK_ACCESS_NONE),
             .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
             .oldLayout = is_initialized ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
             .newLayout = VK_IMAGE_LAYOUT_GENERAL,
@@ -688,8 +721,58 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, size_t gu
                   : info.layer_stride;
     const size_t input_size = skip != 0 ? size_t{input_layer_stride} * info.resources.layers
                                         : guest_size_bytes;
-    for (const VideoCommon::SwizzleParameters& swizzle : swizzles) {
-        if (swizzle.level < static_cast<s32>(skip)) {
+    const u32 target_levels =
+        target.levels != 0
+            ? target.levels
+            : static_cast<u32>((std::max)(info.resources.levels - static_cast<s32>(skip), 1));
+    // Selective layers: one dispatch per layer and level into that layer's 1-layer storage view
+    // (ported from zortos293/lichii nx2 vk_compute_pass.cpp).
+    for (size_t i = 0; i < target.layers.size(); ++i) {
+        for (const VideoCommon::SwizzleParameters& swizzle : swizzles) {
+            if (swizzle.level < static_cast<s32>(skip) ||
+                static_cast<u32>(swizzle.level - static_cast<s32>(skip)) >= target_levels) {
+                continue;
+            }
+            const size_t layer_offset = i * input_layer_stride;
+            const u32 num_dispatches_x = Common::DivCeil(swizzle.num_tiles.width, 8U);
+            const u32 num_dispatches_y = Common::DivCeil(swizzle.num_tiles.height, 8U);
+
+            compute_pass_descriptor_queue.Acquire(scheduler, 2);
+            compute_pass_descriptor_queue.AddBuffer(
+                map.buffer, map.offset + layer_offset + swizzle.buffer_offset,
+                input_layer_stride - swizzle.buffer_offset);
+            compute_pass_descriptor_queue.AddImage(
+                target.layer_view(swizzle.level - static_cast<s32>(skip), target.layers[i]));
+            const void* const descriptor_data{compute_pass_descriptor_queue.UpdateData()};
+
+            auto params = MakeBlockLinearSwizzle2DParams(swizzle, info);
+            params.layer_stride = input_layer_stride;
+            ASSERT(params.origin == (std::array<u32, 3>{0, 0, 0}));
+            ASSERT(params.destination == (std::array<s32, 3>{0, 0, 0}));
+            ASSERT(params.bytes_per_block_log2 == 4);
+            scheduler.Record([this, num_dispatches_x, num_dispatches_y, block_dims, params,
+                              descriptor_data](vk::CommandBuffer cmdbuf) {
+                const AstcPushConstants uniforms{
+                    .blocks_dims = block_dims,
+                    .layer_stride = params.layer_stride,
+                    .block_size = params.block_size,
+                    .x_shift = params.x_shift,
+                    .block_height = params.block_height,
+                    .block_height_mask = params.block_height_mask,
+                    .native_tiling = params.native_tiling,
+                };
+                const VkDescriptorSet set = descriptor_allocator.Commit();
+                device.GetLogical().UpdateDescriptorSet(set, *descriptor_template, descriptor_data);
+                cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *layout, 0, set, {});
+                cmdbuf.PushConstants(*layout, VK_SHADER_STAGE_COMPUTE_BIT, uniforms);
+                cmdbuf.Dispatch(num_dispatches_x, num_dispatches_y, 1);
+            });
+        }
+    }
+    for (const VideoCommon::SwizzleParameters& swizzle :
+         target.layers.empty() ? swizzles : std::span<const VideoCommon::SwizzleParameters>{}) {
+        if (swizzle.level < static_cast<s32>(skip) ||
+            static_cast<u32>(swizzle.level - static_cast<s32>(skip)) >= target_levels) {
             continue;
         }
         const size_t input_offset = swizzle.buffer_offset + map.offset;

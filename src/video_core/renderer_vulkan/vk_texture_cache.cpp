@@ -407,7 +407,8 @@ constexpr u32 PROVEN_IMAGE_POOL_TTL = 1800;
 }
 
 [[nodiscard]] vk::ImageView MakeStorageView(const vk::Device& device, u32 level, VkImage image,
-                                            VkFormat format) {
+                                            VkFormat format, u32 base_layer = 0,
+                                            u32 layer_count = VK_REMAINING_ARRAY_LAYERS) {
     static constexpr VkImageViewUsageCreateInfo storage_image_view_usage_create_info{
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
         .pNext = nullptr,
@@ -430,8 +431,8 @@ constexpr u32 PROVEN_IMAGE_POOL_TTL = 1800;
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
             .baseMipLevel = level,
             .levelCount = 1,
-            .baseArrayLayer = 0,
-            .layerCount = VK_REMAINING_ARRAY_LAYERS,
+            .baseArrayLayer = base_layer,
+            .layerCount = layer_count,
         },
     });
 }
@@ -2795,13 +2796,15 @@ Image::~Image() {
         normal_framebuffer.reset();
         scale_view.reset();
         normal_view.reset();
+        storage_layer_views.clear();
         storage_image_views.clear();
         if (original_image) {
             if (original_pool_bytes != 0) {
                 runtime->ReturnPooledImage(original_pool_key, std::move(original_image),
                                            original_pool_bytes);
             } else {
-                runtime->FreeImageAsync(std::move(original_image), guest_size_bytes);
+                runtime->FreeImageAsync(std::move(original_image),
+                                        VideoCommon::HostAccountedImageSize(*this));
             }
         }
         if (scaled_image) {
@@ -3224,6 +3227,24 @@ VkImageView Image::StorageImageView(s32 level) noexcept {
         }
         view = MakeStorageView(runtime->device.GetLogical(), level, *(this->*current_image),
                                format_info.format);
+    }
+    return *view;
+}
+
+VkImageView Image::StorageImageLayerView(s32 level, u32 layer) {
+    const u32 layers = static_cast<u32>(info.resources.layers);
+    if (storage_layer_views.empty()) {
+        storage_layer_views.resize(storage_image_views.size() * layers);
+    }
+    auto& view = storage_layer_views[static_cast<size_t>(level) * layers + layer];
+    if (!view) {
+        auto format_info =
+            MaxwellToVK::SurfaceFormat(runtime->device, FormatType::Optimal, true, info.format);
+        if (WillUseAcceleratedAstcDecode(runtime->device, info)) {
+            format_info.format = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+        }
+        view = MakeStorageView(runtime->device.GetLogical(), level, *(this->*current_image),
+                               format_info.format, layer, 1);
     }
     return *view;
 }
@@ -4162,6 +4183,16 @@ void TextureCacheRuntime::AccelerateImageUpload(
     }
 
     ASSERT(false);
+}
+
+bool TextureCacheRuntime::CanAccelerateImageUploadLayers(const Image& image) const noexcept {
+    return !image.UsesAstcTranscode() && IsPixelFormatASTC(image.info.format);
+}
+
+void TextureCacheRuntime::AccelerateImageUploadLayers(
+    Image& image, const StagingBufferRef& map,
+    std::span<const VideoCommon::SwizzleParameters> swizzles, std::span<const u32> layers) {
+    astc_decoder_pass->AssembleLayers(image, map, swizzles, layers);
 }
 
 void TextureCacheRuntime::TransitionImageLayout(Image& image) {

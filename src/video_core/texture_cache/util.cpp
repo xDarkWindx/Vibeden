@@ -1372,6 +1372,71 @@ u64 MapSizeBytes(const ImageBase& image, bool accelerated) {
     }
 }
 
+u64 HostAccountedImageSize(const ImageBase& image) noexcept {
+    if (image.host_level_offset != 0) {
+        if (IsPixelFormatASTC(image.info.format) &&
+            True(image.flags & ImageFlagBits::AcceleratedUpload)) {
+            u64 host_bytes = 0;
+            for (s32 level = static_cast<s32>(image.host_level_offset);
+                 level < image.info.resources.levels; ++level) {
+                host_bytes += u64{(std::max)(image.info.size.width >> level, 1U)} *
+                              (std::max)(image.info.size.height >> level, 1U) * 4;
+            }
+            return Common::AlignUp(host_bytes * image.info.resources.layers, 1024);
+        }
+        ImageInfo host = image.info;
+        host.size.width = (std::max)(host.size.width >> image.host_level_offset, 1U);
+        host.size.height = (std::max)(host.size.height >> image.host_level_offset, 1U);
+        host.resources.levels =
+            (std::max)(host.resources.levels - static_cast<s32>(image.host_level_offset), 1);
+        u64 tentative_size = CalculateUnswizzledSizeBytes(host);
+        if (True(image.flags & ImageFlagBits::Converted)) {
+            tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
+        }
+        return Common::AlignUp(tentative_size, 1024);
+    }
+    u64 tentative_size = (std::max)(image.guest_size_bytes, image.unswizzled_size_bytes);
+    if ((IsPixelFormatASTC(image.info.format) &&
+         True(image.flags & ImageFlagBits::AcceleratedUpload)) ||
+        True(image.flags & ImageFlagBits::Converted)) {
+        tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
+    }
+    return Common::AlignUp(tentative_size, 1024);
+}
+
+boost::container::small_vector<BufferImageCopy, 16> MakeHostLayerUploadCopies(
+    const ImageInfo& layer_info, u32 first_level) {
+    const Extent3D size = layer_info.size;
+    const u32 bpp_log2 = BytesPerBlockLog2(layer_info.format);
+    const Extent2D tile_size = DefaultBlockSize(layer_info.format);
+    const s32 num_levels = layer_info.resources.levels;
+    ASSERT(first_level < static_cast<u32>(num_levels));
+    ASSERT(layer_info.resources.layers == 1);
+    boost::container::small_vector<BufferImageCopy, 16> copies(num_levels - first_level);
+    size_t host_offset = 0;
+    for (s32 level = static_cast<s32>(first_level); level < num_levels; ++level) {
+        const Extent3D level_size = AdjustMipSize(size, level);
+        const u32 num_blocks = NumBlocks(level_size, tile_size);
+        const size_t level_bytes = static_cast<size_t>(num_blocks) << bpp_log2;
+        copies[level - first_level] = BufferImageCopy{
+            .buffer_offset = host_offset,
+            .buffer_size = level_bytes,
+            .buffer_row_length = Common::AlignUp(level_size.width, tile_size.width),
+            .buffer_image_height = Common::AlignUp(level_size.height, tile_size.height),
+            .image_subresource =
+                {
+                    .base_level = level - static_cast<s32>(first_level),
+                    .base_layer = 0,
+                    .num_layers = 1,
+                },
+            .image_offset = {0, 0, 0},
+            .image_extent = level_size,
+        };
+        host_offset += level_bytes;
+    }
+    return copies;
+}
+
 static_assert(CalculateLevelSize(LevelInfo{{1920, 1080, 1}, {0, 2, 0}, {1, 1}, 2, 0, 1}, 0) ==
               0x7f8000);
 static_assert(CalculateLevelSize(LevelInfo{{32, 32, 1}, {0, 0, 4}, {1, 1}, 4, 0, 1}, 0) == 0x40000);

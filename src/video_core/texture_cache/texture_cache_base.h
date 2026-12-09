@@ -531,6 +531,19 @@ private:
 
     void RefreshContents(Image& image, ImageId image_id);
 
+    /// Large layered 2D arrays whose refresh uploads only the layers written since the last upload
+    /// (and chunks transfers to <= 32 MiB staging buffers).
+    [[nodiscard]] bool UploadsByLayer(const Image& image) const noexcept;
+
+    /// Records the layers touched by a CPU write to [cpu_addr, +size) without untracking the image.
+    void MarkLayersWritten(ImageId image_id, Image& image, DAddr cpu_addr, size_t size);
+
+    /// Records the layers touched by a GPU range [gpu_addr, +size) (used for sparse maps/remaps).
+    void MarkLayersWrittenGpu(Image& image, GPUVAddr gpu_addr, size_t size);
+
+    /// Uploads a subset of layers for a plain or GPU-decoded ASTC 2D array in <= 32 MiB chunks.
+    void UploadLayers(Image& image, std::span<const u32> layers, bool accelerated);
+
     /// Upload data from guest to an image
     template <typename StagingBuffer>
     void UploadImageContents(Image& image, StagingBuffer& staging_buffer, bool accelerated);
@@ -913,6 +926,9 @@ private:
     u64 rt_churn_retired = 0;
     u64 rt_churn_clear_exact = 0;
     u64 rt_churn_depth_skip = 0;
+    u64 identical_upload_skips = 0;
+    u64 identical_upload_skipped_bytes = 0;
+    u64 sparse_partial_remaps = 0;
 
     struct LRUItemParams {
         using ObjectType = ImageId;

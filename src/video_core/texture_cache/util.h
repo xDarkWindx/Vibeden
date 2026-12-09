@@ -132,4 +132,15 @@ void DeduceBlitImages(ImageInfo& dst_info, ImageInfo& src_info, const ImageBase*
 /// (inventory 7.11.12, item 5: an image on the GPU transcode route may upload on the CPU once).
 [[nodiscard]] u64 MapSizeBytes(const ImageBase& image, bool accelerated);
 
+/// Accounted host-side byte size of an image for VRAM budgeting and garbage collection.
+/// For level-trimmed huge 2D arrays (host_level_offset != 0), accounts only the host mip tail
+/// actually allocated on the GPU rather than the multi-gigabyte guest footprint.
+[[nodiscard]] u64 HostAccountedImageSize(const ImageBase& image) noexcept;
+
+/// Builds host upload BufferImageCopy descriptors for a single zero-filled layer (levels
+/// [first_level, info.resources.levels)), avoiding CPU block-linear unswizzle on unmapped sparse
+/// layers.
+[[nodiscard]] boost::container::small_vector<BufferImageCopy, 16> MakeHostLayerUploadCopies(
+    const ImageInfo& layer_info, u32 first_level = 0);
+
 } // namespace VideoCommon

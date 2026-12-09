@@ -35,6 +35,7 @@
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/compact_texture_table.h"
 #include "video_core/texture_cache/depth_color_conversion.h"
+#include "video_core/texture_cache/dirty_layers.h"
 #include "video_core/texture_cache/discard_watch.h"
 #include "video_core/texture_cache/lookup_memo.h"
 #include "video_core/texture_cache/samples_helper.h"
@@ -625,15 +626,10 @@ void TextureCache<P>::SweepSupersededTargets() {
 template <class P>
 u64 TextureCache<P>::AccountedImageSize(const ImageBase& image) const noexcept {
     // The one size the collector's total (total_used_memory) adds on RegisterImage and takes off on DeleteImage, and
-    // that the VM-0 census reads (7.10.38, VM-0-D1): the larger of the guest and the unswizzled size, transcoded when the
-    // image is ASTC uploaded by the accelerated path or converted, aligned to 1 KiB. The scaled copy is not in it: it
-    // comes and goes with ScaleUp and is accounted apart.
-    u64 tentative_size = (std::max)(image.guest_size_bytes, image.unswizzled_size_bytes);
-    if ((IsPixelFormatASTC(image.info.format) && True(image.flags & ImageFlagBits::AcceleratedUpload)) ||
-        True(image.flags & ImageFlagBits::Converted)) {
-        tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
-    }
-    return Common::AlignUp(tentative_size, 1024);
+    // that the VM-0 census reads (7.10.38, VM-0-D1). Delegates to HostAccountedImageSize so level-trimmed huge 2D
+    // arrays (host_level_offset != 0) are accounted at their actual host VRAM size instead of their multi-GB guest
+    // footprint. The scaled copy is not in it: it comes and goes with ScaleUp and is accounted apart.
+    return HostAccountedImageSize(image);
 }
 
 template <class P>
@@ -1379,6 +1375,10 @@ template <class P>
 void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size) {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcWriteMemory);
     ForEachImageInRegion(cpu_addr, size, [this, cpu_addr, size](ImageId image_id, Image& image) {
+        if (UploadsByLayer(image)) {
+            MarkLayersWritten(image_id, image, cpu_addr, size);
+            return;
+        }
         if (True(image.flags & ImageFlagBits::CpuModified)) {
             return;
         }
@@ -1405,8 +1405,9 @@ void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size) {
 template <class P>
 bool TextureCache<P>::WriteMemoryWouldMark(DAddr cpu_addr, size_t size) {
     bool would_mark = false;
-    ForEachImageInRegion(cpu_addr, size, [&would_mark](ImageId, Image& image) {
-        would_mark = !True(image.flags & ImageFlagBits::CpuModified);
+    ForEachImageInRegion(cpu_addr, size, [this, &would_mark](ImageId, Image& image) {
+        would_mark = !True(image.flags & ImageFlagBits::CpuModified) ||
+                     (UploadsByLayer(image) && !image.dirty_layers.empty());
         return would_mark;
     });
     return would_mark;
@@ -1630,12 +1631,60 @@ void TextureCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t siz
                             [&](ImageId id, Image&) { deleted_images.push_back(id); });
     for (const ImageId id : deleted_images) {
         Image& image = slot_images[id];
+        const bool is_sparse_image =
+            image.info.is_sparse || True(image.flags & ImageFlagBits::Sparse);
+        const bool partial_remap =
+            is_sparse_image && False(image.flags & ImageFlagBits::Remapped) &&
+            size < image.guest_size_bytes &&
+            !(gpu_addr <= image.gpu_addr &&
+              gpu_addr + size >= image.gpu_addr + image.guest_size_bytes);
+        if (partial_remap && UploadsByLayer(image)) {
+            // Switch 2 sparse terrain arrays stream individual tiles via NativeRemap: update only
+            // the affected layers in-place instead of destroying and recreating the whole array.
+            MarkLayersWrittenGpu(image, gpu_addr, size);
+            if (confirmed_gpu_images_active) [[unlikely]] {
+                confirmed_gpu_images.EvictImage(id.Value());
+            }
+            ++sparse_partial_remaps;
+            static Common::LogBudget remap_log_budget;
+            if (const auto note = remap_log_budget.Next(); note.log) {
+                LOG_INFO(HW_GPU,
+                         "In-place sparse layer remap on image {:#x} ({}x{}x{}, remap "
+                         "{:#x}+{:#x}); total partial remaps={}",
+                         image.gpu_addr, image.info.size.width, image.info.size.height,
+                         image.info.resources.layers, gpu_addr, size, sparse_partial_remaps);
+            }
+            continue;
+        }
+        if (partial_remap && image.guest_size_bytes >= 16_MiB &&
+            False(image.flags & ImageFlagBits::Converted) && image.info.resources.layers == 1) {
+            if (False(image.flags & ImageFlagBits::CpuModified)) {
+                image.flags |= ImageFlagBits::CpuModified;
+                ++bank_generation;
+            }
+            if (confirmed_gpu_images_active) [[unlikely]] {
+                confirmed_gpu_images.EvictImage(id.Value());
+            }
+            ++sparse_partial_remaps;
+            static Common::LogBudget remap_log_budget;
+            if (const auto note = remap_log_budget.Next(); note.log) {
+                LOG_INFO(HW_GPU,
+                         "In-place sparse single-layer remap on image {:#x} ({}x{}, remap "
+                         "{:#x}+{:#x}); total partial remaps={}",
+                         image.gpu_addr, image.info.size.width, image.info.size.height, gpu_addr,
+                         size, sparse_partial_remaps);
+            }
+            continue;
+        }
+        image.dirty_layers.clear();
+        image.last_upload_hash.reset();
+        image.layer_upload_hashes.clear();
         if (False(image.flags & ImageFlagBits::CpuModified)) {
             image.flags |= ImageFlagBits::CpuModified;
             ++bank_generation;
-            if (True(image.flags & ImageFlagBits::Tracked)) {
-                UntrackImage(image, id);
-            }
+        }
+        if (True(image.flags & ImageFlagBits::Tracked)) {
+            UntrackImage(image, id);
         }
         if (confirmed_gpu_images_active) [[unlikely]] {
             confirmed_gpu_images.EvictImage(id.Value());
@@ -2125,7 +2174,9 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
     // Statistics (P8): from here on the refresh does work. The test above is the path of a hit and has no stamp.
     const ResolveStats::Scope scope{ResolveStats::Upload};
 
-    TrackImage(image, image_id);
+    if (False(image.flags & ImageFlagBits::Tracked)) {
+        TrackImage(image, image_id);
+    }
 
     if (image.info.num_samples > 1 && !runtime.CanUploadMSAA()) {
         LOG_WARNING(HW_GPU, "MSAA image uploads are not implemented");
@@ -2184,59 +2235,141 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         }
         runtime.InsertUploadMemoryBarrier();
     };
-    if (!accelerated && False(image.flags & ImageFlagBits::Converted) &&
-        image.host_level_offset != 0) {
-        // Only mip levels >= host_level_offset exist on the host: read and unswizzle each layer's
-        // mip tail in <=32 MiB staging chunks to avoid multi-hundred-MiB staging allocations.
-        runtime.TransitionImageLayout(image);
-        const u32 first_level = image.host_level_offset;
-        const size_t mip_offset = FullUploadSwizzles(image.info)[first_level].buffer_offset;
-        const size_t upload_stride = image.info.layer_stride - mip_offset;
-        ImageInfo layer_info = image.info;
-        layer_info.resources.layers = 1;
-        ImageInfo host_layer_info = layer_info;
-        host_layer_info.size.width = (std::max)(host_layer_info.size.width >> first_level, 1U);
-        host_layer_info.size.height = (std::max)(host_layer_info.size.height >> first_level, 1U);
-        host_layer_info.resources.levels -= static_cast<s32>(first_level);
-        const size_t layer_size = CalculateUnswizzledSizeBytes(host_layer_info);
-        constexpr u64 ChunkBytes = 32ULL << 20;
-        const s32 chunk_layers = static_cast<s32>(
-            (std::max<u64>)(1, ChunkBytes / (std::max<u64>)(layer_size, 1)));
-        const s32 total_layers = image.info.resources.layers;
-        for (s32 base_layer = 0; base_layer < total_layers; base_layer += chunk_layers) {
-            const s32 count = (std::min)(chunk_layers, total_layers - base_layer);
-            const size_t chunk_bytes = layer_size * static_cast<size_t>(count);
-            const auto upload_chunk = [&](auto& staging) {
-                std::vector<BufferImageCopy> copies;
-                copies.reserve(static_cast<size_t>(count) * host_layer_info.resources.levels);
-                for (s32 i = 0; i < count; ++i) {
-                    const s32 layer = base_layer + i;
-                    const GPUVAddr layer_addr =
-                        image.gpu_addr + u64(layer) * image.info.layer_stride + mip_offset;
-                    Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead>
-                        swizzle_data(*gpu_memory, layer_addr, upload_stride, &swizzle_data_buffer);
-                    auto layer_copies = UnswizzleImage(
-                        *gpu_memory, layer_addr, layer_info, swizzle_data,
-                        staging.mapped_span.subspan(static_cast<size_t>(i) * layer_size,
-                                                    layer_size),
-                        first_level);
-                    for (BufferImageCopy& copy : layer_copies) {
-                        copy.buffer_offset += static_cast<size_t>(i) * layer_size;
-                        copy.image_subresource.base_layer = layer;
-                        copies.push_back(copy);
-                    }
-                }
-                image.UploadMemory(staging, copies);
-            };
-            if constexpr (P::DEFERRED_UPLOAD_STAGING) {
-                DeferredUploadStaging<Runtime> staging{runtime, chunk_bytes};
-                upload_chunk(staging.Get());
-            } else {
-                auto staging = runtime.UploadStagingBuffer(chunk_bytes);
-                upload_chunk(staging);
-            }
+    const bool upload_by_layer =
+        UploadsByLayer(image) ||
+        (!accelerated && False(image.flags & ImageFlagBits::Converted) &&
+         image.host_level_offset != 0);
+    if (upload_by_layer) {
+        if (!accelerated) {
+            runtime.TransitionImageLayout(image);
+        }
+        UploadCompactLayers(
+            image.dirty_layers, static_cast<u32>(image.info.resources.layers),
+            [&image] {
+                return True(image.flags & ImageFlagBits::CpuModified) && image.dirty_layers.empty();
+            },
+            [&](std::span<const u32> layers) { UploadLayers(image, layers, accelerated); });
+        if constexpr (requires { runtime.CheckAstcTranscodeConsumed(); }) {
+            runtime.CheckAstcTranscodeConsumed();
         }
         runtime.InsertUploadMemoryBarrier();
+        if (timed) {
+            frame_stats_recorder->NoteWork(
+                FrameStats::WorkKind::ImageUpload,
+                static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                     std::chrono::steady_clock::now() - upload_start)
+                                     .count()));
+        }
+        return;
+    }
+    if (!accelerated && False(image.flags & ImageFlagBits::Converted) &&
+        image.host_level_offset == 0 && image.info.resources.layers == 1 &&
+        image.guest_size_bytes >= 16_MiB) {
+        // Large single-layer plain CPU images can be repeatedly marked dirty by unrelated writes
+        // to overlapping pages or sparse tile remaps while their texel bytes are unchanged.
+        // Every GPU write path (MarkModification, CopyImage, PrepareImage(invalidate), ScaleUp/Down)
+        // clears last_upload_hash, so a match guarantees host contents are already identical.
+        ResolveStats::UploadTimer timer;
+        const bool is_sparse = image.info.is_sparse || True(image.flags & ImageFlagBits::Sparse);
+        if (is_sparse && image.info.type == ImageType::e2D &&
+            gpu_memory->GetSubmappedRange(image.gpu_addr, image.guest_size_bytes).empty()) {
+            if (image.last_upload_hash && image.last_upload_hash->unmapped_zero) {
+                ++identical_upload_skips;
+                identical_upload_skipped_bytes += image.guest_size_bytes;
+                static Common::LogBudget skip_log_budget;
+                if (const auto note = skip_log_budget.Next(); note.log) {
+                    LOG_INFO(HW_GPU,
+                             "Skipped unmapped sparse zero image upload at {:#x} ({}x{}, {} MiB); "
+                             "total skips={} ({} MiB)",
+                             image.gpu_addr, image.info.size.width, image.info.size.height,
+                             image.guest_size_bytes >> 20, identical_upload_skips,
+                             identical_upload_skipped_bytes >> 20);
+                }
+                if (timed) {
+                    frame_stats_recorder->NoteWork(
+                        FrameStats::WorkKind::ImageUpload,
+                        static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                             std::chrono::steady_clock::now() - upload_start)
+                                             .count()));
+                }
+                return;
+            }
+            image.last_upload_hash.reset();
+            const auto zero_upload = [&](auto& staging) {
+                std::memset(staging.mapped_span.data(), 0, staging.mapped_span.size_bytes());
+                const auto copies = MakeHostLayerUploadCopies(image.info, 0);
+                image.UploadMemory(staging, copies);
+                runtime.InsertUploadMemoryBarrier();
+            };
+            if constexpr (P::DEFERRED_UPLOAD_STAGING) {
+                DeferredUploadStaging<Runtime> staging{runtime, MapSizeBytes(image, false)};
+                zero_upload(staging.Get());
+            } else {
+                auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image, false));
+                zero_upload(staging);
+            }
+            image.last_upload_hash = ImageBase::UploadContentHash{{}, true};
+            if (timed) {
+                frame_stats_recorder->NoteWork(
+                    FrameStats::WorkKind::ImageUpload,
+                    static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                         std::chrono::steady_clock::now() - upload_start)
+                                         .count()));
+            }
+            return;
+        }
+        Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead> swizzle_data(
+            *gpu_memory, image.gpu_addr, image.guest_size_bytes, &swizzle_data_buffer);
+        timer.Mark(ResolveStats::StageRead);
+        const auto guest_span = std::span<const u8>(swizzle_data.data(), swizzle_data.size());
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures,
+                              VideoCommon::BackStatsSelection::Level::Full)) {
+            NoteUploadForStats(image, guest_span);
+        }
+        const u128 content_hash = Common::CityHash128(
+            reinterpret_cast<const char*>(guest_span.data()), guest_span.size());
+        timer.Mark(ResolveStats::StageHash);
+        if (image.last_upload_hash && !image.last_upload_hash->unmapped_zero &&
+            image.last_upload_hash->hash == content_hash) {
+            ++identical_upload_skips;
+            identical_upload_skipped_bytes += image.guest_size_bytes;
+            static Common::LogBudget skip_log_budget;
+            if (const auto note = skip_log_budget.Next(); note.log) {
+                LOG_INFO(HW_GPU,
+                         "Skipped identical large image upload at {:#x} ({}x{}, {} MiB); "
+                         "total skips={} ({} MiB)",
+                         image.gpu_addr, image.info.size.width, image.info.size.height,
+                         image.guest_size_bytes >> 20, identical_upload_skips,
+                         identical_upload_skipped_bytes >> 20);
+            }
+            NoteUploadCostForStats(image, timer);
+            if (timed) {
+                frame_stats_recorder->NoteWork(
+                    FrameStats::WorkKind::ImageUpload,
+                    static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                         std::chrono::steady_clock::now() - upload_start)
+                                         .count()));
+            }
+            return;
+        }
+        image.last_upload_hash.reset();
+        const auto finish_upload = [&](auto& staging) {
+            const auto copies = UnswizzleImage(*gpu_memory, image.gpu_addr, image.info,
+                                               swizzle_data, staging.mapped_span);
+            timer.Mark(ResolveStats::StageUnswizzle);
+            image.UploadMemory(staging, copies);
+            timer.Mark(ResolveStats::StageCommand);
+            NoteUploadCostForStats(image, timer);
+            runtime.InsertUploadMemoryBarrier();
+        };
+        if constexpr (P::DEFERRED_UPLOAD_STAGING) {
+            DeferredUploadStaging<Runtime> staging{runtime, MapSizeBytes(image, false)};
+            finish_upload(staging.Get());
+        } else {
+            auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image, false));
+            finish_upload(staging);
+        }
+        image.last_upload_hash = ImageBase::UploadContentHash{content_hash, false};
         if (timed) {
             frame_stats_recorder->NoteWork(
                 FrameStats::WorkKind::ImageUpload,
@@ -2264,8 +2397,319 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
 }
 
 template <class P>
+bool TextureCache<P>::UploadsByLayer(const Image& image) const noexcept {
+    // Ported from zortos293/lichii nx2 (9928505, cee208f) and extended to sparse 2D color arrays:
+    // large 2D color arrays whose layers occupy separate GPU ranges only need dirty layers uploaded,
+    // in <= 32 MiB staging chunks.
+    if (image.info.type != ImageType::e2D || image.info.resources.layers <= 1 ||
+        image.info.num_samples != 1 || image.info.size.depth != 1 ||
+        image.info.layer_stride == 0 ||
+        True(image.flags & (ImageFlagBits::Remapped | ImageFlagBits::Converted |
+                            ImageFlagBits::AsynchronousDecode | ImageFlagBits::Rescaled)) ||
+        GetFormatType(image.info.format) != SurfaceType::ColorTexture ||
+        image.info.layer_stride != CalculateLayerStride(image.info)) {
+        return false;
+    }
+    if (True(image.flags & ImageFlagBits::AcceleratedUpload)) {
+        if constexpr (requires {
+                          runtime.CanAccelerateImageUploadLayers(image);
+                          &Runtime::AccelerateImageUploadLayers;
+                      }) {
+            return runtime.CanAccelerateImageUploadLayers(image) &&
+                   (image.host_level_offset != 0 || image.guest_size_bytes >= 64_MiB);
+        } else {
+            return false;
+        }
+    }
+    return image.host_level_offset != 0 || image.guest_size_bytes >= 32_MiB;
+}
+
+template <class P>
+void TextureCache<P>::MarkLayersWrittenGpu(Image& image, GPUVAddr gpu_addr, size_t size) {
+    if (True(image.flags & ImageFlagBits::CpuModified) && image.dirty_layers.empty()) {
+        return; // Whole image is already marked dirty
+    }
+    const u32 layers = static_cast<u32>(image.info.resources.layers);
+    if (False(image.flags & ImageFlagBits::CpuModified)) {
+        image.flags |= ImageFlagBits::CpuModified;
+        ++bank_generation;
+        image.dirty_layers.assign(Common::DivCeil(layers, 64U), 0);
+    }
+    const u64 begin = (std::max<u64>)(gpu_addr, image.gpu_addr) - image.gpu_addr;
+    const u64 end =
+        (std::min<u64>)(u64{gpu_addr} + size, image.gpu_addr + image.guest_size_bytes) -
+        image.gpu_addr;
+    const u64 stride = image.info.layer_stride;
+    if (end <= begin || stride == 0) {
+        return;
+    }
+    const u32 last = (std::min)(static_cast<u32>((end - 1) / stride), layers - 1);
+    for (u32 layer = static_cast<u32>(begin / stride); layer <= last; ++layer) {
+        image.dirty_layers[layer / 64] |= u64{1} << (layer % 64);
+    }
+}
+
+template <class P>
+void TextureCache<P>::MarkLayersWritten(ImageId image_id, Image& image, DAddr cpu_addr,
+                                        size_t size) {
+    if (True(image.flags & ImageFlagBits::CpuModified) && image.dirty_layers.empty()) {
+        return; // Whole image is already marked dirty
+    }
+    if (True(image.flags & ImageFlagBits::Sparse)) {
+        const auto it = sparse_views.find(image_id);
+        if (it == sparse_views.end()) {
+            image.dirty_layers.clear();
+            if (False(image.flags & ImageFlagBits::CpuModified)) {
+                image.flags |= ImageFlagBits::CpuModified;
+                ++bank_generation;
+            }
+            return;
+        }
+        for (const ImageMapId map_id : it->second) {
+            const ImageMapView& map = slot_map_views[map_id];
+            if (!map.Overlaps(cpu_addr, size)) {
+                continue;
+            }
+            const u64 ov_begin = (std::max<u64>)(cpu_addr, map.cpu_addr);
+            const u64 ov_end = (std::min<u64>)(u64{cpu_addr} + size, map.cpu_addr + map.size);
+            if (ov_end > ov_begin) {
+                const GPUVAddr gpu_begin = map.gpu_addr + (ov_begin - map.cpu_addr);
+                MarkLayersWrittenGpu(image, gpu_begin, static_cast<size_t>(ov_end - ov_begin));
+            }
+        }
+        return;
+    }
+    const u32 layers = static_cast<u32>(image.info.resources.layers);
+    if (False(image.flags & ImageFlagBits::CpuModified)) {
+        image.flags |= ImageFlagBits::CpuModified;
+        ++bank_generation;
+        image.dirty_layers.assign(Common::DivCeil(layers, 64U), 0);
+    }
+    const u64 begin = (std::max<u64>)(cpu_addr, image.cpu_addr) - image.cpu_addr;
+    const u64 end =
+        (std::min<u64>)(u64{cpu_addr} + size, image.cpu_addr + image.guest_size_bytes) -
+        image.cpu_addr;
+    const u64 stride = image.info.layer_stride;
+    if (end <= begin || stride == 0) {
+        return;
+    }
+    const u32 last = (std::min)(static_cast<u32>((end - 1) / stride), layers - 1);
+    for (u32 layer = static_cast<u32>(begin / stride); layer <= last; ++layer) {
+        image.dirty_layers[layer / 64] |= u64{1} << (layer % 64);
+    }
+}
+
+template <class P>
+void TextureCache<P>::UploadLayers(Image& image, std::span<const u32> layers, bool accelerated) {
+    constexpr u64 ChunkBytes = 32_MiB;
+    const u32 first_level = image.host_level_offset;
+    const size_t mip_offset =
+        first_level != 0 ? FullUploadSwizzles(image.info)[first_level].buffer_offset : 0;
+    const size_t upload_stride = image.info.layer_stride - mip_offset;
+    const bool is_sparse = image.info.is_sparse || True(image.flags & ImageFlagBits::Sparse);
+    image.last_upload_hash.reset();
+    if (image.layer_upload_hashes.size() != static_cast<size_t>(image.info.resources.layers)) {
+        image.layer_upload_hashes.assign(static_cast<size_t>(image.info.resources.layers),
+                                         std::nullopt);
+    }
+
+    auto note_skip = [&](u64 skipped_bytes) {
+        ++identical_upload_skips;
+        identical_upload_skipped_bytes += skipped_bytes;
+        static Common::LogBudget skip_log_budget;
+        if (const auto note = skip_log_budget.Next(); note.log) {
+            LOG_INFO(HW_GPU,
+                     "Skipped identical/unmapped layer upload at {:#x} ({}x{}x{}, {} KiB); "
+                     "total skips={} ({} MiB)",
+                     image.gpu_addr, image.info.size.width, image.info.size.height,
+                     image.info.resources.layers, skipped_bytes >> 10, identical_upload_skips,
+                     identical_upload_skipped_bytes >> 20);
+        }
+    };
+
+    if (accelerated) {
+        if constexpr (requires { &Runtime::AccelerateImageUploadLayers; }) {
+            const size_t chunk_layers = static_cast<size_t>(
+                (std::max<u64>)(1, ChunkBytes / (std::max<u64>)(upload_stride, 1)));
+            auto uploads = FullUploadSwizzles(image.info);
+            if (first_level != 0) {
+                uploads.erase(uploads.begin(), uploads.begin() + first_level);
+                for (auto& upload : uploads) {
+                    upload.buffer_offset -= mip_offset;
+                }
+            }
+            for (size_t first = 0; first < layers.size(); first += chunk_layers) {
+                const auto chunk =
+                    layers.subspan(first, (std::min)(chunk_layers, layers.size() - first));
+                const size_t chunk_bytes = upload_stride * chunk.size();
+                std::optional<DeferredUploadStaging<Runtime>> deferred_staging;
+                std::optional<decltype(runtime.UploadStagingBuffer(chunk_bytes))> direct_staging;
+                auto ensure_staging = [&]() -> auto& {
+                    if constexpr (P::DEFERRED_UPLOAD_STAGING) {
+                        if (!deferred_staging) {
+                            deferred_staging.emplace(runtime, chunk_bytes);
+                        }
+                        return deferred_staging->Get();
+                    } else {
+                        if (!direct_staging) {
+                            direct_staging.emplace(runtime.UploadStagingBuffer(chunk_bytes));
+                        }
+                        return *direct_staging;
+                    }
+                };
+                std::vector<u32> active_layers;
+                std::vector<std::pair<u32, ImageBase::UploadContentHash>> committed_hashes;
+                active_layers.reserve(chunk.size());
+                committed_hashes.reserve(chunk.size());
+                for (const u32 layer : chunk) {
+                    const GPUVAddr layer_addr =
+                        image.gpu_addr + u64{layer} * image.info.layer_stride + mip_offset;
+                    const bool unmapped =
+                        is_sparse &&
+                        gpu_memory->GetSubmappedRange(layer_addr, upload_stride).empty();
+                    if (unmapped) {
+                        if (image.layer_upload_hashes[layer] &&
+                            image.layer_upload_hashes[layer]->unmapped_zero) {
+                            note_skip(upload_stride);
+                            continue;
+                        }
+                        image.layer_upload_hashes[layer].reset();
+                        auto& staging = ensure_staging();
+                        std::memset(staging.mapped_span.data() +
+                                        active_layers.size() * upload_stride,
+                                    0, upload_stride);
+                        active_layers.push_back(layer);
+                        committed_hashes.emplace_back(layer,
+                                                      ImageBase::UploadContentHash{{}, true});
+                        continue;
+                    }
+                    swizzle_data_buffer.resize_destructive(upload_stride);
+                    gpu_memory->ReadBlock(layer_addr, swizzle_data_buffer.data(), upload_stride,
+                                          VideoCommon::CacheType::NoTextureCache);
+                    const u128 hash = Common::CityHash128(
+                        reinterpret_cast<const char*>(swizzle_data_buffer.data()), upload_stride);
+                    if (image.layer_upload_hashes[layer] &&
+                        !image.layer_upload_hashes[layer]->unmapped_zero &&
+                        image.layer_upload_hashes[layer]->hash == hash) {
+                        note_skip(upload_stride);
+                        continue;
+                    }
+                    image.layer_upload_hashes[layer].reset();
+                    auto& staging = ensure_staging();
+                    std::memcpy(staging.mapped_span.data() + active_layers.size() * upload_stride,
+                                swizzle_data_buffer.data(), upload_stride);
+                    active_layers.push_back(layer);
+                    committed_hashes.emplace_back(layer,
+                                                  ImageBase::UploadContentHash{hash, false});
+                }
+                if (!active_layers.empty()) {
+                    runtime.AccelerateImageUploadLayers(image, ensure_staging(), uploads,
+                                                        active_layers);
+                    for (const auto& [layer, h] : committed_hashes) {
+                        image.layer_upload_hashes[layer] = h;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    ImageInfo layer_info = image.info;
+    layer_info.resources.layers = 1;
+    ImageInfo host_layer_info = layer_info;
+    if (first_level != 0) {
+        host_layer_info.size.width = (std::max)(host_layer_info.size.width >> first_level, 1U);
+        host_layer_info.size.height = (std::max)(host_layer_info.size.height >> first_level, 1U);
+        host_layer_info.resources.levels -= static_cast<s32>(first_level);
+    }
+    const size_t layer_size = CalculateUnswizzledSizeBytes(host_layer_info);
+    const size_t chunk_layers = static_cast<size_t>(
+        (std::max<u64>)(1, ChunkBytes / (std::max<u64>)(layer_size, 1)));
+    for (size_t first = 0; first < layers.size(); first += chunk_layers) {
+        const auto chunk = layers.subspan(first, (std::min)(chunk_layers, layers.size() - first));
+        const size_t chunk_bytes = layer_size * chunk.size();
+        std::optional<DeferredUploadStaging<Runtime>> deferred_staging;
+        std::optional<decltype(runtime.UploadStagingBuffer(chunk_bytes))> direct_staging;
+        auto ensure_staging = [&]() -> auto& {
+            if constexpr (P::DEFERRED_UPLOAD_STAGING) {
+                if (!deferred_staging) {
+                    deferred_staging.emplace(runtime, chunk_bytes);
+                }
+                return deferred_staging->Get();
+            } else {
+                if (!direct_staging) {
+                    direct_staging.emplace(runtime.UploadStagingBuffer(chunk_bytes));
+                }
+                return *direct_staging;
+            }
+        };
+        std::vector<BufferImageCopy> copies;
+        std::vector<std::pair<u32, ImageBase::UploadContentHash>> committed_hashes;
+        copies.reserve(chunk.size() * static_cast<size_t>(host_layer_info.resources.levels));
+        committed_hashes.reserve(chunk.size());
+        size_t out_slot = 0;
+        for (const u32 layer : chunk) {
+            const GPUVAddr layer_addr =
+                image.gpu_addr + u64{layer} * image.info.layer_stride + mip_offset;
+            const bool unmapped =
+                is_sparse && gpu_memory->GetSubmappedRange(layer_addr, upload_stride).empty();
+            if (unmapped) {
+                if (image.layer_upload_hashes[layer] &&
+                    image.layer_upload_hashes[layer]->unmapped_zero) {
+                    note_skip(upload_stride);
+                    continue;
+                }
+                image.layer_upload_hashes[layer].reset();
+                auto& staging = ensure_staging();
+                auto dst_span = staging.mapped_span.subspan(out_slot * layer_size, layer_size);
+                std::memset(dst_span.data(), 0, dst_span.size_bytes());
+                auto layer_copies = MakeHostLayerUploadCopies(layer_info, first_level);
+                for (BufferImageCopy& copy : layer_copies) {
+                    copy.buffer_offset += out_slot * layer_size;
+                    copy.image_subresource.base_layer = static_cast<s32>(layer);
+                    copies.push_back(copy);
+                }
+                committed_hashes.emplace_back(layer, ImageBase::UploadContentHash{{}, true});
+                ++out_slot;
+                continue;
+            }
+            Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead>
+                swizzle_data(*gpu_memory, layer_addr, upload_stride, &swizzle_data_buffer);
+            const u128 hash = Common::CityHash128(
+                reinterpret_cast<const char*>(swizzle_data.data()), swizzle_data.size());
+            if (image.layer_upload_hashes[layer] &&
+                !image.layer_upload_hashes[layer]->unmapped_zero &&
+                image.layer_upload_hashes[layer]->hash == hash) {
+                note_skip(upload_stride);
+                continue;
+            }
+            image.layer_upload_hashes[layer].reset();
+            auto& staging = ensure_staging();
+            auto layer_copies = UnswizzleImage(
+                *gpu_memory, layer_addr, layer_info, swizzle_data,
+                staging.mapped_span.subspan(out_slot * layer_size, layer_size), first_level);
+            for (BufferImageCopy& copy : layer_copies) {
+                copy.buffer_offset += out_slot * layer_size;
+                copy.image_subresource.base_layer = static_cast<s32>(layer);
+                copies.push_back(copy);
+            }
+            committed_hashes.emplace_back(layer, ImageBase::UploadContentHash{hash, false});
+            ++out_slot;
+        }
+        if (!copies.empty()) {
+            image.UploadMemory(ensure_staging(), copies);
+            for (const auto& [layer, h] : committed_hashes) {
+                image.layer_upload_hashes[layer] = h;
+            }
+        }
+    }
+}
+
+template <class P>
 template <typename StagingBuffer>
 void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging, bool accelerated) {
+    image.last_upload_hash.reset();
+    image.layer_upload_hashes.clear();
     const std::span<u8> mapped_span = staging.mapped_span;
     const GPUVAddr gpu_addr = image.gpu_addr;
     // Statistics (P8, metric 13): the steps of this upload, stamped only here, on the path that does the work.
@@ -2524,7 +2968,14 @@ ImageId TextureCache<P>::FindImage(const ImageInfo& info, GPUVAddr gpu_addr,
         }
         return false;
     };
-    ForEachImageInRegion(*cpu_addr, CalculateGuestSizeInBytes(info), lambda);
+    const u64 size_bytes = CalculateGuestSizeInBytes(info);
+    if (channel_state->sparse_page_table != nullptr && !channel_state->sparse_page_table->empty()) {
+        ForEachSparseImageInRegion(channel_state->gpu_memory.GetID(), gpu_addr, size_bytes, lambda);
+    }
+    if ((!image_id || flexible_formats) &&
+        (size_bytes < 16_MiB || gpu_memory->IsContinuousRange(gpu_addr, size_bytes))) {
+        ForEachImageInRegion(*cpu_addr, size_bytes, lambda);
+    }
     if (image_ids.size() <= 1) [[likely]] {
         return image_id;
     }
@@ -2623,6 +3074,8 @@ u64 TextureCache<P>::GetScaledImageSizeBytes(const ImageBase& image) {
 
 template <class P>
 void TextureCache<P>::QueueAsyncDecode(Image& image, ImageId image_id) {
+    image.last_upload_hash.reset();
+    image.layer_upload_hashes.clear();
     UNIMPLEMENTED_IF(False(image.flags & ImageFlagBits::Converted));
     LOG_INFO(HW_GPU, "Queuing async texture decode");
 
@@ -2654,6 +3107,8 @@ void TextureCache<P>::QueueAsyncDecode(Image& image, ImageId image_id) {
 
 template <class P>
 void TextureCache<P>::QueueAsyncUnswizzle(Image& image, ImageId image_id) {
+    image.last_upload_hash.reset();
+    image.layer_upload_hashes.clear();
     if (True(image.flags & ImageFlagBits::IsDecoding)) {
         return;
     }
@@ -2784,6 +3239,8 @@ void TextureCache<P>::TickAsyncUnswizzle() {
 
 template <class P>
 bool TextureCache<P>::ScaleUp(Image& image) {
+    image.last_upload_hash.reset();
+    image.layer_upload_hashes.clear();
     const bool has_copy = image.HasScaled();
     const bool rescaled = image.ScaleUp();
     if (!has_copy && image.HasScaled()) {
@@ -2798,6 +3255,8 @@ bool TextureCache<P>::ScaleUp(Image& image) {
 
 template <class P>
 bool TextureCache<P>::ScaleDown(Image& image) {
+    image.last_upload_hash.reset();
+    image.layer_upload_hashes.clear();
     const bool rescaled = image.ScaleDown();
     if (!rescaled) {
         return false;
@@ -2887,8 +3346,19 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     join_bad_overlap_ids.clear();
     join_copies_to_do.clear();
     join_alias_indices.clear();
+    const bool is_continuous = gpu_memory->IsContinuousRange(gpu_addr, size_bytes);
+    // Keep unbacked stand-in ranges (cpu_addr >= ~(1 << 40), e.g. GPU-only bloom chains whose
+    // stand-in address mirrors GPUVA 1:1) and small non-sparse surfaces on the regular CPU
+    // overlap path so mip/subresource joins and aliases continue to work.
+    const bool use_sparse_segments =
+        !is_continuous &&
+        (new_info.is_sparse || (cpu_addr < ~(1ULL << 40) && size_bytes >= 16_MiB));
     const bool this_is_linear = info.type == ImageType::Linear;
     const auto region_check = [&](ImageId overlap_id, ImageBase& overlap) {
+        if (join_overlaps_found.contains(overlap_id) ||
+            join_ignore_textures.contains(overlap_id)) {
+            return;
+        }
         if (True(overlap.flags & ImageFlagBits::Remapped)) {
             join_ignore_textures.insert(overlap_id);
             return;
@@ -2931,7 +3401,16 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             join_bad_overlap_ids.push_back(overlap_id);
         }
     };
-    ForEachImageInRegion(cpu_addr, size_bytes, region_check);
+    if (!use_sparse_segments) {
+        ForEachImageInRegion(cpu_addr, size_bytes, region_check);
+    } else {
+        for (const auto& [seg_gpu, seg_size] :
+             gpu_memory->GetSubmappedRange(gpu_addr, size_bytes)) {
+            if (const std::optional<DAddr> seg_cpu = gpu_memory->GpuToCpuAddress(seg_gpu)) {
+                ForEachImageInRegion(*seg_cpu, seg_size, region_check);
+            }
+        }
+    }
     const auto region_check_gpu = [&](ImageId overlap_id, ImageBase& overlap) {
         if (!join_overlaps_found.contains(overlap_id)) {
             if (True(overlap.flags & ImageFlagBits::Remapped)) {
@@ -3019,7 +3498,13 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     new_image.allocation_tick = frame_tick;
 
     if (!gpu_memory->IsContinuousRange(new_image.gpu_addr, new_image.guest_size_bytes) &&
-        new_info.is_sparse) {
+        (new_info.is_sparse ||
+         (new_image.cpu_addr < ~(1ULL << 40) && new_image.guest_size_bytes >= 16_MiB))) {
+        // Large backed non-contiguous GPU ranges (e.g. Switch 2 NativeRemap sparse pools whose
+        // TIC descriptors omit Maxwell's legacy is_sparse bit) must register and track only their
+        // actual mapped physical segments instead of a bogus multi-GB contiguous CPU span.
+        // Unbacked stand-in images (cpu_addr >= ~(1 << 40)) keep their collision-free stand-in
+        // span so GPU-only bloom/mip chains alias cleanly.
         new_image.flags |= ImageFlagBits::Sparse;
     }
     // docs/critical-path-study.md 10.140 (U3): the new image goes live before any overlap leaves, and each overlap
@@ -3392,7 +3877,13 @@ ImageId TextureCache<P>::FindDMAImage(const ImageInfo& info, GPUVAddr gpu_addr) 
         }
         return false;
     };
-    ForEachImageInRegion(*cpu_addr, CalculateGuestSizeInBytes(info), lambda);
+    const u64 size_bytes = CalculateGuestSizeInBytes(info);
+    if (channel_state->sparse_page_table != nullptr && !channel_state->sparse_page_table->empty()) {
+        ForEachSparseImageInRegion(channel_state->gpu_memory.GetID(), gpu_addr, size_bytes, lambda);
+    }
+    if (!image_id && (size_bytes < 16_MiB || gpu_memory->IsContinuousRange(gpu_addr, size_bytes))) {
+        ForEachImageInRegion(*cpu_addr, size_bytes, lambda);
+    }
     if (image_ids.size() <= 1) [[likely]] {
         return image_id;
     }
@@ -3970,9 +4461,9 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, Frame
         }
     }
     const u64 scaled_bytes = image.HasScaled() ? GetScaledImageSizeBytes(image) : 0;
-    total_used_memory -= scaled_bytes;
+    total_used_memory -= (std::min)(total_used_memory, scaled_bytes);
     const u64 accounted_bytes = AccountedImageSize(image);
-    total_used_memory -= accounted_bytes;
+    total_used_memory -= (std::min)(total_used_memory, accounted_bytes);
     // What the ring below holds until it frees the image, for the collector's figure (TickFrame).
     const u64 sentenced_bytes = accounted_bytes + scaled_bytes;
     const GPUVAddr gpu_addr = image.gpu_addr;
@@ -4368,6 +4859,8 @@ void TextureCache<P>::NoteGpuModifiedPages(ImageId image_id, const ImageBase& im
 template <class P>
 void TextureCache<P>::MarkModification(ImageBase& image, ImageId image_id) noexcept {
     DrawSides::TextureCacheEntry(DrawSides::Site::TcMarkModification);
+    image.last_upload_hash.reset();
+    image.layer_upload_hashes.clear();
     const bool was_modified = True(image.flags & ImageFlagBits::GpuModified);
     if (!was_modified && True(image.flags & ImageFlagBits::Registered)) {
         NoteGpuModifiedPages(image_id, image);
@@ -4608,6 +5101,9 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
     Image& image = slot_images[image_id];
     CheckCrossFrameUse(image, is_modification, invalidate);
     if (invalidate) {
+        image.dirty_layers.clear();
+        image.last_upload_hash.reset();
+        image.layer_upload_hashes.clear();
         if (True(image.flags & ImageFlagBits::CpuModified)) {
             ArmQuietPages(image_id, image); // docs/draw-path-plan.md 20.1, as in RefreshContents
         }
@@ -4845,6 +5341,8 @@ template <class P>
 void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<ImageCopy> copies) {
     Image& dst = slot_images[dst_id];
     Image& src = slot_images[src_id];
+    dst.last_upload_hash.reset();
+    dst.layer_upload_hashes.clear();
     const bool is_rescaled = True(src.flags & ImageFlagBits::Rescaled);
     if (is_rescaled) {
         ASSERT(True(dst.flags & ImageFlagBits::Rescaled));

@@ -173,6 +173,12 @@ public:
                                std::span<const VideoCommon::SwizzleParameters>,
                                u32 z_start, u32 z_count);
 
+    [[nodiscard]] bool CanAccelerateImageUploadLayers(const Image& image) const noexcept;
+
+    void AccelerateImageUploadLayers(Image&, const StagingBufferRef&,
+                                     std::span<const VideoCommon::SwizzleParameters>,
+                                     std::span<const u32> layers);
+
     /// Inventory 7.11.12, item 1: whether a new ASTC image takes the GPU transcode to BC1/BC3,
     /// decided once from the settings at its creation; `bc3` is set to the format it encodes.
     /// Counts the images that asked for the route and did not get it (statistics).
@@ -547,12 +553,23 @@ public:
         return (this->*current_image).UsageFlags();
     }
 
+    /// Returns true when the image is already initialized without changing it.
+    [[nodiscard]] bool IsInitialized() const noexcept {
+        return initialized;
+    }
+
     /// Returns true when the image is already initialized and mark it as initialized
     [[nodiscard]] bool ExchangeInitialization() noexcept {
         return std::exchange(initialized, true);
     }
 
+    [[nodiscard]] u32 HostMipLevels() const noexcept {
+        return static_cast<u32>((std::max)(info.resources.levels - static_cast<s32>(host_level_offset), 1));
+    }
+
     VkImageView StorageImageView(s32 level) noexcept;
+
+    VkImageView StorageImageLayerView(s32 level, u32 layer);
 
     /// Inventory 7.11.12, item 1: decoded and re-compressed to BC on the GPU, decided at creation.
     [[nodiscard]] bool UsesAstcTranscode() const noexcept {
@@ -600,6 +617,7 @@ private:
     vk::Image Image::*current_image{};
 
     std::vector<vk::ImageView> storage_image_views;
+    std::vector<vk::ImageView> storage_layer_views;
     VkImageAspectFlags aspect_mask = 0;
     bool initialized = false;
     bool astc_transcode = false;

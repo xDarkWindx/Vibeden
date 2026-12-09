@@ -353,7 +353,16 @@ StagingBufferPool::StagingBuffersCache& StagingBufferPool::GetCache(MemoryUsage 
 }
 
 void StagingBufferPool::ReleaseCache(MemoryUsage usage) {
-    ReleaseLevel(GetCache(usage), current_delete_level);
+    StagingBuffersCache& cache = GetCache(usage);
+    ReleaseLevel(cache, current_delete_level);
+    // Promptly reclaim idle large staging buffers (>= 64 MiB) every frame instead of letting
+    // them sit in host memory for up to NUM_LEVELS (32) frames.
+    constexpr size_t large_min_log2 = 26;
+    for (size_t log2 = large_min_log2; log2 < NUM_LEVELS; ++log2) {
+        if (log2 != current_delete_level && !cache[log2].entries.empty()) {
+            ReleaseLevel(cache, log2);
+        }
+    }
 }
 
 void StagingBufferPool::ReleaseLevel(StagingBuffersCache& cache, size_t log2) {

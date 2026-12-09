@@ -124,6 +124,24 @@ struct ImageBase {
     std::vector<AliasedImage> aliased_images;
     std::vector<ImageId> overlapping_images;
     ImageMapId map_view_id{};
+
+    /// Dirty-layer bitmap for large layered arrays uploaded per layer (empty while CpuModified
+    /// means all layers need upload).
+    std::vector<u64> dirty_layers;
+
+    struct UploadContentHash {
+        u128 hash{};
+        bool unmapped_zero = false;
+    };
+
+    /// 128-bit hash (or unmapped-zero marker) of the last completed plain CPU upload for large
+    /// single-layer images, used to skip identical re-uploads triggered by coarse page invalidation
+    /// or sparse tile remaps.
+    std::optional<UploadContentHash> last_upload_hash;
+
+    /// Per-layer 128-bit hashes (or unmapped-zero markers) for large layered arrays uploaded via
+    /// UploadLayers.
+    std::vector<std::optional<UploadContentHash>> layer_upload_hashes;
 };
 
 struct ImageMapView {
