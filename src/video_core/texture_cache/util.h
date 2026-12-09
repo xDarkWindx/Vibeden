@@ -31,11 +31,11 @@ struct OverlapResult {
     SubresourceExtent resources;
 };
 
-[[nodiscard]] u32 CalculateGuestSizeInBytes(const ImageInfo& info) noexcept;
+[[nodiscard]] u64 CalculateGuestSizeInBytes(const ImageInfo& info) noexcept;
 
-[[nodiscard]] u32 CalculateUnswizzledSizeBytes(const ImageInfo& info) noexcept;
+[[nodiscard]] u64 CalculateUnswizzledSizeBytes(const ImageInfo& info) noexcept;
 
-[[nodiscard]] u32 CalculateConvertedSizeBytes(const ImageInfo& info) noexcept;
+[[nodiscard]] u64 CalculateConvertedSizeBytes(const ImageInfo& info) noexcept;
 
 [[nodiscard]] u32 CalculateLayerStride(const ImageInfo& info) noexcept;
 
@@ -68,7 +68,7 @@ struct OverlapResult {
 
 [[nodiscard]] boost::container::small_vector<BufferImageCopy, 16> UnswizzleImage(
     Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr, const ImageInfo& info,
-    std::span<const u8> input, std::span<u8> output);
+    std::span<const u8> input, std::span<u8> output, u32 first_level = 0);
 
 void ConvertImage(std::span<const u8> input, const ImageInfo& info, std::span<u8> output,
                   std::span<BufferImageCopy> copies);
@@ -126,10 +126,10 @@ void SwizzleImage(Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr, const Ima
 void DeduceBlitImages(ImageInfo& dst_info, ImageInfo& src_info, const ImageBase* dst,
                       const ImageBase* src);
 
-[[nodiscard]] u32 MapSizeBytes(const ImageBase& image);
+[[nodiscard]] u64 MapSizeBytes(const ImageBase& image);
 
 /// The staging size of one upload whose route (accelerated or not) is given, not read from the image's flag
 /// (inventory 7.11.12, item 5: an image on the GPU transcode route may upload on the CPU once).
-[[nodiscard]] u32 MapSizeBytes(const ImageBase& image, bool accelerated);
+[[nodiscard]] u64 MapSizeBytes(const ImageBase& image, bool accelerated);
 
 } // namespace VideoCommon

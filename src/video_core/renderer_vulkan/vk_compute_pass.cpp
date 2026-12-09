@@ -37,6 +37,7 @@
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/texture_cache/accelerated_swizzle.h"
 #include "video_core/texture_cache/types.h"
+#include "video_core/texture_cache/util.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -623,13 +624,14 @@ void ASTCDecoderPass::Assemble(Image& image, const StagingBufferRef& map,
         .initialized = image.ExchangeInitialization(),
         .level_view = [&image](s32 level) { return image.StorageImageView(level); },
     };
-    AssembleInto(image.info, image.guest_size_bytes, target, map, swizzles);
+    AssembleInto(image.info, image.guest_size_bytes, target, map, swizzles,
+                 image.host_level_offset);
     // Batch ASTC decode submits (8 textures or 16 MiB decoded RGBA8) instead of flushing on every
     // single texture upload (FEFW-Stable vk_compute_pass.cpp).
     const u64 block_w = VideoCore::Surface::DefaultBlockWidth(image.info.format);
     const u64 block_h = VideoCore::Surface::DefaultBlockHeight(image.info.format);
     unflushed_decodes += 1;
-    unflushed_bytes += (image.guest_size_bytes * block_w * block_h) / 4;
+    unflushed_bytes += (u64{image.guest_size_bytes} * block_w * block_h) / 4;
     if (unflushed_decodes >= 8 || unflushed_bytes >= (16ULL << 20)) {
         const VideoCommon::LotCensus::SubmitScope census_site{VideoCommon::LotCensus::SubmitSite::AstcComputePass}; // EDEN_LOT_CENSUS (SB1)
         scheduler.Flush();
@@ -640,7 +642,8 @@ void ASTCDecoderPass::Assemble(Image& image, const StagingBufferRef& map,
 
 void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, size_t guest_size_bytes,
                                    const Target& target, const StagingBufferRef& map,
-                                   std::span<const VideoCommon::SwizzleParameters> swizzles) {
+                                   std::span<const VideoCommon::SwizzleParameters> swizzles,
+                                   u32 skip) {
     using namespace VideoCommon::Accelerated;
     const std::array<u32, 2> block_dims{
         VideoCore::Surface::DefaultBlockWidth(info.format),
@@ -677,7 +680,18 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, size_t gu
                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, image_barrier);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, vk_pipeline);
     });
+    // With trimmed host levels the input holds each layer's mip chain from host_level_offset on
+    // (see TextureCache::UploadImageContents), so its layer stride is that tail's size.
+    const u32 input_layer_stride =
+        skip != 0 ? info.layer_stride -
+                        static_cast<u32>(VideoCommon::FullUploadSwizzles(info)[skip].buffer_offset)
+                  : info.layer_stride;
+    const size_t input_size = skip != 0 ? size_t{input_layer_stride} * info.resources.layers
+                                        : guest_size_bytes;
     for (const VideoCommon::SwizzleParameters& swizzle : swizzles) {
+        if (swizzle.level < static_cast<s32>(skip)) {
+            continue;
+        }
         const size_t input_offset = swizzle.buffer_offset + map.offset;
         const u32 num_dispatches_x = Common::DivCeil(swizzle.num_tiles.width, 8U);
         const u32 num_dispatches_y = Common::DivCeil(swizzle.num_tiles.height, 8U);
@@ -685,12 +699,14 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, size_t gu
 
         compute_pass_descriptor_queue.Acquire(scheduler, 2);
         compute_pass_descriptor_queue.AddBuffer(map.buffer, input_offset,
-                                                guest_size_bytes - swizzle.buffer_offset);
-        compute_pass_descriptor_queue.AddImage(target.level_view(swizzle.level));
+                                                input_size - swizzle.buffer_offset);
+        compute_pass_descriptor_queue.AddImage(
+            target.level_view(swizzle.level - static_cast<s32>(skip)));
         const void* const descriptor_data{compute_pass_descriptor_queue.UpdateData()};
 
         // To unswizzle the ASTC data
-        const auto params = MakeBlockLinearSwizzle2DParams(swizzle, info);
+        auto params = MakeBlockLinearSwizzle2DParams(swizzle, info);
+        params.layer_stride = input_layer_stride;
         ASSERT(params.origin == (std::array<u32, 3>{0, 0, 0}));
         ASSERT(params.destination == (std::array<s32, 3>{0, 0, 0}));
         ASSERT(params.bytes_per_block_log2 == 4);

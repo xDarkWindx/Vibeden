@@ -161,7 +161,7 @@ public:
     /// does not submit: the caller flushes.
     void AssembleInto(const VideoCommon::ImageInfo& info, size_t guest_size_bytes,
                       const Target& target, const StagingBufferRef& map,
-                      std::span<const VideoCommon::SwizzleParameters> swizzles);
+                      std::span<const VideoCommon::SwizzleParameters> swizzles, u32 skip = 0);
 
 private:
     Scheduler& scheduler;

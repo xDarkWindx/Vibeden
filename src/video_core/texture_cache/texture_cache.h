@@ -1438,7 +1438,7 @@ void TextureCache<P>::ArmQuietPages(ImageId image_id, const ImageBase& image) {
 
 template <class P>
 bool TextureCache<P>::IsDownloadable(const ImageBase& image) const noexcept {
-    if (!image.IsSafeGpuCopy()) {
+    if (!image.IsSafeGpuCopy() || image.host_level_offset != 0) {
         return false;
     }
     if (image.info.num_samples == 1) {
@@ -1984,8 +1984,8 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand, boo
         // No need to waste time on an image that's synced with guest
         return NULL_IMAGE_ID;
     }
-    if (image.info.type == ImageType::e3D) {
-        // Don't accelerate 3D images.
+    if (image.info.type == ImageType::e3D || image.host_level_offset != 0) {
+        // Don't accelerate 3D or level-trimmed images.
         return NULL_IMAGE_ID;
     }
     if (!is_upload && !image.info.dma_downloaded) {
@@ -2184,6 +2184,68 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         }
         runtime.InsertUploadMemoryBarrier();
     };
+    if (!accelerated && False(image.flags & ImageFlagBits::Converted) &&
+        image.host_level_offset != 0) {
+        // Only mip levels >= host_level_offset exist on the host: read and unswizzle each layer's
+        // mip tail in <=32 MiB staging chunks to avoid multi-hundred-MiB staging allocations.
+        runtime.TransitionImageLayout(image);
+        const u32 first_level = image.host_level_offset;
+        const size_t mip_offset = FullUploadSwizzles(image.info)[first_level].buffer_offset;
+        const size_t upload_stride = image.info.layer_stride - mip_offset;
+        ImageInfo layer_info = image.info;
+        layer_info.resources.layers = 1;
+        ImageInfo host_layer_info = layer_info;
+        host_layer_info.size.width = (std::max)(host_layer_info.size.width >> first_level, 1U);
+        host_layer_info.size.height = (std::max)(host_layer_info.size.height >> first_level, 1U);
+        host_layer_info.resources.levels -= static_cast<s32>(first_level);
+        const size_t layer_size = CalculateUnswizzledSizeBytes(host_layer_info);
+        constexpr u64 ChunkBytes = 32ULL << 20;
+        const s32 chunk_layers = static_cast<s32>(
+            (std::max<u64>)(1, ChunkBytes / (std::max<u64>)(layer_size, 1)));
+        const s32 total_layers = image.info.resources.layers;
+        for (s32 base_layer = 0; base_layer < total_layers; base_layer += chunk_layers) {
+            const s32 count = (std::min)(chunk_layers, total_layers - base_layer);
+            const size_t chunk_bytes = layer_size * static_cast<size_t>(count);
+            const auto upload_chunk = [&](auto& staging) {
+                std::vector<BufferImageCopy> copies;
+                copies.reserve(static_cast<size_t>(count) * host_layer_info.resources.levels);
+                for (s32 i = 0; i < count; ++i) {
+                    const s32 layer = base_layer + i;
+                    const GPUVAddr layer_addr =
+                        image.gpu_addr + u64(layer) * image.info.layer_stride + mip_offset;
+                    Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead>
+                        swizzle_data(*gpu_memory, layer_addr, upload_stride, &swizzle_data_buffer);
+                    auto layer_copies = UnswizzleImage(
+                        *gpu_memory, layer_addr, layer_info, swizzle_data,
+                        staging.mapped_span.subspan(static_cast<size_t>(i) * layer_size,
+                                                    layer_size),
+                        first_level);
+                    for (BufferImageCopy& copy : layer_copies) {
+                        copy.buffer_offset += static_cast<size_t>(i) * layer_size;
+                        copy.image_subresource.base_layer = layer;
+                        copies.push_back(copy);
+                    }
+                }
+                image.UploadMemory(staging, copies);
+            };
+            if constexpr (P::DEFERRED_UPLOAD_STAGING) {
+                DeferredUploadStaging<Runtime> staging{runtime, chunk_bytes};
+                upload_chunk(staging.Get());
+            } else {
+                auto staging = runtime.UploadStagingBuffer(chunk_bytes);
+                upload_chunk(staging);
+            }
+        }
+        runtime.InsertUploadMemoryBarrier();
+        if (timed) {
+            frame_stats_recorder->NoteWork(
+                FrameStats::WorkKind::ImageUpload,
+                static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                     std::chrono::steady_clock::now() - upload_start)
+                                     .count()));
+        }
+        return;
+    }
     if constexpr (P::DEFERRED_UPLOAD_STAGING) {
         // Inventory 7.11-B4: held from before the guest read until after its last recorded use (the guard gives it
         // back when this scope ends, exceptions included), so a GPU wait inside the read cannot free it early.
@@ -2210,6 +2272,27 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging, 
     ResolveStats::UploadTimer timer;
 
     if (accelerated) {
+        if (image.host_level_offset != 0) {
+            // Only mip levels >= host_level_offset exist on the host: read each layer's mip tail
+            // into the compact staging buffer and decode those levels (ported from lichii).
+            auto uploads = FullUploadSwizzles(image.info);
+            const size_t level_offset = uploads[image.host_level_offset].buffer_offset;
+            const size_t tail = image.info.layer_stride - level_offset;
+            for (s32 layer = 0; layer < image.info.resources.layers; ++layer) {
+                gpu_memory->ReadBlock(gpu_addr + u64(layer) * image.info.layer_stride + level_offset,
+                                      mapped_span.data() + size_t(layer) * tail, tail,
+                                      VideoCommon::CacheType::NoTextureCache);
+            }
+            timer.Mark(ResolveStats::StageRead);
+            uploads.erase(uploads.begin(), uploads.begin() + image.host_level_offset);
+            for (auto& upload : uploads) {
+                upload.buffer_offset -= level_offset;
+            }
+            runtime.AccelerateImageUpload(image, staging, uploads, 0, 0);
+            timer.Mark(ResolveStats::StageCommand);
+            NoteUploadCostForStats(image, timer);
+            return;
+        }
         gpu_memory->ReadBlock(gpu_addr, mapped_span.data(), mapped_span.size_bytes(),
                               VideoCommon::CacheType::NoTextureCache);
         timer.Mark(ResolveStats::StageRead);

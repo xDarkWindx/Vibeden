@@ -158,9 +158,118 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
     return usage;
 }
 
+// An ASTC 2D array whose RGBA8 decode exceeds 1 GiB (e.g. 8192x8192x68 virtual terrain arrays,
+// 24 GiB as RGBA8 / 6 GiB as BC3). Kept on the GPU ASTC decoder as RGBA8 with top mip levels
+// trimmed (TrimmedHostInfo) so it fits in VRAM and never overflows staging/BC3 conversion.
+// Ported from zortos293/lichii nx2 cc549b0 (vk_texture_cache.cpp).
+[[nodiscard]] bool IsHugeAstcArray(const Device& device, const ImageInfo& info) {
+    if (!IsPixelFormatASTC(info.format) || device.IsOptimalAstcSupported() ||
+        info.type != ImageType::e2D || info.size.depth != 1) {
+        return false;
+    }
+    u64 bytes = 0;
+    for (s32 level = 0; level < info.resources.levels; ++level) {
+        bytes += u64{(std::max)(info.size.width >> level, 1U)} *
+                 (std::max)(info.size.height >> level, 1U) * 4;
+    }
+    return bytes * info.resources.layers > (u64{1} << 30);
+}
+
+constexpr std::array<VkFormat, 2> HugeAstcViewFormats{
+    VK_FORMAT_A8B8G8R8_UNORM_PACK32,
+    VK_FORMAT_A8B8G8R8_SRGB_PACK32,
+};
+
+[[nodiscard]] u64 TrimmedAstcArrayLimit(u64 device_local_memory) {
+    static const u64 forced = [] {
+        const char* value = std::getenv("EDEN_NX2_ASTC_ARRAY_MIB");
+        if (value != nullptr && value[0] != '\0') {
+            const u64 mib = std::strtoull(value, nullptr, 10);
+            if (mib > 0) {
+                LOG_INFO(Render_Vulkan, "EDEN_NX2_ASTC_ARRAY_MIB={} MiB", mib);
+                return mib << 20;
+            }
+        }
+        return u64{0};
+    }();
+    if (forced != 0) {
+        return forced;
+    }
+    return device_local_memory < (u64{7} << 30) ? (u64{256} << 20) : (u64{512} << 20);
+}
+
+// A non-ASTC 2D color array whose host image exceeds 1 GiB (e.g. 8192x8192x68 BC6H virtual
+// terrain arrays, ~5.8 GiB). Top mip levels are trimmed in TrimmedHostInfo so it fits in VRAM and
+// uploads without multi-gigabyte unswizzle stalls.
+[[nodiscard]] bool IsHugeColorArray(const Device& device, const ImageInfo& info) {
+    if (IsPixelFormatASTC(info.format) || info.type != ImageType::e2D || info.size.depth != 1 ||
+        info.resources.layers <= 1 || info.resources.levels <= 1 || info.num_samples != 1 ||
+        info.layer_stride == 0 ||
+        VideoCore::Surface::GetFormatType(info.format) !=
+            VideoCore::Surface::SurfaceType::ColorTexture) {
+        return false;
+    }
+    if (IsPixelFormatBCn(info.format) && !device.IsOptimalBcnSupported()) {
+        return false;
+    }
+    return VideoCommon::CalculateUnswizzledSizeBytes(info) > (u64{1} << 30);
+}
+
+[[nodiscard]] ImageInfo TrimmedHostInfo(const Device& device, u64 device_local_memory,
+                                        const ImageInfo& info, u32& level_offset) {
+    level_offset = 0;
+    const bool huge_astc = IsHugeAstcArray(device, info);
+    if (!huge_astc && !IsHugeColorArray(device, info)) {
+        return info;
+    }
+    const auto host_bytes = [&](u32 skip) {
+        if (huge_astc) {
+            u64 bytes = 0;
+            for (s32 level = static_cast<s32>(skip); level < info.resources.levels; ++level) {
+                bytes += u64{(std::max)(info.size.width >> level, 1U)} *
+                         (std::max)(info.size.height >> level, 1U) * 4;
+            }
+            return bytes * info.resources.layers;
+        }
+        ImageInfo sub = info;
+        sub.size.width = (std::max)(info.size.width >> skip, 1U);
+        sub.size.height = (std::max)(info.size.height >> skip, 1U);
+        sub.resources.levels -= static_cast<s32>(skip);
+        return VideoCommon::CalculateUnswizzledSizeBytes(sub);
+    };
+    const u64 limit = TrimmedAstcArrayLimit(device_local_memory);
+    while (level_offset + 1 < static_cast<u32>(info.resources.levels) &&
+           host_bytes(level_offset) > limit) {
+        ++level_offset;
+    }
+    ImageInfo host = info;
+    host.size.width = (std::max)(info.size.width >> level_offset, 1U);
+    host.size.height = (std::max)(info.size.height >> level_offset, 1U);
+    host.resources.levels -= static_cast<s32>(level_offset);
+    LOG_WARNING(Render_Vulkan,
+                "{}x{}x{} {} image would be {} MiB on host; keeping mip levels {}+ ({}x{})",
+                info.size.width, info.size.height, info.resources.layers, info.format,
+                host_bytes(0) >> 20, level_offset, host.size.width, host.size.height);
+    return host;
+}
+
+[[nodiscard]] SubresourceRange HostRange(const Image& image, SubresourceRange range) {
+    const s32 skip = static_cast<s32>(image.host_level_offset);
+    const s32 host_levels = (std::max)(image.info.resources.levels - skip, 1);
+    const s64 first = std::clamp(s64{range.base.level} - skip, s64{0}, s64{host_levels} - 1);
+    const s64 last = std::clamp(s64{range.base.level} - skip + range.extent.levels, first + 1,
+                                s64{host_levels});
+    range.base.level = static_cast<s32>(first);
+    range.extent.levels = static_cast<s32>(last - first);
+    return range;
+}
+
 [[nodiscard]] bool WillUseAcceleratedAstcDecode(const Device& device, const ImageInfo& info) {
     if (!IsPixelFormatASTC(info.format) || device.IsOptimalAstcSupported()) {
         return false;
+    }
+    if (IsHugeAstcArray(device, info)) {
+        return true;
     }
     if (Settings::values.accelerate_astc.GetValue() != Settings::AstcDecodeMode::Gpu) {
         return false;
@@ -1733,13 +1842,24 @@ void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
         };
         return ReinterpretImage(dst, src, std::span{&oneCopy, 1});
     }
-    boost::container::small_vector<VkImageCopy, 16> vk_copies(copies.size());
+    boost::container::small_vector<VkImageCopy, 16> vk_copies;
+    vk_copies.reserve(copies.size());
     const VkImageAspectFlags aspect_mask = dst.AspectMask();
     ASSERT(aspect_mask == src.AspectMask());
 
-    std::ranges::transform(copies, vk_copies.begin(), [aspect_mask](const auto& copy) {
-        return MakeImageCopy(copy, aspect_mask);
-    });
+    for (const auto& copy : copies) {
+        if (copy.src_subresource.base_level < static_cast<s32>(src.host_level_offset) ||
+            copy.dst_subresource.base_level < static_cast<s32>(dst.host_level_offset)) {
+            continue;
+        }
+        VkImageCopy vk_copy = MakeImageCopy(copy, aspect_mask);
+        vk_copy.srcSubresource.mipLevel -= src.host_level_offset;
+        vk_copy.dstSubresource.mipLevel -= dst.host_level_offset;
+        vk_copies.push_back(vk_copy);
+    }
+    if (vk_copies.empty()) {
+        return;
+    }
     const VkImage dst_image = dst.Handle();
     const VkImage src_image = src.Handle();
     scheduler.RequestOutsideRenderPassOperationContext();
@@ -2043,6 +2163,7 @@ void TextureCacheRuntime::ReleaseMsaaScratchImage(VkImage image) {
 
 bool TextureCacheRuntime::TakesAstcTranscodeRoute(const ImageInfo& info, bool& bc3) {
     if (!IsPixelFormatASTC(info.format) || device.IsOptimalAstcSupported() ||
+        IsHugeAstcArray(device, info) ||
         Settings::values.accelerate_astc.GetValue() != Settings::AstcDecodeMode::Gpu ||
         Settings::values.astc_recompression.GetValue() == Settings::AstcRecompression::Uncompressed) {
         return false;
@@ -2587,9 +2708,32 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
              VAddr cpu_addr_)
     : VideoCommon::ImageBase(info_, gpu_addr_, cpu_addr_), scheduler{&runtime_.scheduler},
       runtime{&runtime_}, aspect_mask(ImageAspectMask(info.format)) {
-    original_image = runtime->AcquireOrCreateImage(info, runtime->ViewFormats(info.format),
-                                                   original_pool_key, original_pool_bytes);
-    if (IsPixelFormatASTC(info.format) && !runtime->device.IsOptimalAstcSupported()) {
+    const bool huge_astc = IsHugeAstcArray(runtime->device, info);
+    const bool huge_color = !huge_astc && IsHugeColorArray(runtime->device, info);
+    if (huge_astc) {
+        const ImageInfo host =
+            TrimmedHostInfo(runtime->device, runtime->GetDeviceLocalMemory(), info, host_level_offset);
+        const VkFormat override_format = VideoCore::Surface::IsPixelFormatSRGB(info.format)
+                                             ? VK_FORMAT_A8B8G8R8_SRGB_PACK32
+                                             : VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+        original_image = MakeImage(runtime->device, runtime->memory_allocator, host,
+                                   HugeAstcViewFormats, override_format);
+    } else if (huge_color) {
+        const ImageInfo host =
+            TrimmedHostInfo(runtime->device, runtime->GetDeviceLocalMemory(), info, host_level_offset);
+        original_image = MakeImage(runtime->device, runtime->memory_allocator, host,
+                                   runtime->ViewFormats(info.format));
+    } else {
+        original_image = runtime->AcquireOrCreateImage(info, runtime->ViewFormats(info.format),
+                                                       original_pool_key, original_pool_bytes);
+    }
+    if (huge_astc) {
+        flags |= VideoCommon::ImageFlagBits::AcceleratedUpload;
+        flags |= VideoCommon::ImageFlagBits::Converted;
+        flags |= VideoCommon::ImageFlagBits::CostlyLoad;
+    } else if (huge_color) {
+        flags |= VideoCommon::ImageFlagBits::CostlyLoad;
+    } else if (IsPixelFormatASTC(info.format) && !runtime->device.IsOptimalAstcSupported()) {
         switch (Settings::values.accelerate_astc.GetValue()) {
         case Settings::AstcDecodeMode::Gpu:
             if (WillUseAcceleratedAstcDecode(runtime->device, info)) {
@@ -2618,11 +2762,12 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
         original_image.SetObjectNameEXT(VideoCommon::Name(*this).c_str());
     }
     current_image = &Image::original_image;
-    storage_image_views.resize(info.resources.levels);
+    const s32 host_levels = (std::max)(info.resources.levels - static_cast<s32>(host_level_offset), 1);
+    storage_image_views.resize(host_levels);
     if (WillUseAcceleratedAstcDecode(runtime->device, info)) {
         const auto& device = runtime->device.GetLogical();
         const VkFormat storage_format = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
-        for (s32 level = 0; level < info.resources.levels; ++level) {
+        for (s32 level = 0; level < host_levels; ++level) {
             storage_image_views[level] =
                 MakeStorageView(device, level, *original_image, storage_format);
         }
@@ -3085,7 +3230,7 @@ bool Image::IsRescaled() const noexcept {
 
 bool Image::ScaleUp(bool ignore) {
     const auto& resolution = runtime->resolution;
-    if (!resolution.active) {
+    if (!resolution.active || host_level_offset != 0) {
         return false;
     }
     if (True(flags & ImageFlagBits::Rescaled)) {
@@ -3245,6 +3390,9 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
       samples(ConvertSampleCount(image.info.num_samples)) {
     using Shader::TextureType;
 
+    if (image.host_level_offset != 0) {
+        range = HostRange(image, range);
+    }
     view_aspect_mask = ImageViewAspectMask(info);
     const VkImageAspectFlags aspect_mask = view_aspect_mask;
     std::array<SwizzleSource, 4> swizzle{
@@ -3264,6 +3412,13 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
         }
     }
     auto format_info = MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, true, format);
+    if (IsHugeAstcArray(*device, image.info)) {
+        const bool srgb = VideoCore::Surface::IsPixelFormatSRGB(format);
+        format_info.format = srgb ? VK_FORMAT_A8B8G8R8_SRGB_PACK32
+                                  : VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+        format_info.attachable = false;
+        format_info.storage = !srgb;
+    }
     if (device->ApiVersion() >= VK_API_VERSION_1_3) {
         const VkFormatProperties3 properties3 =
             device->GetPhysical().GetFormatProperties3(format_info.format);
@@ -3312,7 +3467,7 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
         .viewType = VkImageViewType{},
         .format = format_info.format,
         .components = swizzle_mapping,
-        .subresourceRange = MakeSubresourceRange(aspect_mask, info.range),
+        .subresourceRange = MakeSubresourceRange(aspect_mask, range),
     };
     const auto create = [&](TextureType tex_type, std::optional<u32> num_layers) {
         VkImageViewCreateInfo ci{create_info};
@@ -3374,7 +3529,7 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
 ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageInfo& info,
                      const VideoCommon::ImageViewInfo& view_info, GPUVAddr gpu_addr_)
     : VideoCommon::ImageViewBase{info, view_info, gpu_addr_},
-      buffer_size{VideoCommon::CalculateGuestSizeInBytes(info)} {}
+      buffer_size{static_cast<u32>(VideoCommon::CalculateGuestSizeInBytes(info))} {}
 
 ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::NullImageViewParams& params)
     : VideoCommon::ImageViewBase{params}, device{&runtime.device} {
