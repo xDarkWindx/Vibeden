@@ -21,7 +21,7 @@ Install by putting the folder inside the `themes` folder of the Vibeden data dir
 (explicit action) or restart Vibeden; the player picks it in Appearance.
 
 Where packages live: only `classic` and the overlay packages are inside the executable. The official themes
-(`studio`, `lounge`, `emuamp`, `launcher-demo`, `list-details-demo`) are folders in `themes/` next to the executable, copied there by the build. Lookup
+(`studio`, `lounge`, `emuamp`, `launcher-demo`, `list-details-demo`, `lichii`) are folders in `themes/` next to the executable, copied there by the build. Lookup
 order: the data directory's `themes/` first, then the one next to the executable; both go through the same checks.
 A folder in the data directory with the ID of a shipped one replaces it (the log names both paths): copy the shipped
 folder there and edit it. "Copy" in Appearance makes an editable copy under a new ID in the data directory. A saved
@@ -53,6 +53,13 @@ of `ui`, `library` and `overlay` is required.
   synopsis and Play; Barlow (OFL) as two static files. Fields a game lacks disappear with their icon and prefix. Left
   out on purpose: a system logo (Vibeden has one platform), video (not in the format) and an animated highlight of
   the selected row (the list's own selection already marks it).
+- The shipped `lichii` (Lichii, interface and library) is a port of the Lichii launcher's look (zortos293/lichii) to
+  copy from: a frameless window (`nativeFrame: false`, a `dragWindow` top bar with the `window-*` buttons), the
+  screenshot as a backdrop under `gradient` scrims, a hero (platform chip, play time, Cal Sans title, Play and the
+  game menu, the game's icon `whenMissing` the art), a library header with `dropdown` sort and card size, square icon
+  cards with a `cardLook` ring and glow, a themed search, its `settings` window, and Lichii's whole Qt sheet as
+  `style.sheet` with its palette as `sheetTokens` (Lichii's dark palette; its light mode is not ported). Fonts Lexend
+  and Cal Sans (OFL), icons Phosphor (MIT); `SOURCES.md` in the folder names the origins.
 - Picking the interface of a package that also has `library` or `overlay` layers (View → Themes or Configure → UI)
   takes those along once, each on its defaults; afterwards each layer changes on its own.
 - `ui` is the window layer; its layout must contain exactly one `libraryHost` node, and may hold one `gameSurface`
@@ -61,11 +68,25 @@ of `ui`, `library` and `overlay` is required.
 - `overlay` is the performance overlay shown over the game (section 8); it has no layout nodes.
 
 A layer has these keys (no others): `style`, `layout`, `variants`, `breakpoints`, `options`, and in `ui` only
-`nativeStatusBar` and `nativeMenuBar`. `variants`, `breakpoints` and `options` need a `layout`. A layer may have only `style` and no
+`nativeStatusBar`, `nativeMenuBar`, `nativeFrame` and `settings`. `variants`, `breakpoints` and `options` need a `layout`. A layer may have only `style` and no
 `layout`. `nativeStatusBar: false` hides the window's own status bar while the interface is applied (the player's
 "Show Status Bar" shows unchecked and disabled, and comes back with the next theme); default `true`.
 `nativeMenuBar: false` hides the window's own menu bar while the interface is applied (toggleable anytime with
 `Ctrl+M` or the `toggle-menu-bar` command, and restored by the next theme); default `true`.
+`nativeFrame: false` draws the main window without the system title bar while the interface is applied (not while a
+game runs; it comes back with the next theme); the layout then carries the `window-minimize`, `window-maximize` and
+`window-close` commands and a container with `dragWindow: true` to move the window (double click maximizes); the
+window keeps resize edges. Default `true`.
+
+`settings` (UI layer only) rearranges the settings window around its same pages, all keys optional, no others:
+`cover` (boolean: frameless, over the whole main window, as a page of it), `sidebarWidth` (120 to 480), `title`
+(text over the categories), `back` (`{label, icon}`, at least one: a sidebar button that applies and closes, like
+OK), `search` (`{placeholder, icon}`: a field that hides the categories and pages without a matching caption) and
+`categories`, keyed by `general`, `system`, `cpu`, `graphics`, `audio`, `controls`, each `{label, subtitle, icon}`
+(the label replaces the category's name; the subtitle shows under the heading while it is open). Icons are
+`package:<path>` PNG or JPEG. The sheet styles it by object name: `settingsSidebar`, `settingsMain`, `settingsBack`,
+`settingsTitle`, `settingsSearch`, `settingsHeading`, `settingsSubtitle`, and the dialog has the property
+`themeSettings`. OK, Cancel and Apply behave as without a theme.
 
 ## 2. Layout nodes
 
@@ -77,8 +98,9 @@ UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, 
 
 | type | layer | extra keys |
 | --- | --- | --- |
-| `row`, `column`, `stack` | both | `children` (nonempty array of nodes), `gap`, `padding` (integers 0 to 32767) |
-| `actions` | both | `items` (nonempty array; each item a command or `{"command": …, "label": …}`, `label` the button text, up to 24 bytes, the tooltip keeping the action's text), `presentation`, `emphasis`; in `ui` also `look` (below) with `pressedFrame` |
+| `row`, `column`, `stack` | both | `children` (nonempty array of nodes), `gap`, `padding` (integers 0 to 32767), `dragWindow` (boolean: pressing on the container's free area moves the window; double click maximizes) |
+| `gradient` | both | `stops` (required: 1 to 16 `[position 0 to 1, "#RRGGBB[AA]"]`, positions not going backwards), `direction` (`vertical`, default, or `horizontal`), `dither` (boolean: ±1 noise against banding). A painted scrim that lets the mouse through; in a `stack` it lies over what comes before it |
+| `actions` | both | `items` (nonempty array; each item a command or `{"command": …, "label": …}`, `label` the button text, up to 24 bytes, the tooltip keeping the action's text), `presentation`, `emphasis`, `buttonLabel` and `buttonIcon` (with `presentation` `menu` or `dropdown`: the button's text, up to 24 bytes, and a `package:<path>` image; an icon alone makes an icon button); in `ui` also `look` (below) with `pressedFrame` |
 | `hints` | both | none (controller hints bar) |
 | `libraryHost` | ui | none; exactly one |
 | `gameSurface` | ui | none; at most one. In the single window the running game is drawn here and the rest stays. It is a native window that covers anything on top: a `stack` holding it has no other child. It and every ancestor must stay shown while the game runs: `visible: false` or `visibleWhen: idle` on any of them is an error, in the base layout and in every variant, option and breakpoint. Without it the game takes the whole window, and fullscreen always shows only the game |
@@ -86,11 +108,11 @@ UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, 
 | `status` | ui | `field` (required), `label`, `states`. One figure, refreshed every 500 ms while on screen (never per frame); without a value (no game) a dash. `label` is text before it (up to 64 bytes). `field`: `gameTitle`, `activeTime`, `buildName`, `backend`, `dockedMode`, `scale`, `resolution`, `fps`, `frameTime`, `speed`, `vram`, `vramFree`, `ram` (the emulator's memory), `ramFree` (free in the system), `cpu` (the emulator's share), `clock`, `controller` (player 1's type, or Keyboard), `battery` (four bars, "Charging"; Keyboard without a controller; the input layer gives levels, not a percent) and `shaderState`: a light, in priority `stall` (a draw waited for a pipeline compile in the last half second), `compiling` (pipelines building), `cache` (the disk cache loads, or loaded less than 5 s ago), `idle`. `states` (shaderState only) gives each `{text, color, image}`; `{n}` in the text is the count; `image` (`package:<path>`) replaces the painted light at the text's height. `look` (below) |
 | `setting` | ui | `key` (required), `look` (`font`, `size`, `color` only). One emulator setting the player changes from the theme, in any container (a `panel` too, not `details`): an enum is a combo, a range a slider with its value beside it. The label is the emulator's text, with "(this game)" while a change goes to the running game's own configuration. Opening the theme, switching themes, a preview and the theme following a change made elsewhere never write; only the player's change does, through the same operation as the native status bar control, so both always show the same value. `key`: see "Settings" below; another key is an error with its JSON path |
 | `overlay` | ui | none; at most one. The performance overlay (section 8, same blocks and style) sits here instead of floating over the game, while a game runs and View → Show Performance Overlay is on |
-| `collection` | library | `view` (required), `rowFields`, `cardRows`, `artRadius` (grid and carousel: corner radius 0 to 64 of each card's art), carousel keys; exactly one |
-| `search` | library | none |
+| `collection` | library | `view` (required), `rowFields`, `cardRows`, `artRadius` (grid and carousel: corner radius 0 to 64 of each card's art), `cardLook` (grid and carousel, below), carousel keys; exactly one |
+| `search` | library | `placeholder` (up to 64 bytes), `icon` (`package:<path>`, inside the field on the left), `shortcutHint` (boolean: a "Ctrl F" key cap inside the field on the right). With any of them the field drops its filter label, result count and close button |
 | `details` | library | `children` (optional), `gap`, `padding`. Children may only be `row`, `column`, `stack`, `text`, `image`, `actions`. Without children: title, synopsis, play time, play button |
-| `text` | library | `field` (required), `look` (below), `format`, `count`, `glyphs`, `icon`, `prefix` (below; not on row fields) |
-| `image` | library | `sources` (required), `fit`, `align`, `effects`, `radius` (0 to 64: corners of the picture as drawn) |
+| `text` | library | `field` (required unless `text`), `look` (below), `format`, `count`, `glyphs`, `icon`, `prefix`, `suffix`, `fallback`, `text` (below; not on row fields) |
+| `image` | library | `sources` (required), `fit`, `align`, `effects`, `radius` (0 to 64: corners of the picture as drawn), `opacity` (0 to 1), `transition` (0 to 1000 ms: the new art cross-fades over the old), `whenMissing` (the ID of another image: this one shows only while that one has no art for the selected game) |
 
 `look` (UI layer, on `status`, `actions` and `titleBar`), all keys optional, no others: `font` (a family name or a
 font file of the package, as `style.font`; the file is registered once per applied interface and released on the next
@@ -107,7 +129,12 @@ Closed values:
 
 - Commands (`actions.items`): `open-file`, `add-directory`, `settings`, `play`, `properties`, `filter-favorites`,
   `sort-title`, `sort-playtime`; emulation: `fullscreen`, `restart`, `stop`, `pause-toggle`, `speed-toggle` (the
-  speed limit), `screenshot`, `mute-toggle`, `toggle-menu-bar`. Each is the window's own action: its button is disabled when the menu
+  speed limit), `screenshot`, `mute-toggle`, `toggle-menu-bar`; library: `game-menu` (the selected game's context
+  menu, under its button), `sort-default` (scan order), `platform-all`, `platform-switch2`, `platform-switch1`,
+  `card-size-small`, `card-size-medium`, `card-size-large` (75%, 100%, 125% of the layout's card size); window:
+  `window-minimize`, `window-maximize`, `window-close`, and the window's own menus `menu-file`, `menu-emulation`,
+  `menu-view`, `menu-tools`, `menu-multiplayer`, `menu-help` (a button that opens that menu). The sort, platform and
+  card size commands are exclusive checkable groups. Each is the window's own action: its button is disabled when the menu
   item is (no game running, for example). `panel-toggle:<id>` (UI layer only) collapses and expands the panel `<id>`
   of the same layout; it is an error when the layout has no such panel. `library-variant:<name>` (library layer
   only) makes `<name>` the active library layout, the choice the player's menus make and save; it is an error when
@@ -124,7 +151,8 @@ Closed values:
   | `video.antialiasing` | enum | the emulator's anti-aliasing methods (None, FXAA, SMAA) |
   | `audio.volume` | range | 0 to 200, step 1, page 5; choosing a volume unmutes, like the native slider |
   | `video.vsync` | enum | the present modes the active renderer and Vulkan device offer, as in Configure, Graphics; off with the reason under the Null renderer; a mode this device lacks shows as "(not supported here)" and is not written; applied when the swapchain is next created |
-- `presentation`: `buttons` (default), `menu`, `iconButtons`. `emphasis`: `normal` (default), `primary`.
+- `presentation`: `buttons` (default), `menu`, `iconButtons`, `dropdown` (one button labelled with the checked
+  item's label; its menu lists the items, the checked one marked). `emphasis`: `normal` (default), `primary`.
 - `collection.view`: `tree`, `list`, `grid`, `carousel`.
 - Carousel only (refused with another view): `focusAnchor` 0 to 1 (default 0.5), `neighborScale` 0.05 to 1 (default
   1), `overlap` 0 to 0.95 (default 0), `visibleNeighbors` integer 0 to 12 (default 5), `tilt` and `tiltStep`
@@ -141,13 +169,21 @@ Closed values:
   In a grid or carousel, an `icon` field makes each card's art the game's square icon instead of the cover (its
   `size` does not apply there: `cardSize` sets the art).
 - `text.field`: `title`, `description`, `playTime`, `programId`, `fileType`, `size`, `ordinal`, `developer`,
-  `publisher`, `genre`, `releaseDate`, `players`, `rating`. `description` and the last six come from local metadata
+  `publisher`, `genre`, `releaseDate`, `players`, `rating`, `platform` (`Switch 2` or `Switch 1`, from the program
+  ID), `gameCount` (the games shown, `1 game` or `N games`, also without a selection). `description` and the last six come from local metadata
   (`developer` also from the game package), in the text source order the player sets in Configure > UI; the node
   disappears when the game has none. `rating` shows on a five-point scale with one decimal (`4.5/5`, `5/5`).
 - `text.format`: `stars` (on `rating` only; another field is an error) draws `count` glyphs (3 to 10, default 5;
   outside, the nearest bound with a warning) instead of `4.5/5`, colored by `look`. `glyphs` `{full, half, empty}`,
   each optional (1 to 16 bytes; default `★`, none and `☆`; another key is an error): without `half` the rating rounds
   to the nearest whole star, with it to the nearest half. `count` and `glyphs` need `format`.
+- `text.format: "duration"` (on `playTime` only) shows `8h 14m` or `14m`, empty for a game never played.
+  `text.suffix`: the package's fixed text after the value (1 to 64 bytes). `text.fallback`: the text shown while a game
+  is selected and the field is empty (1 to 64 bytes; "Not played yet"). `text.text`: a fixed text (1 to 128 bytes,
+  such as a heading), instead of `field`, `format` and `fallback`.
+- `cardLook`: `{fill, hoverFill, selectedFill, ring, glow, ringWidth, padding}`, all optional: the card's fill at
+  rest, hovered and selected, the selected card's ring (`ringWidth` 0 to 8) and its glow, colors `#RRGGBB[AA]`, and
+  `padding` (0 to 32) between the card's edge and its art. It replaces the drawn card the player's colors make.
 - `text.icon`: a `package:<relative path>` PNG or JPEG drawn left of the text at its line height; `text.prefix`: the
   package's fixed text before the value (up to 64 bytes, not translated, like action labels). Both disappear with the
   field. A missing or invalid icon file refuses the package at load, like the other `package:` images.
@@ -184,6 +220,12 @@ Order of application: layout, variant, option groups in declared order, breakpoi
 - `font`: a family name, or a font file path in the folder ending `.ttf`, `.otf`, `.ttc`, `.woff` or `.woff2`.
 - `icons`: object of command ID to a relative path in the folder (PNG, JPEG or plain SVG).
 - `frame`: `{"image": "package:<path>", "slice": [top, right, bottom, left]}`, slices 0 to 4096.
+- `sheet`: `package:<path>.qss`, a Qt style sheet of the package (at most 1 MiB) applied after the style's own
+  rules, to the whole application for `ui` and to the library for `library`. `url(<relative path>)` names a package
+  image (PNG, JPEG or plain SVG); `@name@` takes the color `sheetTokens` gives it (`#RRGGBBAA` becomes `rgba()`).
+  `sheetTokens`: up to 256 names (1 to 64 of a-z, A-Z, 0-9, `-`) to `#RRGGBB[AA]`; an option choice's style may set
+  other values, which is how a light and a dark palette share one sheet. `@import`, a token no style of the layer
+  names, a url outside the package or a missing image refuses the package. Built-in packages carry no sheet.
 - UI layer only: `widgetStyle` (`native`, `fusion`, `windows`; omitted, `fusion` when the style sets `surface` or
   `text`, since native Windows styles ignore those colors on panes and tab pages, and `native` otherwise), `fontAntialias` (boolean), `background`
   (`{"image": "package:<path>", "fit": "contain|cover"}`), `iconSet` (`default`, `colorful`, `dark`,

@@ -132,6 +132,13 @@
                   300
                 ]
               ]
+            },
+            "dragWindow": {
+              "type": "boolean",
+              "description": "Pressing on the container's free area moves the window; a double click maximizes or restores it. For a frameless window (nativeFrame false).",
+              "examples": [
+                true
+              ]
             }
           },
           "required": [
@@ -267,6 +274,13 @@
                   0,
                   300
                 ]
+              ]
+            },
+            "dragWindow": {
+              "type": "boolean",
+              "description": "Pressing on the container's free area moves the window; a double click maximizes or restores it. For a frameless window (nativeFrame false).",
+              "examples": [
+                true
               ]
             }
           },
@@ -404,6 +418,13 @@
                   300
                 ]
               ]
+            },
+            "dragWindow": {
+              "type": "boolean",
+              "description": "Pressing on the container's free area moves the window; a double click maximizes or restores it. For a frameless window (nativeFrame false).",
+              "examples": [
+                true
+              ]
             }
           },
           "required": [
@@ -483,7 +504,24 @@
                       "speed-toggle",
                       "screenshot",
                       "mute-toggle",
-                      "toggle-menu-bar"
+                      "toggle-menu-bar",
+                      "game-menu",
+                      "sort-default",
+                      "platform-all",
+                      "platform-switch2",
+                      "platform-switch1",
+                      "card-size-small",
+                      "card-size-medium",
+                      "card-size-large",
+                      "window-minimize",
+                      "window-maximize",
+                      "window-close",
+                      "menu-file",
+                      "menu-emulation",
+                      "menu-view",
+                      "menu-tools",
+                      "menu-multiplayer",
+                      "menu-help"
                     ]
                   },
                   {
@@ -512,7 +550,24 @@
                               "speed-toggle",
                               "screenshot",
                               "mute-toggle",
-                      "toggle-menu-bar"
+                              "toggle-menu-bar",
+                              "game-menu",
+                              "sort-default",
+                              "platform-all",
+                              "platform-switch2",
+                              "platform-switch1",
+                              "card-size-small",
+                              "card-size-medium",
+                              "card-size-large",
+                              "window-minimize",
+                              "window-maximize",
+                              "window-close",
+                              "menu-file",
+                              "menu-emulation",
+                              "menu-view",
+                              "menu-tools",
+                              "menu-multiplayer",
+                              "menu-help"
                             ]
                           },
                           {
@@ -572,9 +627,10 @@
               "enum": [
                 "buttons",
                 "menu",
-                "iconButtons"
+                "iconButtons",
+                "dropdown"
               ],
-              "description": "How the commands appear: buttons (labelled), iconButtons (icons only) or menu (one drop-down holding all of them). Default buttons.",
+              "description": "How the commands appear: buttons (labelled), iconButtons (icons only) or menu (one drop-down holding all of them). Default buttons. dropdown is one button labelled with the checked item's label, whose menu lists the items.",
               "examples": [
                 "buttons",
                 "menu",
@@ -661,6 +717,23 @@
                     ]
                   }
                 }
+              ]
+            },
+            "buttonLabel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "description": "With presentation menu or dropdown: the button's text, up to 24 bytes, as written.",
+              "examples": [
+                "Sort"
+              ]
+            },
+            "buttonIcon": {
+              "type": "string",
+              "pattern": "^package:.+$",
+              "description": "With presentation menu or dropdown: a package:<path> PNG or JPEG on the button; without buttonLabel the button shows only the icon.",
+              "examples": [
+                "package:icons/dots-three.png"
               ]
             }
           },
@@ -1245,6 +1318,79 @@
                   }
                 ]
               ]
+            },
+            "cardLook": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "fill": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                  "description": "The card's fill at rest, #RRGGBB[AA].",
+                  "examples": [
+                    "#00000000"
+                  ]
+                },
+                "hoverFill": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                  "description": "The fill of the card under the pointer, #RRGGBB[AA].",
+                  "examples": [
+                    "#ffffff1a"
+                  ]
+                },
+                "selectedFill": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                  "description": "The fill of the selected card, #RRGGBB[AA].",
+                  "examples": [
+                    "#fffffff2"
+                  ]
+                },
+                "ring": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                  "description": "The selected card's ring color, #RRGGBB[AA].",
+                  "examples": [
+                    "#ff6b95"
+                  ]
+                },
+                "glow": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                  "description": "The color of the glow around the selected card, #RRGGBB[AA].",
+                  "examples": [
+                    "#ff6b958c"
+                  ]
+                },
+                "ringWidth": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8,
+                  "description": "The ring's width in pixels, 0 to 8.",
+                  "examples": [
+                    3
+                  ]
+                },
+                "padding": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 32,
+                  "description": "Pixels between the card's edge and its art, 0 to 32.",
+                  "examples": [
+                    4
+                  ]
+                }
+              },
+              "description": "Grid and carousel only: the drawn card (fills at rest, hovered and selected, the selected ring and glow, padding) instead of the one the player's colors make.",
+              "examples": [
+                {
+                  "selectedFill": "#fffffff2",
+                  "ring": "#ff6b95",
+                  "ringWidth": 3,
+                  "glow": "#ff6b958c"
+                }
+              ]
             }
           },
           "required": [
@@ -1343,6 +1489,29 @@
                   0,
                   300
                 ]
+              ]
+            },
+            "placeholder": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "The field's placeholder text, up to 64 bytes. Any search key drops the field's filter label, result count and close button.",
+              "examples": [
+                "Search"
+              ]
+            },
+            "icon": {
+              "type": "string",
+              "pattern": "^package:.+$",
+              "description": "A package:<path> PNG or JPEG inside the field on the left.",
+              "examples": [
+                "package:icons/magnifying-glass.png"
+              ]
+            },
+            "shortcutHint": {
+              "type": "boolean",
+              "description": "Shows the find shortcut as a key cap inside the field on the right.",
+              "examples": [
+                true
               ]
             }
           },
@@ -1581,9 +1750,11 @@
                 "genre",
                 "releaseDate",
                 "players",
-                "rating"
+                "rating",
+                "platform",
+                "gameCount"
               ],
-              "description": "Which field of the selected game the text shows: title, description, playTime, programId, fileType, size, ordinal, developer, publisher, genre, releaseDate, players or rating. description and the last six come from the local metadata files (developer also from the game package), in the text source order of Configure > UI; the node collapses when the game has none. rating shows as \"4.5/5\".",
+              "description": "Which field of the selected game the text shows: title, description, playTime, programId, fileType, size, ordinal, developer, publisher, genre, releaseDate, players or rating. description and the last six come from the local metadata files (developer also from the game package), in the text source order of Configure > UI; the node collapses when the game has none. rating shows as \"4.5/5\". platform is Switch 2 or Switch 1 from the program ID; gameCount the games shown.",
               "examples": [
                 "title",
                 "description",
@@ -1644,9 +1815,10 @@
             },
             "format": {
               "enum": [
-                "stars"
+                "stars",
+                "duration"
               ],
-              "description": "rating only (8.18): stars draws count glyphs from the rating instead of the \"4.5/5\" text; any other field is refused. The color comes from look.",
+              "description": "rating only (8.18): stars draws count glyphs from the rating instead of the \"4.5/5\" text; any other field is refused. The color comes from look. duration (playTime only) shows 8h 14m or 14m.",
               "examples": [
                 "stars"
               ]
@@ -1716,13 +1888,51 @@
               "examples": [
                 "Players: "
               ]
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "A fixed text of the package (a heading), 1 to 128 bytes, instead of field, format and fallback.",
+              "examples": [
+                "Library"
+              ]
+            },
+            "suffix": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The package's fixed text after the value, 1 to 64 bytes; it disappears with the field.",
+              "examples": [
+                " played"
+              ]
+            },
+            "fallback": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Shown while a game is selected and the field is empty, 1 to 64 bytes.",
+              "examples": [
+                "Not played yet"
+              ]
             }
           },
           "required": [
-            "type",
-            "field"
+            "type"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "field"
+              ]
+            },
+            {
+              "required": [
+                "text"
+              ]
+            }
+          ]
         },
         {
           "type": "object",
@@ -2047,6 +2257,32 @@
               "examples": [
                 0,
                 18
+              ]
+            },
+            "opacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "The picture's opacity, 0 to 1.",
+              "examples": [
+                0.9
+              ]
+            },
+            "transition": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "description": "Milliseconds over which new art cross-fades over the old, 0 to 1000.",
+              "examples": [
+                220
+              ]
+            },
+            "whenMissing": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$",
+              "description": "The ID of another image node: this one shows only while that one has no art for the selected game (a fallback picture).",
+              "examples": [
+                "hero-art"
               ]
             }
           },
@@ -2955,6 +3191,160 @@
             "key"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "gradient",
+              "description": "Node type gradient. A painted scrim that lets the mouse through; in a stack it lies over the children before it.",
+              "examples": [
+                "gradient"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$",
+              "description": "Layout ID: lowercase letters, digits and hyphens, unique inside the layout. Patches in variants, breakpoints and options reach a node by this ID, so give one to every node a patch will touch.",
+              "examples": [
+                "games",
+                "left-rail"
+              ]
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767,
+              "description": "Share of the free space along the parent's axis, relative to the siblings' grow. 0 keeps the natural size. Integer, 0 to 32767.",
+              "examples": [
+                0,
+                1,
+                3
+              ]
+            },
+            "visible": {
+              "type": "boolean",
+              "description": "false hides the node and its subtree. Patches use it to fold a panel away in a variant, breakpoint or option.",
+              "examples": [
+                true,
+                false
+              ]
+            },
+            "visibleWhen": {
+              "enum": [
+                "idle",
+                "running",
+                "always"
+              ],
+              "description": "UI layer only: when the node shows. idle with no game running, running while a game runs (in the window or detached), always (default). It narrows visible, and patches change it like visible.",
+              "examples": [
+                "idle",
+                "running"
+              ]
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never smaller than; 0 on an axis means no minimum. Each 0 to 32767.",
+              "examples": [
+                [
+                  200,
+                  0
+                ],
+                [
+                  0,
+                  240
+                ]
+              ]
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "description": "[width, height] in pixels the node is never larger than; 0 on an axis means no limit. Each 0 to 32767. A minSize above maxSize is clamped to maxSize with a warning.",
+              "examples": [
+                [
+                  400,
+                  0
+                ],
+                [
+                  0,
+                  300
+                ]
+              ]
+            },
+            "stops": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                  }
+                ]
+              },
+              "description": "1 to 16 [position 0 to 1, color #RRGGBB or #RRGGBBAA]; a position may not go below the previous one.",
+              "examples": [
+                [
+                  [
+                    0,
+                    "#090a10f7"
+                  ],
+                  [
+                    0.36,
+                    "#090a10d9"
+                  ],
+                  [
+                    1,
+                    "#090a1033"
+                  ]
+                ]
+              ]
+            },
+            "direction": {
+              "enum": [
+                "vertical",
+                "horizontal"
+              ],
+              "description": "vertical (default) runs top to bottom, horizontal left to right.",
+              "examples": [
+                "horizontal"
+              ]
+            },
+            "dither": {
+              "type": "boolean",
+              "description": "Adds plus or minus one step of noise to hide banding in long, dark gradients.",
+              "examples": [
+                true
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "stops"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3306,6 +3696,329 @@
           "examples": [
             false
           ]
+        },
+        "nativeFrame": {
+          "type": "boolean",
+          "description": "UI layer only (refused in the library layer): false draws the main window without the system title bar while this interface is applied and no game runs; the layout carries the window-* commands and a dragWindow container. Default true.",
+          "examples": [
+            false
+          ]
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "UI layer only: the settings window rearranged around its same pages, as a sidebar (back, title, search, categories) beside a heading over the category's pages.",
+          "examples": [
+            {
+              "cover": true,
+              "sidebarWidth": 264,
+              "title": "Settings"
+            }
+          ],
+          "properties": {
+            "cover": {
+              "type": "boolean",
+              "description": "Frameless, over the whole main window, as a page of it.",
+              "examples": [
+                true
+              ]
+            },
+            "sidebarWidth": {
+              "type": "integer",
+              "minimum": 120,
+              "maximum": 480,
+              "description": "The sidebar's width in pixels, 120 to 480.",
+              "examples": [
+                264
+              ]
+            },
+            "title": {
+              "type": "string",
+              "description": "Text over the categories.",
+              "examples": [
+                "Settings"
+              ]
+            },
+            "back": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "description": "The back button's text.",
+                  "examples": [
+                    "Library"
+                  ]
+                },
+                "icon": {
+                  "type": "string",
+                  "pattern": "^package:.+$",
+                  "description": "The back button's icon, a package:<path> PNG or JPEG.",
+                  "examples": [
+                    "package:icons/gear-six.png"
+                  ]
+                }
+              },
+              "description": "A sidebar button that applies the changes and closes, like OK; a label, an icon or both.",
+              "examples": [
+                {
+                  "label": "Library"
+                }
+              ]
+            },
+            "search": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "placeholder": {
+                  "type": "string",
+                  "description": "The search field's placeholder.",
+                  "examples": [
+                    "Search settings"
+                  ]
+                },
+                "icon": {
+                  "type": "string",
+                  "pattern": "^package:.+$",
+                  "description": "An icon inside the field on the left, a package:<path> PNG or JPEG.",
+                  "examples": [
+                    "package:icons/gear-six.png"
+                  ]
+                }
+              },
+              "description": "A field that hides the categories and pages without a matching caption.",
+              "examples": [
+                {
+                  "placeholder": "Search settings"
+                }
+              ]
+            },
+            "categories": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "general": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "description": "Replaces the category's name in the sidebar and the heading.",
+                      "examples": [
+                        "Graphics"
+                      ]
+                    },
+                    "subtitle": {
+                      "type": "string",
+                      "description": "Shown under the heading while the category is open.",
+                      "examples": [
+                        "How games are drawn, and how fast"
+                      ]
+                    },
+                    "icon": {
+                      "type": "string",
+                      "pattern": "^package:.+$",
+                      "description": "The category's icon in the sidebar, a package:<path> PNG or JPEG.",
+                      "examples": [
+                        "package:icons/gear-six.png"
+                      ]
+                    }
+                  },
+                  "description": "One category's look.",
+                  "examples": [
+                    {
+                      "subtitle": "What you hear",
+                      "icon": "package:icons/speaker-high.png"
+                    }
+                  ]
+                },
+                "system": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "description": "Replaces the category's name in the sidebar and the heading.",
+                      "examples": [
+                        "Graphics"
+                      ]
+                    },
+                    "subtitle": {
+                      "type": "string",
+                      "description": "Shown under the heading while the category is open.",
+                      "examples": [
+                        "How games are drawn, and how fast"
+                      ]
+                    },
+                    "icon": {
+                      "type": "string",
+                      "pattern": "^package:.+$",
+                      "description": "The category's icon in the sidebar, a package:<path> PNG or JPEG.",
+                      "examples": [
+                        "package:icons/gear-six.png"
+                      ]
+                    }
+                  },
+                  "description": "One category's look.",
+                  "examples": [
+                    {
+                      "subtitle": "What you hear",
+                      "icon": "package:icons/speaker-high.png"
+                    }
+                  ]
+                },
+                "cpu": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "description": "Replaces the category's name in the sidebar and the heading.",
+                      "examples": [
+                        "Graphics"
+                      ]
+                    },
+                    "subtitle": {
+                      "type": "string",
+                      "description": "Shown under the heading while the category is open.",
+                      "examples": [
+                        "How games are drawn, and how fast"
+                      ]
+                    },
+                    "icon": {
+                      "type": "string",
+                      "pattern": "^package:.+$",
+                      "description": "The category's icon in the sidebar, a package:<path> PNG or JPEG.",
+                      "examples": [
+                        "package:icons/gear-six.png"
+                      ]
+                    }
+                  },
+                  "description": "One category's look.",
+                  "examples": [
+                    {
+                      "subtitle": "What you hear",
+                      "icon": "package:icons/speaker-high.png"
+                    }
+                  ]
+                },
+                "graphics": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "description": "Replaces the category's name in the sidebar and the heading.",
+                      "examples": [
+                        "Graphics"
+                      ]
+                    },
+                    "subtitle": {
+                      "type": "string",
+                      "description": "Shown under the heading while the category is open.",
+                      "examples": [
+                        "How games are drawn, and how fast"
+                      ]
+                    },
+                    "icon": {
+                      "type": "string",
+                      "pattern": "^package:.+$",
+                      "description": "The category's icon in the sidebar, a package:<path> PNG or JPEG.",
+                      "examples": [
+                        "package:icons/gear-six.png"
+                      ]
+                    }
+                  },
+                  "description": "One category's look.",
+                  "examples": [
+                    {
+                      "subtitle": "What you hear",
+                      "icon": "package:icons/speaker-high.png"
+                    }
+                  ]
+                },
+                "audio": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "description": "Replaces the category's name in the sidebar and the heading.",
+                      "examples": [
+                        "Graphics"
+                      ]
+                    },
+                    "subtitle": {
+                      "type": "string",
+                      "description": "Shown under the heading while the category is open.",
+                      "examples": [
+                        "How games are drawn, and how fast"
+                      ]
+                    },
+                    "icon": {
+                      "type": "string",
+                      "pattern": "^package:.+$",
+                      "description": "The category's icon in the sidebar, a package:<path> PNG or JPEG.",
+                      "examples": [
+                        "package:icons/gear-six.png"
+                      ]
+                    }
+                  },
+                  "description": "One category's look.",
+                  "examples": [
+                    {
+                      "subtitle": "What you hear",
+                      "icon": "package:icons/speaker-high.png"
+                    }
+                  ]
+                },
+                "controls": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "description": "Replaces the category's name in the sidebar and the heading.",
+                      "examples": [
+                        "Graphics"
+                      ]
+                    },
+                    "subtitle": {
+                      "type": "string",
+                      "description": "Shown under the heading while the category is open.",
+                      "examples": [
+                        "How games are drawn, and how fast"
+                      ]
+                    },
+                    "icon": {
+                      "type": "string",
+                      "pattern": "^package:.+$",
+                      "description": "The category's icon in the sidebar, a package:<path> PNG or JPEG.",
+                      "examples": [
+                        "package:icons/gear-six.png"
+                      ]
+                    }
+                  },
+                  "description": "One category's look.",
+                  "examples": [
+                    {
+                      "subtitle": "What you hear",
+                      "icon": "package:icons/speaker-high.png"
+                    }
+                  ]
+                }
+              },
+              "description": "Looks of the categories, keyed by general, system, cpu, graphics, audio, controls.",
+              "examples": [
+                {
+                  "graphics": {
+                    "subtitle": "How games are drawn"
+                  }
+                }
+              ]
+            }
+          }
         }
       },
       "required": [],
@@ -3656,6 +4369,36 @@
             "colorful",
             "dark"
           ]
+        },
+        "sheet": {
+          "type": "string",
+          "pattern": "^package:.+\\.qss$",
+          "description": "A Qt style sheet of the package (package:<path>.qss, at most 1 MiB) applied after the style's own rules. url(<relative path>) names a package image; @name@ takes a sheetTokens color. @import is refused.",
+          "examples": [
+            "package:lichii-dark.qss"
+          ]
+        },
+        "sheetTokens": {
+          "type": "object",
+          "maxProperties": 256,
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9-]{1,64}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+            "description": "The token's color, #RRGGBB or #RRGGBBAA (written as rgba() into the sheet).",
+            "examples": [
+              "#ff6b9529"
+            ]
+          },
+          "description": "Up to 256 colors the sheet's @name@ placeholders take; an option choice may set other values.",
+          "examples": [
+            {
+              "accent": "#ff6b95",
+              "accent41": "#ff6b9529"
+            }
+          ]
         }
       },
       "required": [],
@@ -3750,7 +4493,24 @@
                         "speed-toggle",
                         "screenshot",
                         "mute-toggle",
-                      "toggle-menu-bar"
+                        "toggle-menu-bar",
+                        "game-menu",
+                        "sort-default",
+                        "platform-all",
+                        "platform-switch2",
+                        "platform-switch1",
+                        "card-size-small",
+                        "card-size-medium",
+                        "card-size-large",
+                        "window-minimize",
+                        "window-maximize",
+                        "window-close",
+                        "menu-file",
+                        "menu-emulation",
+                        "menu-view",
+                        "menu-tools",
+                        "menu-multiplayer",
+                        "menu-help"
                       ]
                     },
                     {
@@ -3779,7 +4539,24 @@
                                 "speed-toggle",
                                 "screenshot",
                                 "mute-toggle",
-                      "toggle-menu-bar"
+                                "toggle-menu-bar",
+                                "game-menu",
+                                "sort-default",
+                                "platform-all",
+                                "platform-switch2",
+                                "platform-switch1",
+                                "card-size-small",
+                                "card-size-medium",
+                                "card-size-large",
+                                "window-minimize",
+                                "window-maximize",
+                                "window-close",
+                                "menu-file",
+                                "menu-emulation",
+                                "menu-view",
+                                "menu-tools",
+                                "menu-multiplayer",
+                                "menu-help"
                               ]
                             },
                             {
@@ -4059,9 +4836,15 @@
               },
               "look": {
                 "anyOf": [
-                  {"$ref": "#/$defs/look"},
-                  {"$ref": "#/$defs/actionsLook"},
-                  {"$ref": "#/$defs/textLook"}
+                  {
+                    "$ref": "#/$defs/look"
+                  },
+                  {
+                    "$ref": "#/$defs/actionsLook"
+                  },
+                  {
+                    "$ref": "#/$defs/textLook"
+                  }
                 ],
                 "description": "Patch: replaces the target node's look (font, size, color, background, frame, padding, align).",
                 "examples": [
@@ -4088,7 +4871,12 @@
                 "examples": [
                   {
                     "image": "package:art/panel-frame-fe.png",
-                    "slice": [4, 4, 4, 4]
+                    "slice": [
+                      4,
+                      4,
+                      4,
+                      4
+                    ]
                   }
                 ]
               },
@@ -4097,7 +4885,10 @@
                 "description": "Patch: replaces a shaderState status node's per-state text, color, and image.",
                 "examples": [
                   {
-                    "idle": {"text": "SHADERS: READY", "image": "package:art/icon-fairy-green.png"}
+                    "idle": {
+                      "text": "SHADERS: READY",
+                      "image": "package:art/icon-fairy-green.png"
+                    }
                   }
                 ]
               },
