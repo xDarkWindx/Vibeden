@@ -12,7 +12,7 @@
 // registry (commands.h) read the same table, so a new reader command needs a registry entry.
 namespace DesktopTheme {
 
-inline constexpr std::array<std::string_view, 34> CommandIds{
+inline constexpr auto CommandIds = std::to_array<std::string_view>({
     "open-file", "add-directory", "settings", "play", "properties", "filter-favorites", "sort-title",
     "sort-playtime",
     // Emulation commands (8.4 item 1), bound to the window's own actions.
@@ -27,7 +27,7 @@ inline constexpr std::array<std::string_view, 34> CommandIds{
     "card-size-small", "card-size-medium", "card-size-large",
     // The window's own menus, as a submenu or a menu button.
     "menu-file", "menu-emulation", "menu-view", "menu-tools", "menu-multiplayer", "menu-help",
-};
+});
 
 [[nodiscard]] inline bool IsCommandId(std::string_view id) {
     return std::ranges::find(CommandIds, id) != CommandIds.end();
