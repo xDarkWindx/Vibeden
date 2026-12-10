@@ -76,6 +76,9 @@ PlayTime::PlayTimeManager::~PlayTimeManager() = default;
 std::string PlayTime::PlayTimeManager::GetReadablePlayTime(u64) {
     return "0m";
 }
+u64 PlayTime::PlayTimeManager::GetPlayTime(u64) const {
+    return 0;
+}
 bool Common::SplitPath(const std::string& path, std::string* dir, std::string* fname,
                        std::string* ext) {
     const auto slash = path.find_last_of("/\\");

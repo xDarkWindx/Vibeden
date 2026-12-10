@@ -25,6 +25,7 @@
 #include "yuzu/theme/status.h"
 #include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_chips.h"
+#include "yuzu/theme/sheet.h"
 #include "yuzu/theme/style.h"
 
 using namespace DesktopTheme;
@@ -694,7 +695,7 @@ int main() {
         const auto with_builtins = BuildCatalog(shipped, themes_dir, "dist/themes", decoder);
         check(!with_builtins.builtin_error && with_builtins.builtins.size() == BuiltinIds.size() &&
                   with_builtins.manifests[0].id == "classic" && with_builtins.manifests[1].id == "overlay-padrao" &&
-                  with_builtins.shipped.size() == 6 && with_builtins.overrides.empty() &&
+                  with_builtins.shipped.size() == 7 && with_builtins.overrides.empty() &&
                   with_builtins.warning_counts.empty() &&
                   with_builtins.problems.size() == discovered.problems.size(),
               "the built-in and the dist/themes packages load, without warnings or problems");
@@ -2885,6 +2886,253 @@ int main() {
         check(mixed.ui_options["tone"] == "b" && mixed.library_options.empty() &&
                   mixed.overlay_options["tone"] == "b",
               "SyncSharedOption skips layers belonging to a different package");
+    }
+
+    {
+        // The vocabulary of the Lichii port (dist/themes/lichii): what each new key keeps, and the
+        // refusal of each wrong use at its own path.
+        const auto doc = [](const Json& ui_layer, const Json& library_layout) {
+            Json out{{"formatVersion", 1}, {"id", "port"}, {"name", "Port"},
+                     {"library", {{"layout", library_layout}}}};
+            if (!ui_layer.is_null()) {
+                out["ui"] = ui_layer;
+            }
+            return out;
+        };
+        const Json host_layout = {{"type", "column"}, {"children", Json::array({{{"type", "libraryHost"}}})}};
+        const auto library_with = [&](const Json& child) {
+            return doc(nullptr, {{"type", "column"}, {"children", Json::array({child,
+                                  {{"type", "collection"}, {"view", "grid"}, {"id", "games"}}})}});
+        };
+        const auto parsed_node = [&](const Json& child) -> const Node* {
+            static ParsedManifest keep;
+            const auto result = ParseManifest(library_with(child).dump());
+            if (const auto* error = std::get_if<Error>(&result)) {
+                std::cerr << error->path << ": " << error->message << '\n';
+                return nullptr;
+            }
+            keep = std::get<ParsedManifest>(result);
+            return &keep.manifest.library->layout->base.children[0];
+        };
+        const auto refused = [&](const Json& document, std::string_view path, std::string_view label) {
+            const auto result = ParseManifest(document.dump());
+            check(std::holds_alternative<Error>(result) && std::get<Error>(result).path == path,
+                  std::string(label).c_str());
+        };
+        const std::string at = "$.library.layout.children[0]";
+
+        // gradient
+        const auto* gradient = parsed_node({{"type", "gradient"}, {"direction", "horizontal"}, {"dither", true},
+                                            {"stops", Json::array({Json::array({0, "#090a10f7"}),
+                                                                   Json::array({1, "#090a1033"})})}});
+        check(gradient && gradient->kind == Kind::Gradient && !gradient->gradient_vertical && gradient->dither &&
+                  gradient->gradient_stops.size() == 2 && gradient->gradient_stops[1].second == "#090a1033",
+              "port: a gradient keeps its direction, dither and stops");
+        refused(library_with({{"type", "gradient"}, {"stops", Json::array()}}), at + ".stops",
+                "port: a gradient needs stops");
+        refused(library_with({{"type", "gradient"}, {"stops", Json::array({Json::array({0.5, "#000000"}),
+                                                                         Json::array({0.2, "#ffffff"})})}}),
+                at + ".stops[1][0]", "port: gradient stops do not go backwards");
+        refused(library_with({{"type", "gradient"}, {"stops", Json::array({Json::array({0, "red"})})}}),
+                at + ".stops[0][1]", "port: a gradient stop color is hexadecimal");
+
+        // image: opacity, transition, whenMissing
+        const auto* image = parsed_node({{"type", "image"}, {"id", "hero-icon"}, {"sources", {"icon"}},
+                                         {"opacity", 0.5}, {"transition", 220}, {"whenMissing", "hero-art"}});
+        check(image && image->opacity == 0.5 && image->transition_ms == 220 && image->when_missing == "hero-art",
+              "port: an image keeps opacity, transition and whenMissing");
+        refused(library_with({{"type", "image"}, {"sources", {"icon"}}, {"opacity", 2}}), at + ".opacity",
+                "port: image opacity is 0 to 1");
+        refused(library_with({{"type", "image"}, {"sources", {"icon"}}, {"transition", 5000}}), at + ".transition",
+                "port: an image transition is at most 1000 ms");
+        refused(library_with({{"type", "image"}, {"id", "art"}, {"sources", {"icon"}}, {"whenMissing", "art"}}),
+                at + ".whenMissing", "port: an image cannot stand in for itself");
+        refused(library_with({{"type", "image"}, {"sources", {"icon"}}, {"whenMissing", "Bad Id"}}),
+                at + ".whenMissing", "port: whenMissing names a valid layout ID");
+
+        // text: fixed text, duration, suffix, fallback, platform and gameCount
+        const auto* literal = parsed_node({{"type", "text"}, {"text", "Library"}});
+        check(literal && literal->literal == "Library", "port: a text node keeps its fixed text");
+        refused(library_with({{"type", "text"}, {"text", "x"}, {"field", "title"}}), at + ".text",
+                "port: fixed text replaces the field");
+        const auto* played = parsed_node({{"type", "text"}, {"field", "playTime"}, {"format", "duration"},
+                                          {"suffix", " played"}, {"fallback", "Not played yet"}});
+        check(played && played->duration && played->suffix == " played" && played->fallback == "Not played yet",
+              "port: playTime as a duration with a suffix and a fallback");
+        refused(library_with({{"type", "text"}, {"field", "title"}, {"format", "duration"}}), at + ".format",
+                "port: format duration needs the playTime field");
+        refused(library_with({{"type", "text"}, {"field", "title"}, {"suffix", ""}}), at + ".suffix",
+                "port: an empty suffix is refused");
+        check(parsed_node({{"type", "text"}, {"field", "platform"}}) &&
+                  parsed_node({{"type", "text"}, {"field", "gameCount"}}),
+              "port: the platform and gameCount fields are accepted");
+
+        // search: placeholder, icon, shortcutHint
+        const auto* search = parsed_node({{"type", "search"}, {"placeholder", "Search"}, {"shortcutHint", true}});
+        check(search && search->placeholder == "Search" && search->shortcut_hint, "port: a search keeps its look");
+        refused(library_with({{"type", "search"}, {"shortcutHint", 1}}), at + ".shortcutHint",
+                "port: shortcutHint is a boolean");
+        refused(library_with({{"type", "search"}, {"icon", "magnifier.png"}}), at + ".icon",
+                "port: a search icon is a package file");
+
+        // containers: dragWindow
+        const auto* drag = parsed_node({{"type", "row"}, {"dragWindow", true},
+                                        {"children", Json::array({{{"type", "text"}, {"text", "x"}}})}});
+        check(drag && drag->drag_window, "port: a container keeps dragWindow");
+        refused(library_with({{"type", "row"}, {"dragWindow", "yes"}, {"children", Json::array({{{"type", "text"}, {"text", "x"}}})}}),
+                at + ".dragWindow", "port: dragWindow is a boolean");
+
+        // collection: cardLook
+        const Json card_grid = {{"type", "collection"}, {"view", "grid"}, {"id", "games"},
+                                {"cardLook", {{"selectedFill", "#fffffff2"}, {"ring", "#ff6b95"},
+                                              {"ringWidth", 3}, {"glow", "#ff6b958c"}, {"padding", 4}}}};
+        const auto cards = ParseManifest(doc(nullptr, card_grid).dump());
+        check(std::holds_alternative<ParsedManifest>(cards) &&
+                  std::get<ParsedManifest>(cards).manifest.library->layout->base.card_look &&
+                  std::get<ParsedManifest>(cards).manifest.library->layout->base.card_look->ring_width == 3 &&
+                  std::get<ParsedManifest>(cards).manifest.library->layout->base.card_look->padding == 4,
+              "port: a grid keeps its card look");
+        auto list_cards = card_grid;
+        list_cards["view"] = "list";
+        refused(doc(nullptr, list_cards), "$.library.layout.cardLook", "port: cardLook needs a grid or a carousel");
+        auto wide_ring = card_grid;
+        wide_ring["cardLook"]["ringWidth"] = 9;
+        refused(doc(nullptr, wide_ring), "$.library.layout.cardLook.ringWidth", "port: a card ring is at most 8 px");
+        auto bad_glow = card_grid;
+        bad_glow["cardLook"]["glow"] = "pink";
+        refused(doc(nullptr, bad_glow), "$.library.layout.cardLook.glow", "port: a card color is hexadecimal");
+
+        // actions: dropdown, buttonLabel, buttonIcon
+        const Json sort = {{"type", "actions"}, {"presentation", "dropdown"}, {"buttonIcon", "package:icons/sort.png"},
+                           {"items", Json::array({"sort-default", "sort-title"})}};
+        const auto* dropdown = parsed_node(sort);
+        check(dropdown && dropdown->presentation == Presentation::Dropdown &&
+                  dropdown->button_icon == "icons/sort.png",
+              "port: a dropdown keeps its button icon");
+        auto row_label = sort;
+        row_label.erase("buttonIcon");
+        row_label["presentation"] = "buttons";
+        row_label["buttonLabel"] = "Sort";
+        refused(library_with(row_label), at + ".buttonLabel", "port: buttonLabel needs a menu or a dropdown");
+
+        // UI layer: nativeFrame and settings
+        Json frameless = doc({{"nativeFrame", false}, {"layout", host_layout}},
+                             {{"type", "collection"}, {"view", "grid"}});
+        auto frame_result = ParseManifest(frameless.dump());
+        check(std::holds_alternative<ParsedManifest>(frame_result) &&
+                  !std::get<ParsedManifest>(frame_result).manifest.ui->native_frame,
+              "port: nativeFrame false is kept");
+        frameless["library"]["nativeFrame"] = false;
+        refused(frameless, "$.library.nativeFrame", "port: nativeFrame is for the UI layer");
+
+        const Json settings = {{"cover", true}, {"sidebarWidth", 264}, {"title", "Settings"},
+                               {"back", {{"label", "Library"}, {"icon", "package:icons/back.png"}}},
+                               {"search", {{"placeholder", "Search settings"}}},
+                               {"categories", {{"graphics", {{"subtitle", "Drawn"}, {"icon", "package:icons/gpu.png"}}}}}};
+        const auto with_settings = [&](const Json& value) {
+            return doc({{"settings", value}, {"layout", host_layout}}, {{"type", "collection"}, {"view", "grid"}});
+        };
+        const auto settings_result = ParseManifest(with_settings(settings).dump());
+        check(std::holds_alternative<ParsedManifest>(settings_result), "port: a settings look parses");
+        if (const auto* ok = std::get_if<ParsedManifest>(&settings_result)) {
+            const auto& spec = ok->manifest.ui->settings;
+            check(spec && spec->cover && spec->sidebar_width == 264 && spec->back_label == "Library" &&
+                      spec->back_icon == "icons/back.png" && spec->search &&
+                      spec->search_placeholder == "Search settings" &&
+                      spec->categories.at("graphics").icon == "icons/gpu.png",
+                  "port: the settings look keeps every key");
+            const auto& sources = ok->manifest.ui->package_sources;
+            check(std::ranges::count_if(sources, [](const PackageSource& source) {
+                      return source.json_path.starts_with("$.ui.settings.");
+                  }) == 2,
+                  "port: the settings images are checked with the package's files");
+        }
+        auto bad_category = settings;
+        bad_category["categories"]["display"] = Json::object();
+        refused(with_settings(bad_category), "$.ui.settings.categories.display",
+                "port: an unknown settings category is refused");
+        auto empty_back = settings;
+        empty_back["back"] = Json::object();
+        refused(with_settings(empty_back), "$.ui.settings.back", "port: a back button needs a label or an icon");
+        auto narrow = settings;
+        narrow["sidebarWidth"] = 40;
+        refused(with_settings(narrow), "$.ui.settings.sidebarWidth", "port: the sidebar width is 120 to 480");
+        Json library_settings = doc(nullptr, {{"type", "collection"}, {"view", "grid"}});
+        library_settings["library"]["settings"] = settings;
+        refused(library_settings, "$.library.settings", "port: settings is for the UI layer");
+
+        // style: sheet and sheetTokens
+        const auto with_style = [&](const Json& style) {
+            return doc({{"style", style}, {"layout", host_layout}}, {{"type", "collection"}, {"view", "grid"}});
+        };
+        const auto styled = ParseManifest(with_style({{"sheet", "package:skin.qss"},
+                                                      {"sheetTokens", {{"accent41", "#ff6b9529"}}}}).dump());
+        check(std::holds_alternative<ParsedManifest>(styled) &&
+                  std::get<ParsedManifest>(styled).manifest.ui->style.sheet == "skin.qss" &&
+                  std::get<ParsedManifest>(styled).manifest.ui->style.sheet_tokens.at("accent41") == "#ff6b9529",
+              "port: a style keeps its sheet and tokens");
+        refused(with_style({{"sheet", "package:skin.css"}}), "$.ui.style.sheet", "port: a sheet is a .qss file");
+        refused(with_style({{"sheet", "package:skin.qss"}, {"sheetTokens", {{"bad name", "#fff"}}}}),
+                "$.ui.style.sheetTokens.bad name", "port: a token name is letters, digits or -");
+        refused(with_style({{"sheet", "package:skin.qss"}, {"sheetTokens", {{"accent", "pink"}}}}),
+                "$.ui.style.sheetTokens.accent", "port: a token is a hexadecimal color");
+    }
+
+    {
+        // style.sheet: the reader shared by the validator and the applier, then the package checks.
+        const std::map<std::string, std::string, std::less<>> tokens{{"accent", "#ff6b95"},
+                                                                     {"accent41", "#ff6b9529"}};
+        const auto expanded = ExpandSheet(
+            "/* @skip@ url(no.png) */ QPushButton { color: @accent@; background: @accent41@; "
+            "image: url(\"qss/check.png\"); }",
+            tokens, [](std::string_view target) -> std::optional<std::string> {
+                return target == "qss/check.png" ? std::optional<std::string>("C:/pkg/qss/check.png")
+                                                 : std::nullopt;
+            });
+        check(expanded.problems.empty() && expanded.text.find("color: #ff6b95;") != std::string::npos &&
+                  expanded.text.find("rgba(255,107,149,41)") != std::string::npos &&
+                  expanded.text.find("C:/pkg/qss/check.png") != std::string::npos &&
+                  expanded.text.find("@skip@") != std::string::npos,
+              "sheet: tokens and urls expand outside comments; #rrggbbaa becomes rgba()");
+        check(SheetColor("#ff6b9529") == "rgba(255,107,149,41)" && SheetColor("#ff6b95") == "#ff6b95",
+              "sheet: only 8-digit colors are rewritten (Qt reads #AARRGGBB)");
+        check(SheetSyntaxProblem("@import url(x.qss);").has_value() &&
+                  SheetSyntaxProblem("QWidget { /* open").has_value() && !SheetSyntaxProblem("QWidget {}"),
+              "sheet: @import and an open comment are refused");
+        const auto missing = ExpandSheet("QWidget { color: @gone@; }", tokens,
+                                         [](std::string_view) { return std::optional<std::string>{}; });
+        check(missing.problems.size() == 1 && missing.text.find("@gone@") == std::string::npos,
+              "sheet: an unknown token is named and left out");
+
+        const auto dir = tmp.path / "sheeted";
+        const Json sheeted = {
+            {"formatVersion", 1}, {"id", "sheeted"}, {"name", "Sheeted"},
+            {"ui", {{"style", {{"sheet", "package:skin.qss"}, {"sheetTokens", {{"accent", "#ff6b95"}}}}},
+                    {"layout", {{"type", "column"}, {"children", Json::array({{{"type", "libraryHost"}}})}}}}},
+            {"library", {{"layout", {{"type", "collection"}, {"view", "grid"}}}}}};
+        WriteFile(dir / "theme.json", sheeted.dump());
+        WriteFile(dir / "skin.qss", "QPushButton { color: @accent@; image: url(qss/check.png); }");
+        WritePng(dir / "qss/check.png", 16, 16);
+        auto loaded = LoadPackage(dir);
+        const auto* entry = std::get_if<PackageEntry>(&loaded);
+        check(entry && entry->resources.contains("$.ui.style.sheet") &&
+                  entry->resources.contains("package:qss/check.png"),
+              "sheet: the sheet and its images are validated resources");
+        WriteFile(dir / "skin.qss", "QPushButton { color: @other@; }");
+        loaded = LoadPackage(dir);
+        const auto* untold = std::get_if<PackageProblem>(&loaded);
+        check(untold && untold->json_path == "$.ui.style.sheet" &&
+                  untold->message.find("@other@") != std::string::npos,
+              "sheet: a token the style does not name refuses the package");
+        WriteFile(dir / "skin.qss", "QPushButton { image: url(qss/none.png); }");
+        loaded = LoadPackage(dir);
+        const auto* absent = std::get_if<PackageProblem>(&loaded);
+        check(absent && absent->json_path == "$.ui.style.sheet" &&
+                  absent->message.find("qss/none.png") != std::string::npos,
+              "sheet: a missing sheet image refuses the package");
+        WriteFile(dir / "skin.qss", "QPushButton { image: url(../outside.png); }");
+        loaded = LoadPackage(dir);
+        check(std::holds_alternative<PackageProblem>(loaded), "sheet: an image outside the package is refused");
     }
 
     std::cout << checks << " assertions passed\n";
