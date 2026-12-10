@@ -22,7 +22,7 @@ Pedido: reproduzir o visual do launcher Lichii (`zortos293/lichii` `faafd6d7`) s
 - Classe: contrato (formato de tema) + localizada (`ConfigureDialog::ApplyThemeLook`, `GameList` ordenação/
   plataforma/escala, `GameListSearchField::ApplyThemeLook`).
 - Verificado: `theme-manifest-harness` 899 asserções (47 novas; mutações das regras novas mortas: 10 do leitor,
-  4 da folha), `schema_check` 730 casos com o `theme.json` do Lichii, `qt-library-harness` (ver relato da sessão).
+  4 da folha), `schema_check` 730 casos com o `theme.json` do Lichii, `qt-library-harness` 18 casos (4210 asserções a 100%, 4227 a 150%; o caso "o leitor aceita todo ID" pegou `CommandIds` com 34 posições para 33 IDs, corrigido em `281e6844`). Sem teste Qt novo para `whenMissing` nem para `ConfigureDialog::ApplyThemeLook` (conferidos só no PC).
 - Lacunas conhecidas (não portadas): modo claro do Lichii (as opções não alcançam os ícones dos nós nem os da
   janela de ajustes); "Everyday/Advanced" e as linhas curadas com descrição da janela de ajustes do Lichii (aqui
   são as páginas do `ConfigureDialog` estilizadas pela folha); a ordenação não é salva entre sessões.
