@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QColor>
+#include <QFile>
 #include <QFontDatabase>
 #include <QIcon>
 #include <QImage>
@@ -20,6 +21,7 @@
 #include "common/logging.h"
 #include "yuzu/theme/image.h"
 #include "yuzu/theme/path_util.h"
+#include "yuzu/theme/sheet.h"
 #include "yuzu/theme/status_chips.h"
 
 namespace DesktopTheme {
@@ -610,7 +612,8 @@ void StyleApplier::ApplyUi(const std::optional<ResolvedStyle>& style, const Styl
     QApplication::setFont(font);
     QApplication::setPalette(MakePalette(*style, original_palette));
     qApp->setStyleSheet(ComposedBase(style->dark) + QLatin1Char('\n') +
-                        MakeStyleSheet(*style, files.frame));
+                        MakeStyleSheet(*style, files.frame) + QLatin1Char('\n') +
+                        PackageSheet(files));
     if (title_bar) {
         title_bar(style->dark);
     }
@@ -648,7 +651,36 @@ void StyleApplier::ApplyLibrary(QWidget* root, const std::optional<ResolvedStyle
     root->setStyleSheet(QStringLiteral("*[%1=\"true\"] { background-color: %2; color: %3; }\n")
                             .arg(QLatin1String(LibraryRootProperty), Css(style->surface),
                                  Css(style->text)) +
-                        font_rule + MakeStyleSheet(*style, files.frame));
+                        font_rule + MakeStyleSheet(*style, files.frame) + QLatin1Char('\n') +
+                        PackageSheet(files));
+}
+
+QString PackageSheet(const StyleFiles& files) {
+    if (!files.sheet) {
+        return {};
+    }
+    QFile file(QString::fromStdString(Utf8FromPath(*files.sheet)));
+    if (!file.open(QIODevice::ReadOnly) || file.size() > static_cast<qint64>(MaxSheetBytes)) {
+        LOG_WARNING(Frontend, "Theme sheet could not be read: {}", Utf8FromPath(*files.sheet));
+        return {};
+    }
+    const QByteArray bytes = file.readAll();
+    const auto expanded = ExpandSheet(
+        std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())), files.sheet_tokens,
+        [&](std::string_view target) -> std::optional<std::string> {
+            const auto found = files.sheet_images.find("package:" + std::string(target));
+            if (found == files.sheet_images.end()) {
+                return std::nullopt;
+            }
+            // Qt's sheet parser reads forward slashes on every platform.
+            auto path = Utf8FromPath(found->second);
+            std::ranges::replace(path, '\\', '/');
+            return path;
+        });
+    for (const auto& problem : expanded.problems) {
+        LOG_WARNING(Frontend, "Theme sheet {}: {}", Utf8FromPath(*files.sheet), problem);
+    }
+    return QString::fromStdString(expanded.text);
 }
 
 } // namespace DesktopTheme

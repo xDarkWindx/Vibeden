@@ -14,6 +14,7 @@
 
 #include "yuzu/theme/command_ids.h"
 #include "yuzu/theme/setting_ids.h"
+#include "yuzu/theme/sheet.h"
 #include "yuzu/theme/status.h"
 #include "yuzu/theme/status_chips.h"
 
@@ -281,8 +282,23 @@ Frame ReadFrame(const Json& frame, const std::string& where) {
 void ReadTextFormat(std::vector<Warning>* warnings, std::vector<PackageSource>& sources,
                     const Json& object, const std::string& path, Node& node) {
     if (object.contains("format")) {
-        node.stars = Choice<bool>(object, "format", path, {{"stars", true}});
-        Require(node.field == "rating", path + ".format", "format \"stars\" requires the rating field");
+        const auto format = String(object, "format", path);
+        Require(format == "stars" || format == "duration", path + ".format",
+                "Unknown format (accepted: stars, duration)");
+        if (format == "stars") {
+            node.stars = true;
+            Require(node.field == "rating", path + ".format", "format \"stars\" requires the rating field");
+        } else {
+            node.duration = true;
+            Require(node.field == "playTime", path + ".format",
+                    "format \"duration\" requires the playTime field");
+        }
+    }
+    for (const auto& [key, target] : {std::pair{"fallback", &node.fallback}, std::pair{"suffix", &node.suffix}}) {
+        if (object.contains(key)) {
+            *target = String(object, key, path);
+            Require(!target->empty() && target->size() <= 64, path + "." + key, "Expected 1 to 64 bytes");
+        }
     }
     if (object.contains("count")) {
         Require(node.stars, path + ".count", "count requires format \"stars\"");
@@ -484,7 +500,7 @@ struct LayoutReader {
              {"details", Kind::Details}, {"text", Kind::Text}, {"image", Kind::Image},
              {"hints", Kind::Hints}, {"gameSurface", Kind::GameSurface},
              {"overlay", Kind::Overlay}, {"panel", Kind::Panel}, {"status", Kind::Status},
-             {"setting", Kind::Setting}});
+             {"setting", Kind::Setting}, {"gradient", Kind::Gradient}});
         if (details_depth > 0) {
             // A details panel describes the selected entry; it never hosts the library or a collection.
             static constexpr Kind allowed[] = {Kind::Row,  Kind::Column, Kind::Stack,
@@ -540,8 +556,12 @@ struct LayoutReader {
         case Kind::Stack: {
             CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "children", "gap",
-                       "padding"},
+                       "padding", "dragWindow"},
                       path);
+            if (const auto drag = object.find("dragWindow"); drag != object.end()) {
+                Require(drag->is_boolean(), path + ".dragWindow", "Expected a boolean");
+                node.drag_window = drag->get<bool>();
+            }
             const auto children = object.find("children");
             Require(children != object.end() && children->is_array() && !children->empty(),
                     path + ".children", "Expected a nonempty array");
@@ -591,7 +611,7 @@ struct LayoutReader {
             CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "view", "focusAnchor",
                        "neighborScale", "overlap", "visibleNeighbors", "rowFields", "cardRows",
-                       "tilt", "tiltStep", "artRadius", "cardSize"},
+                       "tilt", "tiltStep", "artRadius", "cardSize", "cardLook"},
                       path);
             node.view = Choice<View>(object, "view", path, {{"tree", View::Tree}, {"list", View::List},
                                                           {"grid", View::Grid}, {"carousel", View::Carousel}});
@@ -642,6 +662,31 @@ struct LayoutReader {
                     node.card_size = static_cast<int>(ClampedNumber(warnings, object, "cardSize", path, 32, 512, true));
                 }
             }
+            if (const auto look = object.find("cardLook"); look != object.end()) {
+                const auto where = path + ".cardLook";
+                Require(node.view == View::Grid || node.view == View::Carousel, where,
+                        "cardLook requires a grid or a carousel (the views that draw cards)");
+                CheckKeys(*look, {"fill", "hoverFill", "selectedFill", "ring", "ringWidth", "glow", "padding"},
+                          where);
+                CardLookSpec spec;
+                const std::pair<const char*, std::optional<std::string>*> colors[] = {
+                    {"fill", &spec.fill}, {"hoverFill", &spec.hover_fill},
+                    {"selectedFill", &spec.selected_fill}, {"ring", &spec.ring}, {"glow", &spec.glow}};
+                for (const auto& [key, target] : colors) {
+                    if (look->contains(key)) {
+                        const auto color = String(*look, key, where);
+                        Require(ValidHexColor(color, true), where + "." + key, "Invalid hexadecimal color");
+                        *target = color;
+                    }
+                }
+                if (look->contains("ringWidth")) {
+                    spec.ring_width = static_cast<int>(Number(*look, "ringWidth", where, 0, 8, true));
+                }
+                if (look->contains("padding")) {
+                    spec.padding = static_cast<int>(Number(*look, "padding", where, 0, 32, true));
+                }
+                node.card_look = std::move(spec);
+            }
             if (object.contains("cardRows")) {
                 const auto& cr = object.at("cardRows");
                 Require(cr.is_boolean(), path + ".cardRows", "Expected a boolean");
@@ -658,7 +703,16 @@ struct LayoutReader {
             break;
         case Kind::Actions:
             CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "items",
-                               "presentation", "emphasis", "look"}, path);
+                               "presentation", "emphasis", "look", "buttonLabel", "buttonIcon"}, path);
+            if (object.contains("buttonLabel")) {
+                node.button_label = String(object, "buttonLabel", path);
+                Require(!node.button_label.empty() && node.button_label.size() <= 24,
+                        path + ".buttonLabel", "Expected 1 to 24 bytes");
+            }
+            if (object.contains("buttonIcon")) {
+                node.button_icon = PackageRef(object, "buttonIcon", path);
+                package_sources->push_back({path + ".buttonIcon", node.button_icon});
+            }
             if (const auto look = object.find("look"); look != object.end()) {
                 Require(!library, path + ".look", "look requires the UI layer");
                 node.look = ReadLook(warnings, *package_sources, *look, path + ".look", LookKeys::Buttons);
@@ -707,7 +761,13 @@ struct LayoutReader {
             if (object.contains("presentation")) {
                 node.presentation = Choice<Presentation>(
                     object, "presentation", path, {{"buttons", Presentation::Buttons},
-                    {"menu", Presentation::Menu}, {"iconButtons", Presentation::IconButtons}});
+                    {"menu", Presentation::Menu}, {"iconButtons", Presentation::IconButtons},
+                    {"dropdown", Presentation::Dropdown}});
+            }
+            if ((!node.button_label.empty() || !node.button_icon.empty()) &&
+                node.presentation != Presentation::Menu && node.presentation != Presentation::Dropdown) {
+                Fail(path + (node.button_label.empty() ? ".buttonIcon" : ".buttonLabel"),
+                     "buttonLabel and buttonIcon require presentation menu or dropdown");
             }
             if (object.contains("emphasis")) {
                 node.emphasis = Choice<Emphasis>(
@@ -718,10 +778,22 @@ struct LayoutReader {
         case Kind::Text:
             CheckNodeKeys(object,
                           {"type", "id", "grow", "minSize", "maxSize", "visible", "field", "look",
-                           "format", "count", "glyphs", "icon", "prefix"},
+                           "format", "count", "glyphs", "icon", "prefix", "text", "fallback",
+                           "suffix"},
                           path);
             if (const auto look = object.find("look"); look != object.end()) {
                 node.look = ReadLook(warnings, *package_sources, *look, path + ".look", LookKeys::Text);
+            }
+            if (object.contains("text")) {
+                // The package's fixed text (a heading such as "Library"): no field, no format.
+                Require(!object.contains("field") && !object.contains("format") &&
+                            !object.contains("fallback"),
+                        path + ".text", "text replaces field, format and fallback");
+                node.literal = String(object, "text", path);
+                Require(!node.literal.empty() && node.literal.size() <= 128, path + ".text",
+                        "Expected 1 to 128 bytes");
+                ReadTextFormat(warnings, *package_sources, object, path, node);
+                break;
             }
             node.field = String(object, "field", path);
             {
@@ -729,20 +801,32 @@ struct LayoutReader {
                 static constexpr std::string_view fields[] = {
                     "title",     "description", "playTime", "programId", "fileType",
                     "size",      "ordinal",     "developer", "publisher", "genre",
-                    "releaseDate", "players",   "rating",
+                    "releaseDate", "players",   "rating",    "platform",  "gameCount",
                 };
                 Require(std::ranges::find(fields, node.field) != std::end(fields), path + ".field",
                         "Unknown text field (accepted: title, description, playTime, programId, "
                         "fileType, size, ordinal, developer, publisher, genre, releaseDate, "
-                        "players, rating)");
+                        "players, rating, platform, gameCount)");
             }
             ReadTextFormat(warnings, *package_sources, object, path, node);
             break;
         case Kind::Image:
             CheckNodeKeys(object,
                       {"type", "id", "grow", "minSize", "maxSize", "visible", "fit", "sources",
-                       "align", "effects", "radius"},
+                       "align", "effects", "radius", "opacity", "transition", "whenMissing"},
                       path);
+            if (object.contains("whenMissing")) {
+                node.when_missing = String(object, "whenMissing", path);
+                Require(ValidId(node.when_missing), path + ".whenMissing", "Invalid layout ID");
+                Require(node.when_missing != node.id, path + ".whenMissing",
+                        "An image cannot stand in for itself");
+            }
+            if (object.contains("opacity")) {
+                node.opacity = Number(object, "opacity", path, 0.0, 1.0, false);
+            }
+            if (object.contains("transition")) {
+                node.transition_ms = static_cast<int>(Number(object, "transition", path, 0, 1000, true));
+            }
             if (object.contains("radius")) {
                 node.radius = static_cast<int>(ClampedNumber(warnings, object, "radius", path, 0, 64, true));
             }
@@ -966,7 +1050,54 @@ struct LayoutReader {
         }
         case Kind::Search:
             Require(library, path + ".type", "Component requires a library layer");
-            [[fallthrough]];
+            CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible",
+                                   "placeholder", "icon", "shortcutHint"},
+                          path);
+            if (object.contains("placeholder")) {
+                node.placeholder = String(object, "placeholder", path);
+                Require(node.placeholder.size() <= 64, path + ".placeholder",
+                        "Expected up to 64 bytes");
+            }
+            if (object.contains("icon")) {
+                node.icon = PackageRef(object, "icon", path);
+                package_sources->push_back({path + ".icon", node.icon});
+            }
+            if (const auto hint = object.find("shortcutHint"); hint != object.end()) {
+                Require(hint->is_boolean(), path + ".shortcutHint", "Expected a boolean");
+                node.shortcut_hint = hint->get<bool>();
+            }
+            break;
+        case Kind::Gradient: {
+            CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible",
+                                   "direction", "stops", "dither"},
+                          path);
+            if (object.contains("direction")) {
+                node.gradient_vertical = Choice<bool>(object, "direction", path,
+                                                      {{"vertical", true}, {"horizontal", false}});
+            }
+            const auto stops = object.find("stops");
+            Require(stops != object.end() && stops->is_array() && !stops->empty() && stops->size() <= 16,
+                    path + ".stops", "Expected 1 to 16 stops [position, color]");
+            double last = 0.0;
+            for (std::size_t i = 0; i < stops->size(); ++i) {
+                const auto where = path + ".stops[" + std::to_string(i) + "]";
+                const auto& stop = (*stops)[i];
+                Require(stop.is_array() && stop.size() == 2 && stop[0].is_number() && stop[1].is_string(),
+                        where, "Expected [position 0 to 1, \"#RRGGBB[AA]\"]");
+                const double at = stop[0].get<double>();
+                Require(at >= 0.0 && at <= 1.0 && at >= last, where + "[0]",
+                        "Expected a position from 0 to 1, not below the previous stop");
+                last = at;
+                const auto color = stop[1].get<std::string>();
+                Require(ValidHexColor(color, true), where + "[1]", "Invalid hexadecimal color");
+                node.gradient_stops.emplace_back(at, color);
+            }
+            if (const auto dither = object.find("dither"); dither != object.end()) {
+                Require(dither->is_boolean(), path + ".dither", "Expected a boolean");
+                node.dither = dither->get<bool>();
+            }
+            break;
+        }
         case Kind::Hints:
             CheckNodeKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible"}, path);
             break;
@@ -1050,7 +1181,8 @@ Style ReadStyle(const Json& object, const std::string& path, bool library,
                 std::vector<Warning>* warnings = nullptr) {
     std::vector<std::string_view> keys{"surface", "text", "accent", "focus", "surfaceAlt", "border",
                                        "textMuted", "scrim", "radius", "font", "density", "icons",
-                                       "frame", "accentGradient", "focusGlow", "accentFrom"};
+                                       "frame", "accentGradient", "focusGlow", "accentFrom",
+                                       "sheet", "sheetTokens"};
     if (!library) {
         keys.insert(keys.end(),
                     {"widgetStyle", "fontAntialias", "background", "statusChips", "iconSet"});
@@ -1130,6 +1262,24 @@ Style ReadStyle(const Json& object, const std::string& path, bool library,
                                      {{"contain", Fit::Contain}, {"cover", Fit::Cover}});
         }
         style.background = std::move(result);
+    }
+    if (object.contains("sheet")) {
+        style.sheet = PackageRef(object, "sheet", path);
+        Require(style.sheet.size() > 4 && style.sheet.ends_with(".qss"), path + ".sheet",
+                "Expected package:<relative path>.qss");
+    }
+    if (const auto tokens = object.find("sheetTokens"); tokens != object.end()) {
+        const auto where = path + ".sheetTokens";
+        Require(tokens->is_object() && tokens->size() <= 256, where,
+                "Expected an object of up to 256 token names and colors");
+        for (const auto& [name, value] : tokens->items()) {
+            const auto token_path = where + "." + name;
+            Require(ValidSheetTokenName(name), token_path,
+                    "Token names are 1 to 64 letters, digits or -");
+            Require(value.is_string() && ValidHexColor(value.get<std::string>(), true), token_path,
+                    "Expected #RRGGBB or #RRGGBBAA");
+            style.sheet_tokens.emplace(name, value.get<std::string>());
+        }
     }
     if (object.contains("radius")) {
         style.radius =
@@ -1218,10 +1368,83 @@ LayoutSet BuildLayoutSet(const Json& base, const Json* breakpoints, const std::s
     return result;
 }
 
+// `settings`: see SettingsSpec. Images are package files, checked with the layer's other sources.
+SettingsSpec ReadSettings(const Json& object, const std::string& path,
+                          std::vector<PackageSource>& sources) {
+    CheckKeys(object, {"cover", "sidebarWidth", "title", "back", "search", "categories"}, path);
+    SettingsSpec spec;
+    const auto flag = [&](const char* key, bool& out) {
+        if (const auto it = object.find(key); it != object.end()) {
+            Require(it->is_boolean(), path + "." + key, "Expected a boolean");
+            out = it->get<bool>();
+        }
+    };
+    const auto image = [&](const Json& owner, const char* key, const std::string& where,
+                           std::string& out) {
+        if (owner.contains(key)) {
+            out = PackageRef(owner, key, where);
+            sources.push_back({where + "." + key, out});
+        }
+    };
+    flag("cover", spec.cover);
+    if (object.contains("sidebarWidth")) {
+        spec.sidebar_width = static_cast<int>(Number(object, "sidebarWidth", path, 120, 480, true));
+    }
+    if (object.contains("title")) {
+        spec.title = String(object, "title", path);
+    }
+    if (const auto back = object.find("back"); back != object.end()) {
+        const auto where = path + ".back";
+        CheckKeys(*back, {"label", "icon"}, where);
+        if (back->contains("label")) {
+            spec.back_label = String(*back, "label", where);
+        }
+        image(*back, "icon", where, spec.back_icon);
+        Require(!spec.back_label.empty() || !spec.back_icon.empty(), where,
+                "A back button needs a label or an icon");
+    }
+    if (const auto search = object.find("search"); search != object.end()) {
+        const auto where = path + ".search";
+        CheckKeys(*search, {"placeholder", "icon"}, where);
+        spec.search = true;
+        if (search->contains("placeholder")) {
+            spec.search_placeholder = String(*search, "placeholder", where);
+        }
+        image(*search, "icon", where, spec.search_icon);
+    }
+    if (const auto categories = object.find("categories"); categories != object.end()) {
+        const auto where = path + ".categories";
+        Require(categories->is_object(), where, "Expected an object");
+        for (const auto& [id, value] : categories->items()) {
+            const auto at = where + "." + id;
+            if (std::ranges::find(SettingsCategoryIds, id) == SettingsCategoryIds.end()) {
+                std::string message = "Unknown category; accepted: ";
+                for (const auto known : SettingsCategoryIds) {
+                    message += std::string(known) + ", ";
+                }
+                message.resize(message.size() - 2);
+                Fail(at, std::move(message));
+            }
+            CheckKeys(value, {"label", "subtitle", "icon"}, at);
+            SettingsCategory category;
+            if (value.contains("label")) {
+                category.label = String(value, "label", at);
+            }
+            if (value.contains("subtitle")) {
+                category.subtitle = String(value, "subtitle", at);
+            }
+            image(value, "icon", at, category.icon);
+            spec.categories.emplace(id, std::move(category));
+        }
+    }
+    return spec;
+}
+
 Layer ReadLayer(const Json& object, const std::string& path, bool library,
                 std::vector<Warning>* warnings = nullptr) {
     CheckKeys(object,
-              {"layout", "variants", "breakpoints", "options", "style", "nativeStatusBar", "nativeMenuBar"},
+              {"layout", "variants", "breakpoints", "options", "style", "nativeStatusBar", "nativeMenuBar",
+               "nativeFrame", "settings"},
               path);
     Layer layer;
     if (const auto native = object.find("nativeStatusBar"); native != object.end()) {
@@ -1233,6 +1456,15 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
         Require(!library, path + ".nativeMenuBar", "nativeMenuBar requires the UI layer");
         Require(native_menu->is_boolean(), path + ".nativeMenuBar", "Expected a boolean");
         layer.native_menu_bar = native_menu->get<bool>();
+    }
+    if (const auto native_frame = object.find("nativeFrame"); native_frame != object.end()) {
+        Require(!library, path + ".nativeFrame", "nativeFrame requires the UI layer");
+        Require(native_frame->is_boolean(), path + ".nativeFrame", "Expected a boolean");
+        layer.native_frame = native_frame->get<bool>();
+    }
+    if (const auto settings = object.find("settings"); settings != object.end()) {
+        Require(!library, path + ".settings", "settings requires the UI layer");
+        layer.settings = ReadSettings(*settings, path + ".settings", layer.package_sources);
     }
     if (object.contains("style")) {
         layer.style = ReadStyle(object.at("style"), path + ".style", library, warnings);
@@ -1711,6 +1943,12 @@ void MergeStyle(Style& target, const Style& overlay) {
     if (overlay.focus_glow) {
         target.focus_glow = overlay.focus_glow;
     }
+    if (!overlay.sheet.empty()) {
+        target.sheet = overlay.sheet;
+    }
+    for (const auto& [k, v] : overlay.sheet_tokens) {
+        target.sheet_tokens[k] = v;
+    }
     if (overlay.accent_from) {
         target.accent_from = overlay.accent_from;
     }
@@ -1887,6 +2125,9 @@ ResolvedStyleKeys ResolveLayerStyleWithKeys(
     if (layer.style.frame) {
         out.frame_key = base_prefix + ".frame.image";
     }
+    if (!layer.style.sheet.empty()) {
+        out.sheet_key = base_prefix + ".sheet";
+    }
     for (const auto& [cmd, _] : layer.style.icons) {
         out.icon_keys[cmd] = base_prefix + ".icons." + cmd;
     }
@@ -1914,6 +2155,9 @@ ResolvedStyleKeys ResolveLayerStyleWithKeys(
             }
             if (choice_it->style->frame) {
                 out.frame_key = opt_prefix + ".frame.image";
+            }
+            if (!choice_it->style->sheet.empty()) {
+                out.sheet_key = opt_prefix + ".sheet";
             }
             for (const auto& [cmd, _] : choice_it->style->icons) {
                 out.icon_keys[cmd] = opt_prefix + ".icons." + cmd;

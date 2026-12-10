@@ -11,9 +11,11 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 #include "yuzu/theme/path_util.h"
+#include "yuzu/theme/sheet.h"
 
 namespace DesktopTheme {
 namespace {
@@ -314,12 +316,70 @@ std::optional<PackageProblem> ValidateFont(const std::string& font, const std::s
     return std::nullopt;
 }
 
+// `style.sheet`: a .qss file of the package whose url(...) images are package files (PNG, JPEG or
+// plain SVG) and whose @name@ tokens are named in the same style's sheetTokens. The sheet is keyed
+// by its JSON path; each image by "package:<path>", the key the applier rewrites the url with.
+using TokenNames = std::set<std::string, std::less<>>;
+
+std::optional<PackageProblem> ValidateSheet(const Style& style, const TokenNames& tokens,
+                                            const std::string& json_path,
+                                            const std::filesystem::path& canonical_root,
+                                            const std::string& package_label, ResourceMap& resources,
+                                            ImageDecodeValidator image_validator) {
+    const auto file = canonical_root / PathFromUtf8(style.sheet);
+    if (!IsSafeRelativePath(style.sheet)) {
+        return PackageProblem{package_label, file, json_path,
+                              "Sheet path must stay inside the package directory"};
+    }
+    const auto resolved = ResolveContainedFile(canonical_root, file, MaxSheetBytes);
+    if (!resolved) {
+        return PackageProblem{package_label, file, json_path,
+                              "Sheet is missing, empty, larger than 1 MiB or outside the package directory"};
+    }
+    std::ifstream in(*resolved, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (auto problem = SheetSyntaxProblem(text)) {
+        return PackageProblem{package_label, *resolved, json_path, *problem};
+    }
+    for (const auto& token : FindSheetTokens(text)) {
+        if (!tokens.contains(token.name)) {
+            return PackageProblem{package_label, *resolved, json_path,
+                                  "@" + token.name + "@ is used by the sheet but not named in sheetTokens"};
+        }
+    }
+    for (const auto& url : FindSheetUrls(text)) {
+        const auto& rel = url.target;
+        const auto image = canonical_root / PathFromUtf8(rel);
+        if (!IsSafeRelativePath(rel)) {
+            return PackageProblem{package_label, image, json_path,
+                                  "url(" + rel + "): sheet images must be relative paths inside the package"};
+        }
+        const auto key = "package:" + rel;
+        if (resources.contains(key)) {
+            continue;
+        }
+        const auto found = ResolveContainedFile(canonical_root, image, MaxImageBytes);
+        if (!found) {
+            return PackageProblem{package_label, image, json_path,
+                                  "url(" + rel + ") is missing or outside the package directory"};
+        }
+        if (!ValidateImageFile(*found, image_validator, true)) {
+            return PackageProblem{package_label, *found, json_path,
+                                  InvalidImageMessage(*found, "Sheet image", true)};
+        }
+        resources.emplace(key, *found);
+    }
+    resources.emplace(json_path, *resolved);
+    return std::nullopt;
+}
+
 std::optional<PackageProblem> ValidateStyleResources(const Style& style,
                                                      const std::string& layer_path,
                                                      const std::filesystem::path& canonical_root,
                                                      const std::string& package_label,
                                                      ResourceMap& resources,
-                                                     ImageDecodeValidator image_validator) {
+                                                     ImageDecodeValidator image_validator,
+                                                     const TokenNames& layer_tokens) {
     for (const auto& [icon_id, rel] : style.icons) {
         const auto json_path = layer_path + ".style.icons." + icon_id;
         if (!IsSafeRelativePath(rel)) {
@@ -364,6 +424,13 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
                                   InvalidImageMessage(*resolved, "Image")};
         }
         resources.emplace(json_path, *resolved);
+    }
+
+    if (!style.sheet.empty()) {
+        if (auto problem = ValidateSheet(style, layer_tokens, layer_path + ".style.sheet", canonical_root,
+                                         package_label, resources, image_validator)) {
+            return problem;
+        }
     }
 
     if (!style.font.empty()) {
@@ -470,6 +537,11 @@ std::optional<PackageProblem> ValidateBuiltinStyle(const Style& style, const std
                 ValidateBuiltinImage(id, *rel, json_path, json_path, resources, image_validator)) {
             return problem;
         }
+    }
+    if (!style.sheet.empty()) {
+        return PackageProblem{id, PathFromUtf8(":/themes/" + id + "/" + style.sheet),
+                              layer_path + ".style.sheet",
+                              "Built-in packages carry no sheet; ship this package in dist/themes"};
     }
     if (!style.font.empty()) {
         return RefuseBuiltinFontFile(id, style.font, layer_path + ".style.font");
@@ -602,8 +674,23 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
     ResourceMap resources;
     const auto validate_layer = [&](const Layer& layer, const std::string& layer_path)
         -> std::optional<PackageProblem> {
+        // A sheet may use any token the layer names, in its style or in an option choice's.
+        TokenNames layer_tokens;
+        for (const auto& [name, _] : layer.style.sheet_tokens) {
+            layer_tokens.insert(name);
+        }
+        for (const auto& group : layer.options) {
+            for (const auto& choice : group.choices) {
+                if (choice.style) {
+                    for (const auto& [name, _] : choice.style->sheet_tokens) {
+                        layer_tokens.insert(name);
+                    }
+                }
+            }
+        }
         if (auto problem = ValidateStyleResources(layer.style, layer_path, canonical_root,
-                                                  manifest.id, resources, image_validator)) {
+                                                  manifest.id, resources, image_validator,
+                                                  layer_tokens)) {
             return problem;
         }
         for (const auto& group : layer.options) {
@@ -613,7 +700,7 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
                         layer_path + ".options." + group.id + ".choices." + choice.id;
                     if (auto problem = ValidateStyleResources(*choice.style, opt_path, canonical_root,
                                                               manifest.id, resources,
-                                                              image_validator)) {
+                                                              image_validator, layer_tokens)) {
                         return problem;
                     }
                 }

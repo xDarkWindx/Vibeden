@@ -695,6 +695,40 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
         ui_fonts.Register(*ui_res.node, "$.ui.layout", ui_files->second, choice.ui_id);
         ui_leaves.look_families = ui_fonts.Families();
     }
+    std::optional<SettingsLook> next_settings;
+    if (const auto& spec = ui_package->ui->settings) {
+        static_assert(std::tuple_size_v<decltype(SettingsLook::categories)> == SettingsCategoryIds.size());
+        std::vector<std::string> settings_notes;
+        const auto icon = [&](const std::string& relative, const std::string& where) {
+            return relative.empty()
+                       ? QIcon{}
+                       : QIcon(QPixmap::fromImage(LookImage(relative, ui_leaves, where, settings_notes)));
+        };
+        SettingsLook look;
+        look.cover = spec->cover;
+        look.sidebar_width = spec->sidebar_width;
+        look.title = QString::fromStdString(spec->title);
+        look.back = !spec->back_label.empty() || !spec->back_icon.empty();
+        look.back_label = QString::fromStdString(spec->back_label);
+        look.back_icon = icon(spec->back_icon, "$.ui.settings.back.icon");
+        look.search = spec->search;
+        look.search_placeholder = QString::fromStdString(spec->search_placeholder);
+        look.search_icon = icon(spec->search_icon, "$.ui.settings.search.icon");
+        for (std::size_t i = 0; i < SettingsCategoryIds.size(); ++i) {
+            const auto found = spec->categories.find(SettingsCategoryIds[i]);
+            if (found == spec->categories.end()) {
+                continue;
+            }
+            const auto where = "$.ui.settings.categories." + std::string(SettingsCategoryIds[i]);
+            look.categories[i] = {QString::fromStdString(found->second.label),
+                                  QString::fromStdString(found->second.subtitle),
+                                  icon(found->second.icon, where + ".icon")};
+        }
+        for (const auto& note : settings_notes) {
+            LOG_WARNING(Frontend, "Theme '{}' {}", choice.ui_id, note);
+        }
+        next_settings = std::move(look);
+    }
     auto ui_built = BuildHost(*ui_res.node, "$.ui.layout", commands, ui_icons, ui_leaves);
     if (auto* failure = std::get_if<BuildProblem>(&ui_built)) {
         return problem(choice.ui_id, failure->json_path, failure->message);
@@ -741,6 +775,23 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
         library.SearchPart()->setParent(&library);
     }
     library.SetSearchPlaced(library_layer.search_slot != nullptr);
+    if (const Node* search = library_layer.search_node;
+        search != nullptr && (!search->placeholder.empty() || !search->icon.empty() || search->shortcut_hint)) {
+        QIcon icon;
+        if (!search->icon.empty()) {
+            std::vector<std::string> notes;
+            const QImage image = LookImage(search->icon, leaf_context, "$.library.layout search.icon", notes);
+            for (const auto& note : notes) {
+                LOG_WARNING(Frontend, "Theme '{}': {}", choice.library_id, note);
+            }
+            if (!image.isNull()) {
+                icon = QIcon(QPixmap::fromImage(image));
+            }
+        }
+        library.SetSearchLook(QString::fromStdString(search->placeholder), icon, search->shortcut_hint);
+    } else {
+        library.ResetSearchLook();
+    }
     QWidget* previous_library_root = library.SetComposition(library_layer.root);
     const auto view = library_layer.collection_view;
     GameList::CollectionSpec collection;
@@ -762,6 +813,21 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
         }
         card.card_rows = node->card_rows;
         card.art_radius = node->art_radius;
+        if (node->card_look) {
+            const auto& spec = *node->card_look;
+            CardLook look;
+            const auto color = [](const std::optional<std::string>& hex) {
+                return LookColor(hex).value_or(QColor(Qt::transparent));
+            };
+            look.fill = color(spec.fill);
+            look.hover_fill = color(spec.hover_fill);
+            look.selected_fill = color(spec.selected_fill);
+            look.ring = color(spec.ring);
+            look.glow = color(spec.glow);
+            look.ring_width = spec.ring_width;
+            look.padding = spec.padding;
+            card.look = look;
+        }
         card.card_size = node->card_size;
         card.surface = qcolor(library_resolved.surface_alt);
         card.border = qcolor(library_resolved.border);
@@ -888,6 +954,15 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
             if (resolved.style.frame) {
                 files.frame = find(resolved.frame_key);
             }
+            if (!resolved.style.sheet.empty()) {
+                files.sheet = find(resolved.sheet_key);
+                files.sheet_tokens = resolved.style.sheet_tokens;
+                for (const auto& [key, path] : map->second) {
+                    if (key.starts_with("package:")) {
+                        files.sheet_images.emplace(key, path);
+                    }
+                }
+            }
             return files;
         };
         style->ApplyUi(resolve(ui_style), files_of(choice.ui_id, ui_style_keys));
@@ -904,6 +979,8 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     library_look_fonts = std::move(library_fonts);
     native_status_bar = ui_package->ui->native_status_bar;
     native_menu_bar = ui_package->ui->native_menu_bar;
+    native_frame = ui_package->ui->native_frame;
+    settings_look = std::move(next_settings);
     applied_ui_key = ui_res.key;
     applied_library_key = library_res.key;
     library_node = library_res.node;

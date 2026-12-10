@@ -12,12 +12,21 @@
 // registry (commands.h) read the same table, so a new reader command needs a registry entry.
 namespace DesktopTheme {
 
-inline constexpr std::array<std::string_view, 16> CommandIds{
+inline constexpr std::array<std::string_view, 34> CommandIds{
     "open-file", "add-directory", "settings", "play", "properties", "filter-favorites", "sort-title",
     "sort-playtime",
     // Emulation commands (8.4 item 1), bound to the window's own actions.
     "fullscreen", "restart", "stop", "pause-toggle", "speed-toggle", "screenshot", "mute-toggle",
     "toggle-menu-bar",
+    // A frameless window's own buttons (`nativeFrame: false`); maximize is checked while maximized.
+    "window-minimize", "window-maximize", "window-close",
+    // The library: the selected game's context menu, the flat order (sort-default is the scan order)
+    // and the platform filter; each group is checkable and exclusive.
+    "game-menu", "sort-default", "platform-all", "platform-switch2", "platform-switch1",
+    // The card size of the grid and carousel, relative to the layout's (75%, 100%, 125%).
+    "card-size-small", "card-size-medium", "card-size-large",
+    // The window's own menus, as a submenu or a menu button.
+    "menu-file", "menu-emulation", "menu-view", "menu-tools", "menu-multiplayer", "menu-help",
 };
 
 [[nodiscard]] inline bool IsCommandId(std::string_view id) {

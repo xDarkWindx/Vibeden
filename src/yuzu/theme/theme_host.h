@@ -24,6 +24,7 @@
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
+#include "yuzu/theme/settings_look.h"
 #include "yuzu/theme/panel_state.h"
 #include "yuzu/theme/status_leaf.h"
 
@@ -116,6 +117,14 @@ public:
     // False while the live interface hides the window's menu bar (`nativeMenuBar`).
     [[nodiscard]] bool NativeMenuBar() const {
         return native_menu_bar;
+    }
+    // False while the live interface draws the window's own title bar (`nativeFrame`).
+    [[nodiscard]] bool NativeFrame() const {
+        return native_frame;
+    }
+    // The live interface's settings window look (`settings`), or none for the stock window.
+    [[nodiscard]] const std::optional<SettingsLook>& Settings() const {
+        return settings_look;
     }
     // Shows the `visibleWhen` nodes for the run state, now and in every composition built after.
     void SetGameRunning(bool running);
@@ -276,6 +285,8 @@ private:
     LookFonts library_look_fonts;
     bool native_status_bar = true;
     bool native_menu_bar = true;
+    bool native_frame = true;
+    std::optional<SettingsLook> settings_look;
 };
 
 } // namespace DesktopTheme

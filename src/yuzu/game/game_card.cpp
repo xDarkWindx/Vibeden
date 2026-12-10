@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cmath>
+
 #include <QPainter>
 #include <QPainterPath>
 #include <qdrawutil.h>
@@ -26,7 +28,8 @@ QPixmap CardDecorCache::Get(QSize logical, qreal dpr, bool selected, const CardS
                             .arg(s.radius)
                             .arg(selected ? s.glow : 0)
                             .arg(glow_room ? s.glow : 0)
-                            .arg(s.frame.cacheKey());
+                            .arg(s.frame.cacheKey()) +
+                        (s.look ? s.look->Key() : QString{});
     if (const auto* hit = cache.object(key)) {
         return *hit;
     }
@@ -46,7 +49,7 @@ QPixmap CardDecorCache::Get(QSize logical, qreal dpr, bool selected, const CardS
     const QRectF card = QRectF(QPointF(0, 0), QSizeF(logical)).adjusted(inset + 0.5, inset + 0.5,
                                                                          -inset - 0.5, -inset - 0.5);
     const QColor glow_color = s.gradient ? (*s.gradient)[0] : s.accent;
-    for (int ring = glow; ring >= 1; --ring) {
+    for (int ring = s.look ? 0 : glow; ring >= 1; --ring) {
         // Fading rings outside the card: a soft glow without a blur pass.
         QColor c = glow_color;
         c.setAlphaF(0.45f * (1.0f - static_cast<float>(ring) / static_cast<float>(glow + 1)));
@@ -54,6 +57,32 @@ QPixmap CardDecorCache::Get(QSize logical, qreal dpr, bool selected, const CardS
         painter.setBrush(Qt::NoBrush);
         painter.drawRoundedRect(card.adjusted(-ring, -ring, ring, ring), s.radius + ring,
                                 s.radius + ring);
+    }
+    if (s.look) {
+        // cardLook: a soft glow of its own color, then the fill and the ring of the state.
+        const auto& look = *s.look;
+        if (selected && look.glow.alpha() > 0) {
+            for (int ring = glow; ring >= 1; --ring) {
+                QColor c = look.glow;
+                const float t = 1.0f - static_cast<float>(ring) / static_cast<float>(glow + 1);
+                c.setAlphaF(look.glow.alphaF() * t * t);
+                painter.setPen(QPen(c, 2.0));
+                painter.setBrush(Qt::NoBrush);
+                painter.drawRoundedRect(card.adjusted(-ring, -ring, ring, ring), s.radius + ring,
+                                        s.radius + ring);
+            }
+        }
+        const QColor fill = selected ? look.selected_fill : hover ? look.hover_fill : look.fill;
+        const int width = selected ? look.ring_width : 0;
+        painter.setPen(width > 0 ? QPen(look.ring, width) : QPen(Qt::NoPen));
+        painter.setBrush(fill);
+        const qreal half = width / 2.0;
+        painter.drawRoundedRect(card.adjusted(half - 0.5, half - 0.5, -half + 0.5, -half + 0.5),
+                                s.radius, s.radius);
+        painter.end();
+        auto* stored = new QPixmap(pixmap);
+        cache.insert(key, stored, std::max(1, physical.width() * physical.height() * 4 / 1024));
+        return pixmap;
     }
     if (!s.frame.isNull()) {
         const auto& cut = s.slice;
@@ -108,9 +137,10 @@ QSize GameCard::ArtSize() const {
     if (card_style.card_size == DesktopTheme::CardSizeFit && fit_art_height > 0) {
         return {square ? fit_art_height : std::max(1, fit_art_height * 3 / 4), fit_art_height};
     }
-    const int width = card_style.card_size > 0
-                          ? card_style.card_size
-                          : std::max(96, static_cast<int>(UISettings::values.game_icon_size.GetValue()));
+    const int base = card_style.card_size > 0
+                         ? card_style.card_size
+                         : std::max(96, static_cast<int>(UISettings::values.game_icon_size.GetValue()));
+    const int width = std::max(32, static_cast<int>(std::lround(base * card_style.card_scale)));
     return {width, square ? width : width * 4 / 3};
 }
 
@@ -124,12 +154,12 @@ QSize GameCard::ThemedContentSize(const QFont& font) const {
     // The focus glow lives inside the cell, around the body (PaintThemed): it adds to the size
     // instead of eating into the art and the title.
     const int glow = card_style.glow;
-    return {art.width() + cardMargin * 2 + glow * 2, art.height() + TextChrome(font) + glow * 2};
+    return {art.width() + Margin() * 2 + glow * 2, art.height() + TextChrome(font) + glow * 2};
 }
 
 int GameCard::TextChrome(const QFont& font) const {
     const int lines = card_style.TextLines();
-    int height = cardMargin * 2 + (lines > 0 ? cardMargin : 0);
+    int height = Margin() * 2 + (lines > 0 ? Margin() : 0);
     for (int line = 1; line <= lines; ++line) {
         height += card_style.LineHeight(line, font);
     }
@@ -147,8 +177,9 @@ void GameCard::PaintThemed(QPainter* painter, const QStyleOptionViewItem& option
     // Art and title sit in the body, which leaves the glow's room around it.
     const QRect body = card.adjusted(card_style.glow, card_style.glow, -card_style.glow, -card_style.glow);
     const QSize art_size = ArtSize();
-    const QRect art_rect(body.left() + cardMargin, body.top() + cardMargin,
-                         body.width() - cardMargin * 2, std::min(art_size.height(), body.height()));
+    const int margin = Margin();
+    const QRect art_rect(body.left() + margin, body.top() + margin,
+                         body.width() - margin * 2, std::min(art_size.height(), body.height()));
     QPixmap art = index.data(GameListItemPath::ArtRole).value<QPixmap>();
     if (art.isNull()) {
         // No cover and no decoded icon yet: the entry's default icon keeps the card readable.
@@ -178,10 +209,10 @@ void GameCard::PaintThemed(QPainter* painter, const QStyleOptionViewItem& option
                                ? card_style.on_gradient
                                : ReadableOn(card_style.accent, card_style.text, card_style.surface);
     const int ordinal = index.row() + 1;
-    int top = art_rect.bottom() + cardMargin;
+    int top = art_rect.bottom() + margin;
     for (int line = 1; line <= card_style.TextLines(); ++line) {
         const int height = card_style.LineHeight(line, option.font);
-        const QRect text_rect(body.left() + cardMargin, top, body.width() - cardMargin * 2, height);
+        const QRect text_rect(body.left() + margin, top, body.width() - margin * 2, height);
         top += height;
         // A field's look colors it when the card is not selected; a selected card's text reads on
         // its fill.

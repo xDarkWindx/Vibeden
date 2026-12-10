@@ -29,6 +29,7 @@
 #include "qt_common/game_list/model.h"
 #include "qt_common/util/game.h"
 #include "yuzu/game/carousel.h"
+#include "yuzu/game/game_list_projection.h"
 #include "yuzu/game/row_fields.h"
 #include "yuzu/theme/entry_snapshot.h"
 
@@ -118,6 +119,26 @@ public:
     QAction* AddDirectoryAction() const {
         return add_directory_action;
     }
+    QAction* GameMenuAction() const {
+        return game_menu_action;
+    }
+    QAction* SortAction(LibrarySort sort) const {
+        return sort_actions[static_cast<std::size_t>(sort)];
+    }
+    QAction* PlatformAction(LibraryPlatform platform) const {
+        return platform_actions[static_cast<std::size_t>(platform)];
+    }
+    // 0 small, 1 medium, 2 large.
+    QAction* CardSizeAction(std::size_t index) const {
+        return card_size_actions[index];
+    }
+    // The flat views' order, the platform they show, and a factor on the card size (session state).
+    void SetLibrarySort(LibrarySort sort);
+    void SetLibraryPlatform(LibraryPlatform platform);
+    void SetCardScale(double scale);
+    // A theme's search node look; reset puts the program's field back.
+    void SetSearchLook(const QString& placeholder, const QIcon& icon, bool shortcut_hint);
+    void ResetSearchLook();
 
     // The library's visible state (selection, scroll, filter) for a theme preview to put back.
     class ViewState {
@@ -281,6 +302,8 @@ private:
     void ToggleFavorite(u64 program_id);
 
     void PopupContextMenu(const QPoint& menu_location);
+    // The menu of one source entry (game, folder or favorites row) at a global position.
+    void ShowEntryMenu(const QModelIndex& selected, const QPoint& global);
     void AddGamePopup(QMenu& context_menu, const QModelIndex& selected);
     void AddCustomDirPopup(QMenu& context_menu, QModelIndex selected);
     void AddPermDirPopup(QMenu& context_menu, QModelIndex selected);
@@ -314,6 +337,11 @@ private:
     QAction* play_action = nullptr;
     QAction* properties_action = nullptr;
     QAction* add_directory_action = nullptr;
+    QAction* game_menu_action = nullptr;
+    std::array<QAction*, 3> sort_actions{};
+    std::array<QAction*, 3> platform_actions{};
+    std::array<QAction*, 3> card_size_actions{};
+    double card_scale = 1.0;
     MainWindow* main_window = nullptr;
     QVBoxLayout* layout = nullptr;
     QWidget* collection_host = nullptr;

@@ -4,8 +4,16 @@
 // SPDX-FileCopyrightText: 2016 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <memory>
+#include <QAbstractButton>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
 #include <QScrollArea>
+#include <QToolButton>
+#include <QVBoxLayout>
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
@@ -201,6 +209,185 @@ void ConfigureDialog::PopulateSelectionList() {
 
         ui->selectorList->addItem(item);
     }
+    ApplyCategoryLooks();
+}
+
+namespace {
+
+// Whether a settings page shows `query` in a caption the player reads (labels, buttons, groups).
+bool PageMatches(const QWidget* page, const QString& query) {
+    const auto has = [&](const QString& text) { return text.contains(query, Qt::CaseInsensitive); };
+    for (const auto* label : page->findChildren<QLabel*>()) {
+        if (has(label->text())) {
+            return true;
+        }
+    }
+    for (const auto* button : page->findChildren<QAbstractButton*>()) {
+        if (has(button->text())) {
+            return true;
+        }
+    }
+    for (const auto* group : page->findChildren<QGroupBox*>()) {
+        if (has(group->title())) {
+            return true;
+        }
+    }
+    return has(page->accessibleName());
+}
+
+} // namespace
+
+void ConfigureDialog::ApplyThemeLook(const DesktopTheme::SettingsLook& look) {
+    theme_look = look;
+    setProperty("themeSettings", true);
+
+    // The same widgets in a new arrangement: the old layouts go (their widgets stay children of the
+    // dialog), so Apply, Cancel and every page keep their connections.
+    delete layout();
+    auto* shell = new QHBoxLayout(this);
+    shell->setContentsMargins(0, 0, 0, 0);
+    shell->setSpacing(0);
+
+    auto* sidebar = new QWidget(this);
+    sidebar->setObjectName(QStringLiteral("settingsSidebar"));
+    sidebar->setAttribute(Qt::WA_StyledBackground);
+    if (look.sidebar_width > 0) {
+        sidebar->setFixedWidth(look.sidebar_width);
+    }
+    auto* side = new QVBoxLayout(sidebar);
+    side->setContentsMargins(14, 18, 14, 18);
+    side->setSpacing(8);
+    if (look.back) {
+        auto* back = new QToolButton(sidebar);
+        back->setObjectName(QStringLiteral("settingsBack"));
+        back->setText(look.back_label);
+        back->setIcon(look.back_icon);
+        back->setToolButtonStyle(look.back_label.isEmpty() ? Qt::ToolButtonIconOnly
+                                 : look.back_icon.isNull() ? Qt::ToolButtonTextOnly
+                                                           : Qt::ToolButtonTextBesideIcon);
+        back->setToolTip(tr("Apply the changes and close"));
+        back->setCursor(Qt::PointingHandCursor);
+        connect(back, &QAbstractButton::clicked, this, &QDialog::accept);
+        side->addWidget(back, 0, Qt::AlignLeft);
+    }
+    if (!look.title.isEmpty()) {
+        auto* title = new QLabel(look.title, sidebar);
+        title->setObjectName(QStringLiteral("settingsTitle"));
+        side->addWidget(title);
+    }
+    if (look.search) {
+        theme_search = new QLineEdit(sidebar);
+        theme_search->setObjectName(QStringLiteral("settingsSearch"));
+        theme_search->setClearButtonEnabled(true);
+        theme_search->setPlaceholderText(look.search_placeholder.isEmpty() ? tr("Search settings")
+                                                                           : look.search_placeholder);
+        if (!look.search_icon.isNull()) {
+            theme_search->addAction(look.search_icon, QLineEdit::LeadingPosition);
+        }
+        connect(theme_search, &QLineEdit::textChanged, this, &ConfigureDialog::ApplySearch);
+        side->addWidget(theme_search);
+    }
+    ui->selectorList->setFrameShape(QFrame::NoFrame);
+    ui->selectorList->setMaximumWidth(QWIDGETSIZE_MAX);
+    side->addWidget(ui->selectorList, 1);
+    ui->label->setWordWrap(true);
+    side->addWidget(ui->label);
+    shell->addWidget(sidebar);
+
+    auto* main = new QWidget(this);
+    main->setObjectName(QStringLiteral("settingsMain"));
+    main->setAttribute(Qt::WA_StyledBackground);
+    auto* column = new QVBoxLayout(main);
+    column->setContentsMargins(40, 22, 40, 20);
+    column->setSpacing(14);
+    theme_heading = new QLabel(main);
+    theme_heading->setObjectName(QStringLiteral("settingsHeading"));
+    theme_subtitle = new QLabel(main);
+    theme_subtitle->setObjectName(QStringLiteral("settingsSubtitle"));
+    theme_subtitle->setWordWrap(true);
+    auto* heading = new QVBoxLayout;
+    heading->setSpacing(4);
+    heading->addWidget(theme_heading);
+    heading->addWidget(theme_subtitle);
+    column->addLayout(heading);
+    column->addWidget(ui->tabWidget, 1);
+    column->addWidget(ui->buttonBox);
+    shell->addWidget(main, 1);
+
+    connect(ui->selectorList, &QListWidget::currentRowChanged, this,
+            &ConfigureDialog::UpdateThemeHeading);
+    ApplyCategoryLooks();
+    UpdateThemeHeading();
+
+    if (look.cover && parentWidget() != nullptr) {
+        // Over the whole main window, as a page of it: no frame, the window's own place and size.
+        setWindowFlag(Qt::FramelessWindowHint, true);
+        setGeometry(parentWidget()->window()->geometry());
+    } else if (look.sidebar_width > 0) {
+        resize(size().expandedTo(QSize(look.sidebar_width + 900, 720)));
+        Util::ClampToScreen(this, parentWidget());
+    }
+    LOG_INFO(Frontend, "Settings window: theme look (cover {}, search {})", look.cover, look.search);
+}
+
+void ConfigureDialog::ApplyCategoryLooks() {
+    if (!theme_look) {
+        return;
+    }
+    // PopulateSelectionList builds the categories in SettingsCategoryIds order.
+    for (int row = 0; row < ui->selectorList->count(); ++row) {
+        if (row >= static_cast<int>(theme_look->categories.size())) {
+            break;
+        }
+        const auto& category = theme_look->categories[static_cast<std::size_t>(row)];
+        auto* item = ui->selectorList->item(row);
+        if (!category.label.isEmpty()) {
+            item->setText(category.label);
+        }
+        item->setIcon(category.icon);
+    }
+}
+
+void ConfigureDialog::UpdateThemeHeading() {
+    if (!theme_look || theme_heading == nullptr) {
+        return;
+    }
+    const int row = ui->selectorList->currentRow();
+    const auto* item = ui->selectorList->item(row);
+    theme_heading->setText(item != nullptr ? item->text() : QString{});
+    const bool known = row >= 0 && row < static_cast<int>(theme_look->categories.size());
+    const QString subtitle =
+        known ? theme_look->categories[static_cast<std::size_t>(row)].subtitle : QString{};
+    theme_subtitle->setText(subtitle);
+    theme_subtitle->setVisible(!subtitle.isEmpty());
+}
+
+void ConfigureDialog::ApplySearch() {
+    if (theme_search == nullptr) {
+        return;
+    }
+    const QString query = theme_search->text().trimmed();
+    // Categories without a matching page hide; inside the open one, so do the pages.
+    int first_shown = -1;
+    for (int row = 0; row < ui->selectorList->count(); ++row) {
+        auto* item = ui->selectorList->item(row);
+        const auto pages = qvariant_cast<QList<QWidget*>>(item->data(Qt::UserRole));
+        const bool match = query.isEmpty() || item->text().contains(query, Qt::CaseInsensitive) ||
+                           std::ranges::any_of(pages, [&](const QWidget* page) {
+                               return PageMatches(page, query);
+                           });
+        item->setHidden(!match);
+        if (match && first_shown == -1) {
+            first_shown = row;
+        }
+    }
+    auto* current = ui->selectorList->currentItem();
+    if (first_shown != -1 && (current == nullptr || current->isHidden())) {
+        ui->selectorList->setCurrentRow(first_shown);
+    }
+    for (int i = 0; i < ui->tabWidget->count(); ++i) {
+        ui->tabWidget->setTabVisible(i, query.isEmpty() || PageMatches(ui->tabWidget->widget(i), query));
+    }
 }
 
 void ConfigureDialog::OnLanguageChanged(const QString& locale) {
@@ -229,4 +416,5 @@ void ConfigureDialog::UpdateVisibleTabs() {
         LOG_DEBUG(Frontend, "{}", tab->accessibleName().toStdString());
         ui->tabWidget->addTab(Util::ScrollPage(tab), tab->accessibleName());
     }
+    ApplySearch();
 }

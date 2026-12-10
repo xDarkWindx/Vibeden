@@ -86,7 +86,7 @@ Rgba OnColor(Rgba background, Rgba first, Rgba second) {
 bool DeclaresLook(const Style& style) {
     return !style.colors.empty() || style.radius || style.density || !style.font.empty() ||
            style.widget_style || style.font_antialias || style.background || style.frame ||
-           !style.status_chips.empty() || style.accent_gradient;
+           !style.status_chips.empty() || style.accent_gradient || !style.sheet.empty();
 }
 
 double GradientContrast(Rgba start, Rgba end, Rgba text) {

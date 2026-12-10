@@ -3,6 +3,8 @@
 
 #include "yuzu/game/game_list_projection.h"
 
+#include <algorithm>
+
 #include "yuzu/game/common.h"
 
 GameListProjection::GameListProjection(QAbstractItemModel& source, QObject* parent)
@@ -99,6 +101,54 @@ void GameListProjection::SetFilter(const QString& text) {
     }
 }
 
+void GameListProjection::SetPlatform(LibraryPlatform wanted) {
+    if (platform != wanted) {
+        platform = wanted;
+        if (!populating) {
+            Rebuild();
+        }
+    }
+}
+
+void GameListProjection::SetSort(LibrarySort wanted, std::function<u64(u64)> seconds) {
+    sort = wanted;
+    play_time = std::move(seconds);
+    if (!populating) {
+        Rebuild();
+    }
+}
+
+void GameListProjection::SortRows() {
+    if (sort == LibrarySort::Source || rows.size() < 2) {
+        return;
+    }
+    const auto title = [](const QPersistentModelIndex& entry) {
+        return entry.data(GameListItemPath::TitleRole).toString();
+    };
+    if (sort == LibrarySort::Title) {
+        std::ranges::stable_sort(rows, [&](const auto& a, const auto& b) {
+            return QString::localeAwareCompare(title(a), title(b)) < 0;
+        });
+    } else {
+        // Most played first; ties (and unplayed games) by title.
+        const auto seconds = [this](const QPersistentModelIndex& entry) -> u64 {
+            return play_time ? play_time(entry.data(GameListItemPath::ProgramIdRole).toULongLong()) : 0;
+        };
+        std::ranges::stable_sort(rows, [&](const auto& a, const auto& b) {
+            const u64 sa = seconds(a);
+            const u64 sb = seconds(b);
+            if (sa != sb) {
+                return sa > sb;
+            }
+            return QString::localeAwareCompare(title(a), title(b)) < 0;
+        });
+    }
+    row_by_source.clear();
+    for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+        row_by_source.insert(rows[i], i);
+    }
+}
+
 void GameListProjection::SetPopulating(bool active) {
     if (populating != active) {
         populating = active;
@@ -122,6 +172,7 @@ void GameListProjection::EndSourceChange() {
     if (!populating && --source_change_depth == 0) {
         total_games = 0;
         CollectGames({});
+        SortRows();
         endResetModel();
     }
 }
@@ -133,7 +184,10 @@ void GameListProjection::CollectGames(const QModelIndex& parent) {
         switch (entry.data(GameListItem::TypeRole).value<GameListItemType>()) {
         case GameListItemType::Game:
             ++total_games;
-            if (Yuzu::FilterMatches(filter, entry)) {
+            if ((platform == LibraryPlatform::All ||
+                 PlatformOfProgram(entry.data(GameListItemPath::ProgramIdRole).toULongLong()) ==
+                     platform) &&
+                Yuzu::FilterMatches(filter, entry)) {
                 row_by_source.insert(entry, static_cast<int>(rows.size()));
                 rows.append(entry);
             }
@@ -157,6 +211,7 @@ void GameListProjection::Rebuild() {
     total_games = 0;
     if (!populating) {
         CollectGames({});
+        SortRows();
     }
     endResetModel();
 }

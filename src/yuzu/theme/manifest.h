@@ -26,11 +26,16 @@ enum class Kind {
     Status,
     // UI layer only: one emulator setting the player can change (8.20 item 3), in `key`.
     Setting,
+    // Both layers: a linear gradient painted over the node's rectangle, decoration only (a scrim
+    // over art in a stack).
+    Gradient,
 };
 // When a UI node shows: with no game, with a game running, or always (6b). It narrows `visible`.
 enum class VisibleWhen { Always, Idle, Running };
 enum class View { Tree, List, Grid, Carousel };
-enum class Presentation { Buttons, Menu, IconButtons };
+// Dropdown: one button showing the checked item's text (and the button icon), its menu listing the
+// items; the sort and platform choices of a launcher header.
+enum class Presentation { Buttons, Menu, IconButtons, Dropdown };
 enum class Fit { Contain, Cover };
 enum class Align { Start, Center, End };
 enum class Emphasis { Normal, Primary };
@@ -94,6 +99,14 @@ struct RowField {
 
 inline constexpr int CardSizeFit = -1;
 
+// `collection.cardLook`: the card's fills by state, the selected card's ring and glow (the glow's
+// extent is the layer's focusGlow) and the inset of the art. Omitted colors are transparent.
+struct CardLookSpec {
+    std::optional<std::string> fill, hover_fill, selected_fill, ring, glow;
+    int ring_width{0};
+    int padding{8};
+};
+
 struct Node {
     Kind kind{};
     std::string id;
@@ -122,6 +135,7 @@ struct Node {
     // `collection` (8.8 item 4): the width of each card's art in pixels; CardSizeFit (carousel) makes
     // the card as tall as the strip; 0 takes the player's game icon size.
     int card_size{0};
+    std::optional<CardLookSpec> card_look;
     double focus_anchor{0.5};
     double neighbor_scale{1.0};
     double overlap{};
@@ -160,6 +174,34 @@ struct Node {
     std::string prefix;
     // `setting` only (8.20 item 3): the public setting ID (setting_ids.h).
     std::string key;
+    // Library `text`: the package's fixed text instead of a field (`text`), the text an empty field
+    // shows while a game is selected (`fallback`), the text after the value (`suffix`) and
+    // `format: "duration"` (playTime as "1h 5m" instead of "01:05:00").
+    std::string literal;
+    std::string fallback;
+    std::string suffix;
+    bool duration{false};
+    // `image`: drawn at this opacity, and cross-faded over `transition_ms` when the art changes.
+    double opacity{1.0};
+    // `image`: the ID of another image node; this one shows only while that one has no art for the
+    // selected entry (a fallback picture where the main art is missing).
+    std::string when_missing;
+    int transition_ms{0};
+    // `gradient`: vertical (top to bottom) or horizontal (left to right), stops (0 to 1, color) and a
+    // light noise that hides banding on wide dark ramps.
+    bool gradient_vertical{true};
+    std::vector<std::pair<double, std::string>> gradient_stops;
+    bool dither{false};
+    // `actions` with `presentation` menu or dropdown: the button's own text and package icon.
+    std::string button_label;
+    std::string button_icon;
+    // `search`: the package's placeholder text, a package icon inside the field on the left, and the
+    // search command's shortcut drawn as a key cap on the right.
+    std::string placeholder;
+    bool shortcut_hint{false};
+    // `row`, `column` and `stack`: pressing on the container's own background moves the window, a
+    // double click maximizes it (a frameless window's title bar).
+    bool drag_window{false};
 };
 
 struct Breakpoint {
@@ -224,6 +266,12 @@ struct Style {
     std::optional<std::array<std::string, 2>> accent_gradient;
     std::optional<int> focus_glow;
     std::optional<std::string> accent_from;
+    // The package's own Qt style sheet ("package:<path>.qss" stored as the relative path), applied
+    // after the generated one: application-wide from the UI layer, on the library root from the
+    // library layer. `sheet_tokens` are the colors its @name@ placeholders take (an option choice
+    // overrides them one by one, so a Light choice swaps colors without a second sheet).
+    std::string sheet;
+    std::map<std::string, std::string, std::less<>> sheet_tokens;
 };
 
 // Image node sources are a closed vocabulary: "cover", "screenshot", "logo" and "icon" name the
@@ -262,6 +310,30 @@ struct CachedLayout {
     std::vector<Warning> pending_warnings;
 };
 
+// The settings window's categories, in the dialog's order; a theme names them by these IDs.
+inline constexpr std::array<std::string_view, 6> SettingsCategoryIds{"general", "system", "cpu",
+                                                                     "graphics", "audio", "controls"};
+
+struct SettingsCategory {
+    std::string label;    // empty keeps the dialog's own name
+    std::string subtitle; // shown under the heading while the category is open
+    std::string icon;     // package-relative PNG or JPEG; empty for none
+};
+
+// UI layer only (`settings`): the settings window rearranged around the same pages, as a sidebar
+// (back button, title, search, categories) beside a heading over the category's pages.
+struct SettingsSpec {
+    bool cover{false};    // frameless, over the whole main window
+    int sidebar_width{0}; // 0 keeps the list's own width
+    std::string title;
+    std::string back_label; // with back_icon: a sidebar button that applies and closes
+    std::string back_icon;
+    bool search{false};
+    std::string search_placeholder;
+    std::string search_icon;
+    std::map<std::string, SettingsCategory, std::less<>> categories;
+};
+
 struct Layer {
     Style style;
     std::vector<PackageSource> package_sources;
@@ -274,6 +346,10 @@ struct Layer {
     // UI layer only (8.6 item 4): false hides the window's own status bar while this layer is applied.
     bool native_status_bar{true};
     bool native_menu_bar{true};
+    // UI layer only: false draws the main window without the system frame while the layer is applied
+    // (the layout then carries the window-* commands and a dragWindow container).
+    bool native_frame{true};
+    std::optional<SettingsSpec> settings;
     mutable std::map<std::string, CachedLayout, std::less<>> resolved_cache;
 };
 
@@ -308,6 +384,7 @@ struct ResolvedStyleKeys {
     std::string font_key;
     std::string background_key;
     std::string frame_key;
+    std::string sheet_key;
     std::map<std::string, std::string, std::less<>> icon_keys;
 };
 

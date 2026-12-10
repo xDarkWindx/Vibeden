@@ -12,7 +12,9 @@
 #include <QBoxLayout>
 #include <QCoreApplication>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QSizePolicy>
+#include <QWindow>
 #include <QStackedLayout>
 #include <QToolButton>
 
@@ -25,6 +27,36 @@
 
 namespace DesktopTheme {
 namespace {
+
+// `dragWindow`: a press on the container itself (or on a child that ignores it, such as a text)
+// moves the window through the platform, so snapping works; a double click maximizes or restores.
+class WindowDragFilter final : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        auto* widget = static_cast<QWidget*>(watched);
+        QWidget* window = widget->window();
+        if (window == nullptr || window->isFullScreen()) {
+            return false;
+        }
+        if (event->type() == QEvent::MouseButtonPress) {
+            const auto* mouse = static_cast<QMouseEvent*>(event);
+            if (mouse->button() == Qt::LeftButton && window->windowHandle() != nullptr) {
+                window->windowHandle()->startSystemMove();
+                return true;
+            }
+        } else if (event->type() == QEvent::MouseButtonDblClick) {
+            const auto* mouse = static_cast<QMouseEvent*>(event);
+            if (mouse->button() == Qt::LeftButton) {
+                window->isMaximized() ? window->showNormal() : window->showMaximized();
+                return true;
+            }
+        }
+        return false;
+    }
+};
 
 class Builder {
 public:
@@ -64,6 +96,10 @@ public:
                 return nullptr;
             }
             widget = out.search_slot = MakeSlot("search");
+            out.search_node = &node;
+            break;
+        case Kind::Gradient:
+            widget = new GradientLeaf(node);
             break;
         case Kind::Details:
             widget = BuildDetails(node, path);
@@ -85,6 +121,7 @@ public:
         case Kind::Image: {
             auto* image = new ImageLeaf(node, leaves);
             out.images.push_back(image);
+            fallback_targets[image] = node.when_missing;
             widget = image;
             break;
         }
@@ -235,6 +272,49 @@ private:
         return slot;
     }
 
+public:
+    // `whenMissing`: each fallback image follows the presence of the art it stands in for. Until a
+    // game is selected the main image has no art either way, so the fallback stays hidden.
+    void LinkFallbacks() {
+        for (auto* fallback : out.images) {
+            const auto& target_id = fallback_targets[fallback];
+            if (target_id.empty()) {
+                continue;
+            }
+            ImageLeaf* target = nullptr;
+            for (auto* image : out.images) {
+                if (image != fallback && image->objectName() == QString::fromStdString(target_id)) {
+                    target = image;
+                }
+            }
+            if (target == nullptr) {
+                out.notes.push_back(fallback->objectName().toStdString() + ": whenMissing names no image '" +
+                                    target_id + "'; it always shows");
+                continue;
+            }
+            fallback->SetSuppressed(true);
+            QObject::connect(target, &ImageLeaf::PresenceChanged, fallback,
+                             [fallback](bool has_art) { fallback->SetSuppressed(has_art); });
+        }
+    }
+
+private:
+    static void ApplyDrag(QWidget* widget, const Node& node) {
+        if (node.drag_window) {
+            widget->setProperty("themeDragWindow", true);
+            widget->installEventFilter(new WindowDragFilter(widget));
+        }
+    }
+
+    // The package icon of a menu or dropdown button, at the button's icon size.
+    QIcon ButtonIcon(const Node& node, const std::string& path) {
+        if (node.button_icon.empty()) {
+            return {};
+        }
+        const QImage image = LookImage(node.button_icon, leaves, path + ".buttonIcon", out.notes);
+        return image.isNull() ? QIcon() : QIcon(QPixmap::fromImage(image));
+    }
+
     static void ApplyMetrics(QLayout* layout, const Node& node) {
         layout->setContentsMargins(node.padding, node.padding, node.padding, node.padding);
         layout->setSpacing(node.gap);
@@ -286,6 +366,7 @@ private:
                                       widget);
         ApplyMetrics(layout, node);
         AddChildren(widget, layout, node, path);
+        ApplyDrag(widget, node);
         return widget;
     }
 
@@ -307,6 +388,7 @@ private:
                 break;
             }
         }
+        ApplyDrag(widget, node);
         return widget;
     }
 
@@ -387,6 +469,58 @@ private:
         auto* layout = new QBoxLayout(vertical ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight,
                                       holder);
         layout->setContentsMargins(0, 0, 0, 0);
+        if (node.presentation == Presentation::Dropdown) {
+            // One button with the checked item's text; its menu holds the items themselves.
+            auto* button = new QToolButton(holder);
+            auto* menu = new QMenu(button);
+            std::vector<std::pair<QAction*, QString>> entries;
+            for (std::size_t index = 0; index < node.items.size(); ++index) {
+                auto* action = commands.Resolve(node.items[index]);
+                if (action == nullptr || SettingsMenuTarget(node.items[index])) {
+                    delete holder;
+                    Fail(path + ".items[" + std::to_string(index) + "]",
+                         "A dropdown item must be a command");
+                }
+                NoteUnbound(node.items[index]);
+                menu->addAction(action);
+                const QString label = index < node.item_labels.size() && !node.item_labels[index].empty()
+                                          ? QString::fromStdString(node.item_labels[index])
+                                          : QString{};
+                entries.emplace_back(action, label);
+            }
+            button->setMenu(menu);
+            button->setPopupMode(QToolButton::InstantPopup);
+            button->setProperty("themeDropdown", true);
+            const QIcon icon = ButtonIcon(node, path);
+            if (!icon.isNull()) {
+                button->setIcon(icon);
+            }
+            button->setToolButtonStyle(icon.isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonTextBesideIcon);
+            const QString fixed = QString::fromStdString(node.button_label);
+            const auto refresh = [button, entries, fixed] {
+                QString text = fixed;
+                for (const auto& [action, label] : entries) {
+                    if (action->isCheckable() && action->isChecked()) {
+                        text = label.isEmpty() ? action->text().remove(QLatin1Char('&')) : label;
+                        break;
+                    }
+                }
+                if (text.isEmpty() && !entries.empty()) {
+                    text = entries.front().second.isEmpty()
+                               ? entries.front().first->text().remove(QLatin1Char('&'))
+                               : entries.front().second;
+                }
+                button->setText(text);
+            };
+            for (const auto& [action, label] : entries) {
+                QObject::connect(action, &QAction::changed, button, refresh);
+                QObject::connect(action, &QAction::toggled, button, refresh);
+            }
+            refresh();
+            button->setAccessibleName(QString::fromStdString(node.button_label));
+            layout->addWidget(button);
+            return holder;
+        }
         if (node.presentation == Presentation::Menu) {
             auto* button = new QToolButton(holder);
             auto* menu = new QMenu(button);
@@ -414,8 +548,16 @@ private:
             }
             button->setMenu(menu);
             button->setPopupMode(QToolButton::InstantPopup);
-            button->setText(QCoreApplication::translate("DesktopTheme", "Menu"));
+            button->setText(node.button_label.empty()
+                                ? QCoreApplication::translate("DesktopTheme", "Menu")
+                                : QString::fromStdString(node.button_label));
             button->setAccessibleName(QCoreApplication::translate("DesktopTheme", "Actions"));
+            if (const QIcon icon = ButtonIcon(node, path); !icon.isNull()) {
+                button->setIcon(icon);
+                button->setToolButtonStyle(node.button_label.empty() ? Qt::ToolButtonIconOnly
+                                                                     : Qt::ToolButtonTextBesideIcon);
+                button->setToolTip(button->text());
+            }
             layout->addWidget(button);
             return holder;
         }
@@ -465,6 +607,10 @@ private:
             NoteUnbound(id);
             auto* button = new QToolButton(holder);
             button->setDefaultAction(action);
+            if (action->menu() != nullptr) {
+                // A window menu (menu-*): open it on the first click.
+                button->setPopupMode(QToolButton::InstantPopup);
+            }
             if (node.look) {
                 button->setFont(LookFont(*node.look, button->font(), leaves));
                 if (node.look->frame) {
@@ -529,6 +675,7 @@ private:
     BuiltLayer& out;
     const IconMap& icons;
     const LeafContext& leaves;
+    std::map<const ImageLeaf*, std::string> fallback_targets;
     std::set<std::string> unbound;
     std::map<std::string, const Node*, std::less<>> panels_by_id;
 
@@ -564,6 +711,7 @@ std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root, std::string_v
     try {
         result.root = builder.Build(root, std::string(base_path), Kind::Column);
         builder.ApplyVisibility(result.root, root);
+        builder.LinkFallbacks();
         builder.FinishNotes();
     } catch (BuildProblem& problem) {
         return std::move(problem);

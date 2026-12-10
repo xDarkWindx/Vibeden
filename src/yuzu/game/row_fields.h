@@ -32,6 +32,23 @@ struct FieldLook {
 
 // How a themed collection paints its entries: the row fields of the collection node and the layer
 // colors, resolved once per theme swap (ThemeHost) and read by the card and row delegates.
+// `cardLook` of a collection: the card's own fills, the selected card's ring and glow, and the art's
+// inset. With it a collection without row fields still paints themed (art-only) cards.
+struct CardLook {
+    QColor fill = Qt::transparent;
+    QColor hover_fill = Qt::transparent;
+    QColor selected_fill = Qt::transparent;
+    QColor ring = Qt::transparent;
+    QColor glow = Qt::transparent;
+    int ring_width = 0;
+    int padding = 8;
+    [[nodiscard]] QString Key() const {
+        return QStringLiteral("%1.%2.%3.%4.%5.%6.%7")
+            .arg(fill.rgba()).arg(hover_fill.rgba()).arg(selected_fill.rgba()).arg(ring.rgba())
+            .arg(glow.rgba()).arg(ring_width).arg(padding);
+    }
+};
+
 struct CardStyle {
     // Row fields were declared: cards become cover cards with these fields under the art, rows show
     // them on their lines. Without them the Classic cards and rows are painted as before.
@@ -47,9 +64,11 @@ struct CardStyle {
     int radius = 10;
     QImage frame;                                  // nine-slice frame, already decoded
     std::array<int, 4> slice{};                    // top, right, bottom, left
+    std::optional<CardLook> look;                  // cardLook
+    double card_scale = 1.0; // the card-size-* commands: a factor on the art's width
 
     [[nodiscard]] bool Themed() const {
-        return !fields.empty();
+        return !fields.empty() || look.has_value();
     }
     [[nodiscard]] bool HasIconField() const {
         for (const auto& field : fields) {

@@ -47,6 +47,7 @@
 #include "yuzu/theme/catalog.h"
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/controller_router.h"
+#include "yuzu/theme/frame_edges.h"
 #include "yuzu/theme/image.h"
 #include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_bar_gate.h"
@@ -1016,6 +1017,44 @@ void MainWindow::InitializeTheme() {
         menuBar()->setVisible(visible);
     });
     theme_commands->Bind("toggle-menu-bar", toggle_menu_bar_action);
+    // The library's commands (sort, platform, card size, the game's menu) are GameList's.
+    theme_commands->Bind("game-menu", game_list->GameMenuAction());
+    theme_commands->Bind("sort-default", game_list->SortAction(LibrarySort::Source));
+    theme_commands->Bind("sort-title", game_list->SortAction(LibrarySort::Title));
+    theme_commands->Bind("sort-playtime", game_list->SortAction(LibrarySort::PlayTime));
+    theme_commands->Bind("platform-all", game_list->PlatformAction(LibraryPlatform::All));
+    theme_commands->Bind("platform-switch2", game_list->PlatformAction(LibraryPlatform::Switch2));
+    theme_commands->Bind("platform-switch1", game_list->PlatformAction(LibraryPlatform::Switch1));
+    theme_commands->Bind("card-size-small", game_list->CardSizeAction(0));
+    theme_commands->Bind("card-size-medium", game_list->CardSizeAction(1));
+    theme_commands->Bind("card-size-large", game_list->CardSizeAction(2));
+    // A frameless window's own buttons; maximize is checked while the window is maximized.
+    const auto window_action = [this](const QString& text, auto slot) {
+        auto* action = new QAction(text, this);
+        connect(action, &QAction::triggered, this, slot);
+        return action;
+    };
+    theme_commands->Bind("window-minimize", window_action(tr("Minimize"), [this] { showMinimized(); }));
+    window_maximize_action = window_action(tr("Maximize"), [this] {
+        isMaximized() ? showNormal() : showMaximized();
+    });
+    window_maximize_action->setCheckable(true);
+    theme_commands->Bind("window-maximize", window_maximize_action);
+    theme_commands->Bind("window-close", window_action(tr("Close"), [this] { close(); }));
+    // The window's own menus, for a theme that hides the menu bar and puts menu buttons in its top bar.
+    const std::pair<const char*, QMenu*> menus[] = {
+        {"menu-file", ui->menu_File},   {"menu-emulation", ui->menu_Emulation},
+        {"menu-view", ui->menu_View},   {"menu-tools", ui->menu_Tools},
+        {"menu-multiplayer", ui->menu_Multiplayer}, {"menu-help", ui->menu_Help},
+    };
+    for (const auto& [id, menu] : menus) {
+        auto* action = new QAction(menu->title().remove(QLatin1Char('&')), this);
+        action->setMenu(menu);
+        connect(action, &QAction::triggered, this, [menu] {
+            menu->popup(QCursor::pos());
+        });
+        theme_commands->Bind(id, action);
+    }
     // Browser-style bare Alt tap toggles the menu bar when a theme hides it (or after Ctrl+M).
     struct AltMenuBarFilter final : QObject {
         QPointer<QWidget> window;
@@ -1119,6 +1158,7 @@ void MainWindow::InitializeTheme() {
             status_bar_gate->SetThemeAllows(theme_host->NativeStatusBar());
             const bool show_menu = theme_host->NativeMenuBar();
             menuBar()->setVisible(show_menu);
+            ApplyThemeFrame();
             if (toggle_menu_bar_action != nullptr) {
                 toggle_menu_bar_action->setChecked(show_menu);
             }
@@ -2695,6 +2735,7 @@ void MainWindow::OnEmulationStopped() {
     }
 
     emulation_running = false;
+    ApplyThemeFrame();
     if (frontend_return_menu) {
         frontend_return_menu->close();
         frontend_return_menu.clear();
@@ -4707,6 +4748,9 @@ void MainWindow::OpenConfigure(bool appearance_tab) {
             &MainWindow::OnLanguageChanged);
     connect(&configure_dialog, &ConfigureDialog::ExternalContentDirsChanged, this,
             &MainWindow::OnGameListRefresh);
+    if (const auto& look = theme_host->Settings()) {
+        configure_dialog.ApplyThemeLook(*look);
+    }
     if (appearance_tab) {
         SelectAppearanceTab(configure_dialog);
     }
@@ -6278,7 +6322,29 @@ void MainWindow::SetGamemodeEnabled(bool state) {
     }
 }
 
+void MainWindow::ApplyThemeFrame() {
+    const bool frameless = theme_host != nullptr && !theme_host->NativeFrame();
+    if (frameless == windowFlags().testFlag(Qt::FramelessWindowHint)) {
+        return;
+    }
+    if (emulation_running) {
+        // Changing the flags recreates the native window under the render surface: done at the stop.
+        LOG_INFO(Frontend, "Theme window frame ({}) waits for the emulation to stop",
+                 frameless ? "frameless" : "system");
+        return;
+    }
+    DesktopTheme::FrameEdges::SetFrameless(this, frameless);
+    delete std::exchange(frame_edges, nullptr);
+    if (frameless) {
+        frame_edges = new DesktopTheme::FrameEdges(this);
+    }
+    LOG_INFO(Frontend, "Theme window frame: {}", frameless ? "frameless" : "system");
+}
+
 void MainWindow::changeEvent(QEvent* event) {
+    if (event->type() == QEvent::WindowStateChange && window_maximize_action != nullptr) {
+        window_maximize_action->setChecked(isMaximized());
+    }
 #ifdef __unix__
     // PaletteChange event appears to only reach so far into the GUI, explicitly asking to
     // UpdateUITheme is a decent work around. Only while the active theme shows the system colors:

@@ -76,6 +76,10 @@ private:
                      const QModelIndex& index) const;
 
     static constexpr int cardMargin = 8;
+    // The themed card's inset of the art and text: cardLook's padding, else cardMargin.
+    [[nodiscard]] int Margin() const {
+        return card_style.look ? card_style.look->padding : cardMargin;
+    }
 
     QSize m_size;
     QSize m_contentSize;

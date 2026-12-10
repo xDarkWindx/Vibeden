@@ -276,6 +276,8 @@ private:
 
     void InitializeWidgets();
     void InitializeTheme();
+    // `nativeFrame` of the live interface: frameless with resize borders, or the system frame back.
+    void ApplyThemeFrame();
     void InitializeThemeSettings();
     // Hands the image source order of UISettings to the game list's media provider (8.16).
     void ApplyImageSourceOrder();
@@ -568,6 +570,8 @@ private:
     QAction* speed_toggle_action = nullptr;
     QAction* mute_toggle_action = nullptr;
     QAction* toggle_menu_bar_action = nullptr;
+    QAction* window_maximize_action = nullptr;
+    QObject* frame_edges = nullptr; // DesktopTheme::FrameEdges while the window is frameless
     // The one setting registry of the program (8.20 item 6), handed to theme_host when it is built.
     DesktopTheme::SettingRegistry* theme_settings = nullptr;
     DesktopTheme::ThemeHost* theme_host = nullptr;

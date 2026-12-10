@@ -6,9 +6,12 @@
 
 #include <algorithm>
 #include <utility>
+#include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
+#include <QCursor>
 #include <QDir>
 #include <QFileInfo>
 #include <QHeaderView>
@@ -95,6 +98,39 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
         }
     });
     connect(add_directory_action, &QAction::triggered, this, &GameList::AddDirectory);
+
+    // The theme's library commands: the selected game's menu, the flat order, the platform filter
+    // and the card size. Each group is exclusive and checked on its current choice.
+    game_menu_action = new QAction(tr("Game actions"), this);
+    connect(game_menu_action, &QAction::triggered, this, [this] {
+        const auto selected = CurrentGameSource("game-menu");
+        if (!selected.isValid()) {
+            return;
+        }
+        // Under the button that ran it, as a drop-down; else at the pointer.
+        QPoint at = QCursor::pos();
+        if (auto* button = qobject_cast<QAbstractButton*>(QApplication::widgetAt(at))) {
+            at = button->mapToGlobal(QPoint(0, button->height() + 4));
+        }
+        ShowEntryMenu(selected, at);
+    });
+    const auto group_of = [this](auto& actions, const std::array<QString, 3>& texts, auto on_pick,
+                                 int checked) {
+        auto* group = new QActionGroup(this);
+        group->setExclusive(true);
+        for (std::size_t i = 0; i < actions.size(); ++i) {
+            actions[i] = new QAction(texts[i], group);
+            actions[i]->setCheckable(true);
+            actions[i]->setChecked(static_cast<int>(i) == checked);
+            connect(actions[i], &QAction::triggered, this, [on_pick, i] { on_pick(static_cast<int>(i)); });
+        }
+    };
+    group_of(sort_actions, {tr("Library order"), tr("Title"), tr("Play time")},
+             [this](int i) { SetLibrarySort(static_cast<LibrarySort>(i)); }, 0);
+    group_of(platform_actions, {tr("All"), tr("Switch 2"), tr("Switch 1")},
+             [this](int i) { SetLibraryPlatform(static_cast<LibraryPlatform>(i)); }, 0);
+    group_of(card_size_actions, {tr("Small"), tr("Medium"), tr("Large")},
+             [this](int i) { SetCardScale(i == 0 ? 0.75 : i == 1 ? 1.0 : 1.25); }, 1);
 
     SetupScrollAnimation();
 
@@ -265,6 +301,7 @@ void GameList::ResumeAfterGame() {
 void GameList::SetCollection(CollectionSpec spec) {
     text_list = spec.text_list;
     collection_style = std::move(spec.style);
+    collection_style.card_scale = card_scale;
     tree_rows->SetStyle(collection_style);
     list_view->Delegate()->SetStyle(collection_style);
     // Row fields or cards replace the Classic name column; without them the default delegate stays.
@@ -340,6 +377,35 @@ QWidget* GameList::SearchPart() const {
     return search_field;
 }
 
+void GameList::SetSearchLook(const QString& placeholder, const QIcon& icon, bool shortcut_hint) {
+    search_field->ApplyThemeLook(placeholder, icon, shortcut_hint);
+}
+
+void GameList::ResetSearchLook() {
+    search_field->ResetThemeLook();
+}
+
+void GameList::SetLibrarySort(LibrarySort sort) {
+    sort_actions[static_cast<std::size_t>(sort)]->setChecked(true);
+    projection->SetSort(sort, [this](u64 program_id) { return play_time_manager.GetPlayTime(program_id); });
+    LOG_INFO(Frontend, "Library order: {}", static_cast<int>(sort));
+    PublishSelection();
+}
+
+void GameList::SetLibraryPlatform(LibraryPlatform platform) {
+    platform_actions[static_cast<std::size_t>(platform)]->setChecked(true);
+    projection->SetPlatform(platform);
+    LOG_INFO(Frontend, "Library platform filter: {}", static_cast<int>(platform));
+    PublishSelection();
+}
+
+void GameList::SetCardScale(double scale) {
+    card_scale = scale;
+    collection_style.card_scale = scale;
+    grid_view->SetCardStyle(collection_style);
+    carousel_view->SetCardStyle(collection_style);
+}
+
 QWidget* GameList::SetComposition(QWidget* root) {
     QWidget* previous = std::exchange(composition_root, root);
     if (previous != nullptr) {
@@ -371,6 +437,8 @@ void GameList::SetImageSourceOrder(QtCommon::GameList::MetadataSourceOrder order
 
 DesktopTheme::EntrySnapshot GameList::CurrentEntry() const {
     DesktopTheme::EntrySnapshot entry;
+    entry.shown_games = projection != nullptr ? projection->rowCount() : 0;
+    entry.total_games = projection != nullptr ? projection->TotalGames() : 0;
     if (m_currentView == nullptr) {
         return entry;
     }
@@ -407,6 +475,7 @@ DesktopTheme::EntrySnapshot GameList::CurrentEntry() const {
         source.siblingAtColumn(GameListModel::COLUMN_SIZE).data(Qt::DisplayRole).toString();
     entry.play_time_text =
         source.siblingAtColumn(GameListModel::COLUMN_PLAY_TIME).data(Qt::DisplayRole).toString();
+    entry.play_seconds = entry.program_id != 0 ? play_time_manager.GetPlayTime(entry.program_id) : 0;
     if (m_isTreeMode) {
         // The position among the games the tree shows: folders and filtered rows do not count.
         entry.ordinal = TreeOrdinal(source);
@@ -1153,7 +1222,10 @@ void GameList::PopupContextMenu(const QPoint& menu_location) {
         return;
     }
 
-    const auto selected = ToSource(item);
+    ShowEntryMenu(ToSource(item), m_currentView->viewport()->mapToGlobal(menu_location));
+}
+
+void GameList::ShowEntryMenu(const QModelIndex& selected, const QPoint& global) {
     QMenu context_menu;
     switch (selected.data(GameListItem::TypeRole).value<GameListItemType>()) {
     case GameListItemType::Game:
@@ -1174,7 +1246,7 @@ void GameList::PopupContextMenu(const QPoint& menu_location) {
     default:
         break;
     }
-    context_menu.exec(m_currentView->viewport()->mapToGlobal(menu_location));
+    context_menu.exec(global);
 }
 
 void GameList::AddGamePopup(QMenu& context_menu, const QModelIndex& selected) {

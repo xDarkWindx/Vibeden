@@ -5,7 +5,11 @@
 #include "game/search_field.h"
 
 #include <QAction>
+#include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QStyle>
 #include <QToolButton>
 
 // TODO: Remove GameList dependence?
@@ -112,7 +116,100 @@ void GameListSearchField::RetranslateUI() {
     const QString shortcut = shortcut_action
                                  ? shortcut_action->shortcut().toString(QKeySequence::NativeText)
                                  : QString{};
+    if (themed) {
+        edit_filter->setPlaceholderText(theme_placeholder.isEmpty() ? tr("Search") : theme_placeholder);
+        if (shortcut_hint != nullptr) {
+            // "Ctrl+F" as the key cap reads "Ctrl F".
+            shortcut_hint->setText(QString(shortcut).replace(QLatin1Char('+'), QLatin1Char(' ')));
+            shortcut_hint->setVisible(theme_hint && !shortcut.isEmpty());
+            PlaceShortcutHint();
+        }
+        return;
+    }
     edit_filter->setPlaceholderText(shortcut.isEmpty()
                                         ? tr("Enter pattern to filter")
                                         : tr("Enter pattern to filter (%1)").arg(shortcut));
+}
+
+void GameListSearchField::ApplyThemeLook(const QString& placeholder, const QIcon& icon,
+                                         bool hint) {
+    ResetThemeLook();
+    themed = true;
+    theme_placeholder = placeholder;
+    theme_hint = hint;
+    setProperty("themeSearch", true);
+    edit_filter->setObjectName(QStringLiteral("themeSearchEdit"));
+    label_filter->hide();
+    label_filter_result->hide();
+    button_filter_close->hide();
+    layout_filter->setContentsMargins(0, 0, 0, 0);
+    if (!icon.isNull()) {
+        theme_icon = edit_filter->addAction(icon, QLineEdit::LeadingPosition);
+    }
+    if (hint) {
+        shortcut_hint = new QLabel(edit_filter);
+        shortcut_hint->setObjectName(QStringLiteral("themeSearchShortcut"));
+        shortcut_hint->setAttribute(Qt::WA_TransparentForMouseEvents);
+        shortcut_hint->setAlignment(Qt::AlignCenter);
+        edit_filter->installEventFilter(this);
+    }
+    edit_filter->setClearButtonEnabled(!hint);
+    // Re-polish so the theme's sheet rules for [themeSearch="true"] apply now.
+    style()->unpolish(this);
+    style()->polish(this);
+    RetranslateUI();
+}
+
+void GameListSearchField::ResetThemeLook() {
+    if (!themed) {
+        return;
+    }
+    themed = false;
+    setProperty("themeSearch", QVariant());
+    edit_filter->setObjectName(QString{});
+    if (theme_icon != nullptr) {
+        edit_filter->removeAction(theme_icon);
+        delete theme_icon;
+        theme_icon = nullptr;
+    }
+    edit_filter->removeEventFilter(this);
+    delete shortcut_hint;
+    shortcut_hint = nullptr;
+    edit_filter->setTextMargins(0, 0, 0, 0);
+    edit_filter->setClearButtonEnabled(true);
+    label_filter->show();
+    label_filter_result->show();
+    button_filter_close->show();
+    layout_filter->setContentsMargins(8, 8, 8, 8);
+    style()->unpolish(this);
+    style()->polish(this);
+    RetranslateUI();
+}
+
+void GameListSearchField::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    PlaceShortcutHint();
+}
+
+bool GameListSearchField::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == edit_filter && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        PlaceShortcutHint();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void GameListSearchField::PlaceShortcutHint() {
+    if (shortcut_hint == nullptr) {
+        return;
+    }
+    if (shortcut_hint->isHidden()) {
+        edit_filter->setTextMargins(0, 0, 0, 0);
+        return;
+    }
+    shortcut_hint->adjustSize();
+    const QSize size = shortcut_hint->sizeHint();
+    const int right = 6;
+    shortcut_hint->setGeometry(edit_filter->width() - size.width() - right,
+                               (edit_filter->height() - size.height()) / 2, size.width(), size.height());
+    edit_filter->setTextMargins(0, 0, size.width() + right, 0);
 }

@@ -32,6 +32,8 @@ struct BuiltLayer {
     QWidget* library_slot = nullptr;
     QWidget* collection_slot = nullptr;
     QWidget* search_slot = nullptr;
+    // The search node (placeholder, icon, shortcut hint), valid while the resolved layout lives.
+    const Node* search_node = nullptr;
     // UI layer (6b): the game surface and the embedded overlay, empty until the owner fills them.
     QWidget* game_slot = nullptr;
     QWidget* overlay_slot = nullptr;

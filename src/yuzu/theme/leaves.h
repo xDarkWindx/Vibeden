@@ -11,9 +11,11 @@
 
 #include <QColor>
 #include <QPixmap>
+#include <QImage>
 #include <QPointer>
 #include <QSize>
 #include <QString>
+#include <QVariantAnimation>
 #include <QWidget>
 
 #include "common/common_types.h"
@@ -108,9 +110,34 @@ private:
     QLabel* label;
     QLabel* icon_label = nullptr;
     bool stars = false;
+    bool duration = false;
     int star_count = 5;
     std::array<QString, 3> star_glyphs; // full, half (empty: whole stars only), empty
     QString prefix;
+    QString suffix;
+    QString fallback;
+    QString literal;
+};
+
+// A play time in seconds as "1h 5m" ("12m" under an hour, at least "1m"); empty for 0.
+[[nodiscard]] QString DurationText(u64 seconds);
+
+// One `gradient` node: a linear ramp over its rectangle, painted from a cached image per size and
+// scale; decoration only (no focus, no click).
+class GradientLeaf : public SizedWidget {
+    Q_OBJECT
+
+public:
+    explicit GradientLeaf(const Node& node, QWidget* parent = nullptr);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    bool vertical;
+    bool dither;
+    std::vector<std::pair<double, QColor>> stops;
+    QImage cache;
 };
 
 // The `stars` text of a rating from 0 to 1 (8.18 item 1): `count` glyphs, rounded to the nearest
@@ -142,6 +169,12 @@ public:
     [[nodiscard]] bool Collapsed() const {
         return collapsed;
     }
+    // `whenMissing`: hidden while the image it stands in for has art.
+    void SetSuppressed(bool suppress);
+
+signals:
+    // Whether the selected entry has art for this image (emitted when that changes).
+    void PresenceChanged(bool has_art);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -153,14 +186,21 @@ private:
     void Clear();
     void ApplyAccent();
     void SetCollapsed(bool collapse);
+    void DrawArt(QPainter& painter, const QPixmap& art) const;
 
     std::vector<std::string> sources;
     Fit fit;
     std::array<Align, 2> align;
     std::vector<ImageEffect> effects;
     int radius;
+    double opacity;
+    int transition_ms;
     bool node_visible;
     bool collapsed = false;
+    bool suppressed = false;
+    // The art being replaced while a transition fades the new one in (`transition`).
+    QPixmap previous;
+    QVariantAnimation* fade = nullptr;
     LeafContext context;
     EntrySnapshot entry;
     QPixmap pixmap;

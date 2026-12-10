@@ -9,6 +9,8 @@
 
 #include <QActionGroup>
 #include <QApplication>
+#include <QCoreApplication>
+#include <QLinearGradient>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -25,7 +27,9 @@
 #include <QWidgetAction>
 
 #include "common/logging.h"
+#include "yuzu/game/game_list_projection.h"
 #include "yuzu/theme/controller_router.h"
+#include "yuzu/theme/look.h"
 #include "yuzu/theme/media_provider.h"
 #include "yuzu/theme/setting_registry.h"
 
@@ -53,7 +57,24 @@ std::vector<ShownOption> ShownOptions(const SettingEntry& entry, int value) {
 }
 
 QString FieldText(const EntrySnapshot& entry, const std::string& field) {
+    if (field == "gameCount") {
+        // The library's count, with or without a selected game.
+        return entry.shown_games == 1
+                   ? QCoreApplication::translate("DesktopTheme", "1 game")
+                   : QCoreApplication::translate("DesktopTheme", "%1 games").arg(entry.shown_games);
+    }
     if (!entry.valid) {
+        return {};
+    }
+    if (field == "platform") {
+        switch (PlatformOfProgram(entry.program_id)) {
+        case LibraryPlatform::Switch2:
+            return QCoreApplication::translate("DesktopTheme", "Switch 2");
+        case LibraryPlatform::Switch1:
+            return QCoreApplication::translate("DesktopTheme", "Switch 1");
+        case LibraryPlatform::All:
+            break;
+        }
         return {};
     }
     if (field == "title") {
@@ -238,8 +259,24 @@ QString StarText(double value, int count, const std::array<QString, 3>& glyphs) 
     return text;
 }
 
+QString DurationText(u64 seconds) {
+    if (seconds == 0) {
+        return {};
+    }
+    if (seconds >= 3600) {
+        return QCoreApplication::translate("DesktopTheme", "%1h %2m")
+            .arg(seconds / 3600)
+            .arg(seconds / 60 % 60);
+    }
+    return QCoreApplication::translate("DesktopTheme", "%1m").arg(std::max<u64>(1, seconds / 60));
+}
+
 void TextLeaf::ApplyFormat(const Node& node) {
     stars = node.stars;
+    duration = node.duration;
+    suffix = QString::fromStdString(node.suffix);
+    fallback = QString::fromStdString(node.fallback);
+    literal = QString::fromStdString(node.literal);
     star_count = node.star_count;
     for (std::size_t i = 0; i < star_glyphs.size(); ++i) {
         star_glyphs[i] = QString::fromStdString(node.star_glyphs[i]);
@@ -271,16 +308,23 @@ void TextLeaf::SetIcon(const QImage& image) {
 
 void TextLeaf::Update(const EntrySnapshot& entry) {
     QString text;
-    if (stars) {
+    if (!literal.isEmpty()) {
+        text = literal;
+    } else if (stars) {
         // The number, never the "x/5" text: nothing is reparsed (8.18-B1).
         if (entry.valid && entry.rating_value) {
             text = StarText(*entry.rating_value, star_count, star_glyphs);
         }
+    } else if (duration) {
+        text = entry.valid ? DurationText(entry.play_seconds) : QString{};
     } else {
         text = FieldText(entry, field);
     }
-    if (!text.isEmpty() && !prefix.isEmpty()) {
-        text.prepend(prefix);
+    if (!text.isEmpty()) {
+        text = prefix + text + suffix;
+    } else if (entry.valid && !fallback.isEmpty()) {
+        // A selected game without the field ("Not played yet"): the fallback, without prefix or suffix.
+        text = fallback;
     }
     label->setText(text);
     // An empty field collapses with its spacing (a missing synopsis, an entry without an ID).
@@ -289,15 +333,34 @@ void TextLeaf::Update(const EntrySnapshot& entry) {
 
 ImageLeaf::ImageLeaf(const Node& node, const LeafContext& context_, QWidget* parent)
     : SizedWidget(parent), sources(node.sources), fit(node.fit), align(node.align),
-      effects(node.effects), radius(node.radius), node_visible(node.visible), context(context_) {
+      effects(node.effects), radius(node.radius), opacity(node.opacity),
+      transition_ms(node.transition_ms), node_visible(node.visible), context(context_) {
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setFocusPolicy(Qt::NoFocus);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    if (transition_ms > 0) {
+        fade = new QVariantAnimation(this);
+        fade->setStartValue(0.0);
+        fade->setEndValue(1.0);
+        fade->setDuration(transition_ms);
+        connect(fade, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
+        connect(fade, &QVariantAnimation::finished, this, [this] {
+            previous = QPixmap();
+            update();
+        });
+    }
 }
 
 void ImageLeaf::Clear() {
     if (context.media != nullptr) {
         context.media->CancelSlot(this, u"image");
+    }
+    if (fade != nullptr && !pixmap.isNull()) {
+        // Kept until the next entry's art has faded in over it.
+        previous = pixmap;
+        fade->stop();
+    } else if (fade == nullptr) {
+        previous = QPixmap();
     }
     pixmap = QPixmap();
     accent.reset();
@@ -369,7 +432,12 @@ void ImageLeaf::Request() {
     request.text_color = context.text;
     request.fallback_accent = context.accent;
     request.callback = [this](const MediaResult& result) {
+        const bool replaced = result.pixmap.cacheKey() != pixmap.cacheKey();
         pixmap = result.pixmap;
+        if (fade != nullptr && replaced && !previous.isNull()) {
+            fade->stop();
+            fade->start();
+        }
         accent = result.accent;
         // None of the sources exists for this entry: no blank box where the art would be.
         SetCollapsed(pixmap.isNull());
@@ -385,7 +453,13 @@ void ImageLeaf::SetCollapsed(bool collapse) {
         return;
     }
     collapsed = collapse;
-    setVisible(!collapse && node_visible);
+    setVisible(!collapse && !suppressed && node_visible);
+    emit PresenceChanged(!collapse);
+}
+
+void ImageLeaf::SetSuppressed(bool suppress) {
+    suppressed = suppress;
+    setVisible(!collapsed && !suppressed && node_visible);
 }
 
 void ImageLeaf::ApplyAccent() {
@@ -412,12 +486,26 @@ void ImageLeaf::ApplyAccent() {
 }
 
 void ImageLeaf::paintEvent(QPaintEvent*) {
-    if (pixmap.isNull()) {
+    if (pixmap.isNull() && previous.isNull()) {
         return;
     }
     QPainter painter(this);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    const QSizeF logical = pixmap.deviceIndependentSize();
+    const bool fading = fade != nullptr && fade->state() == QAbstractAnimation::Running;
+    const double t = fading ? fade->currentValue().toDouble() : 1.0;
+    if (!previous.isNull() && (fading || pixmap.isNull())) {
+        painter.setOpacity(opacity * (1.0 - t));
+        DrawArt(painter, previous);
+    }
+    if (!pixmap.isNull()) {
+        painter.setOpacity(opacity * t);
+        DrawArt(painter, pixmap);
+    }
+}
+
+void ImageLeaf::DrawArt(QPainter& painter, const QPixmap& art) const {
+    painter.save();
+    const QSizeF logical = art.deviceIndependentSize();
     QSizeF target = logical;
     if (target.width() > width() || target.height() > height()) {
         target.scale(size(), Qt::KeepAspectRatio);
@@ -432,7 +520,59 @@ void ImageLeaf::paintEvent(QPaintEvent*) {
         corners.addRoundedRect(drawn, radius, radius);
         painter.setClipPath(corners);
     }
-    painter.drawPixmap(drawn, pixmap, QRectF(QPointF(0, 0), pixmap.size()));
+    painter.drawPixmap(drawn, art, QRectF(QPointF(0, 0), art.size()));
+    painter.restore();
+}
+
+GradientLeaf::GradientLeaf(const Node& node, QWidget* parent)
+    : SizedWidget(parent), vertical(node.gradient_vertical), dither(node.dither) {
+    for (const auto& [at, color] : node.gradient_stops) {
+        stops.emplace_back(at, LookColor(color).value_or(QColor(Qt::transparent)));
+    }
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setFocusPolicy(Qt::NoFocus);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+}
+
+void GradientLeaf::paintEvent(QPaintEvent*) {
+    const qreal ratio = devicePixelRatioF();
+    const QSize pixels(std::max(1, static_cast<int>(std::ceil(width() * ratio))),
+                       std::max(1, static_cast<int>(std::ceil(height() * ratio))));
+    if (cache.size() != pixels || cache.devicePixelRatio() != ratio) {
+        cache = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+        cache.fill(Qt::transparent);
+        QPainter fill(&cache);
+        QLinearGradient ramp(0, 0, vertical ? 0 : pixels.width(), vertical ? pixels.height() : 0);
+        for (const auto& [at, color] : stops) {
+            ramp.setColorAt(at, color);
+        }
+        fill.fillRect(cache.rect(), ramp);
+        fill.end();
+        if (dither) {
+            // One step of noise (+-1 of 255) per channel breaks the 8-bit bands of a wide dark ramp;
+            // a fixed seed keeps the pattern still between repaints.
+            std::uint32_t seed = 0x9e3779b9u;
+            for (int y = 0; y < cache.height(); ++y) {
+                auto* line = reinterpret_cast<QRgb*>(cache.scanLine(y));
+                for (int x = 0; x < cache.width(); ++x) {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    const int alpha = qAlpha(line[x]);
+                    if (alpha == 0) {
+                        continue;
+                    }
+                    const int step = static_cast<int>(seed % 3) - 1;
+                    const auto clamp = [alpha](int v) { return std::clamp(v, 0, alpha); };
+                    line[x] = qRgba(clamp(qRed(line[x]) + step), clamp(qGreen(line[x]) + step),
+                                    clamp(qBlue(line[x]) + step), alpha);
+                }
+            }
+        }
+        cache.setDevicePixelRatio(ratio);
+    }
+    QPainter painter(this);
+    painter.drawImage(QPointF(0, 0), cache);
 }
 
 void ImageLeaf::resizeEvent(QResizeEvent* event) {

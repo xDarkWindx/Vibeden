@@ -7,6 +7,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <vector>
 #include <QDialog>
 #include "configuration/shared_widget.h"
@@ -14,6 +15,10 @@
 #include "qt_common/util/vk.h"
 #include "yuzu/configuration/configuration_shared.h"
 #include "yuzu/theme/appearance_picker.h"
+#include "yuzu/theme/settings_look.h"
+
+class QLabel;
+class QLineEdit;
 
 namespace Core {
 class System;
@@ -60,6 +65,9 @@ public:
     ~ConfigureDialog() override;
 
     void ApplyConfiguration();
+    // The live theme's `settings` look: the same pages, rearranged as a sidebar (back, title,
+    // search, categories) beside a heading. Applied once, before the dialog shows.
+    void ApplyThemeLook(const DesktopTheme::SettingsLook& look);
 
 private slots:
     void OnLanguageChanged(const QString& locale);
@@ -77,9 +85,16 @@ private:
     void SetConfiguration();
     void UpdateVisibleTabs();
     void PopulateSelectionList();
+    void ApplyCategoryLooks();
+    void UpdateThemeHeading();
+    void ApplySearch();
 
     std::unique_ptr<Ui::ConfigureDialog> ui;
     HotkeyRegistry& registry;
+    std::optional<DesktopTheme::SettingsLook> theme_look;
+    QLabel* theme_heading = nullptr;
+    QLabel* theme_subtitle = nullptr;
+    QLineEdit* theme_search = nullptr;
 
     Core::System& system;
     std::unique_ptr<ConfigurationShared::Builder> builder;

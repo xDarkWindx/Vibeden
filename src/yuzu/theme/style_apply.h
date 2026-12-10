@@ -5,7 +5,9 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
+#include <string>
 
 #include <QFont>
 #include <QPalette>
@@ -29,7 +31,17 @@ struct StyleFiles {
     std::optional<std::filesystem::path> font;
     std::optional<std::filesystem::path> background;
     std::optional<std::filesystem::path> frame;
+    // `style.sheet`: the validated .qss file, the colors of its @name@ tokens and the package's
+    // validated files its url(...) images resolve through ("package:<path>" keys).
+    std::optional<std::filesystem::path> sheet;
+    std::map<std::string, std::string, std::less<>> sheet_tokens;
+    std::map<std::string, std::filesystem::path, std::less<>> sheet_images;
 };
+
+// The package sheet of `files` with its tokens and images resolved, or empty without one. Each url
+// becomes the validated file's absolute path; anything the validator would refuse is left out and
+// logged.
+[[nodiscard]] QString PackageSheet(const StyleFiles& files);
 
 class StyleApplier {
 public:

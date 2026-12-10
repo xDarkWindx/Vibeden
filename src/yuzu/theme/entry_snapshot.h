@@ -24,6 +24,11 @@ struct EntrySnapshot {
     QString file_type;
     QString size_text;
     QString play_time_text;
+    std::uint64_t play_seconds = 0;
+    // The library's games shown by the flat views (filter and platform applied) and in all; set with
+    // or without a selected game, so a count heading stays up on an empty filter.
+    int shown_games = 0;
+    int total_games = 0;
     int ordinal = 0; // 1-based position in the active visible order, 0 when invalid
     // The local metadata texts the text source order chose (8.16); rating as "4.5/5".
     QString developer;
@@ -44,7 +49,9 @@ struct EntrySnapshot {
                full_path == other.full_path;
     }
     bool operator==(const EntrySnapshot& other) const {
-        return SameEntry(other) && title == other.title && description == other.description &&
+        return SameEntry(other) && shown_games == other.shown_games &&
+               total_games == other.total_games && play_seconds == other.play_seconds &&
+               title == other.title && description == other.description &&
                file_type == other.file_type && size_text == other.size_text &&
                play_time_text == other.play_time_text && ordinal == other.ordinal &&
                developer == other.developer && publisher == other.publisher &&
