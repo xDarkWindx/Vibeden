@@ -8,6 +8,7 @@
 #include <array>
 #include <bitset>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -809,16 +810,54 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     if (extensions.buffer_device_address || occl_flag_device_address) {
         flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
     }
+    // Optional diagnostic cap (EDEN_SIMULATE_VRAM_MIB): limits VMA device-local heaps while leaving
+    // host heaps unlimited so allocations spill to system RAM over PCIe just like a smaller GPU.
+    std::array<VkDeviceSize, VK_MAX_MEMORY_HEAPS> heap_size_limits{};
+    const VkDeviceSize* heap_size_limit_ptr = nullptr;
+    if (simulated_vram_bytes != 0) {
+        heap_size_limits.fill(VK_WHOLE_SIZE);
+        const auto mem_props = physical.GetMemoryProperties().memoryProperties;
+        u64 remaining = simulated_vram_bytes;
+        const auto cap_local_heaps = [&](bool small_only) {
+            for (const size_t heap : valid_heap_memory) {
+                if (heap >= mem_props.memoryHeapCount) {
+                    continue;
+                }
+                const auto& info = mem_props.memoryHeaps[heap];
+                if ((info.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+                    continue;
+                }
+                const bool is_small = info.size <= 256_MiB;
+                if (is_small != small_only) {
+                    continue;
+                }
+                const VkDeviceSize limit = std::min<VkDeviceSize>(info.size, remaining);
+                heap_size_limits[heap] = limit;
+                remaining -= limit;
+            }
+        };
+        // Reserve small BAR heaps first so Stream allocations stay device-local.
+        cap_local_heaps(true);
+        cap_local_heaps(false);
+        heap_size_limit_ptr = heap_size_limits.data();
+    }
+    const bool gc_v2 = [] {
+        const char* const val = std::getenv("EDEN_GC_V2");
+        return val != nullptr && val[0] == '1';
+    }();
+    const VkDeviceSize large_heap_block_size =
+        (is_integrated || gc_v2) ? (64u * 1024u * 1024u) : (256u * 1024u * 1024u);
+    if (gc_v2 && !is_integrated) {
+        LOG_INFO(Render_Vulkan, "[TextureGC] EDEN_GC_V2=1: VMA preferredLargeHeapBlockSize=64 MiB");
+    }
     const VmaAllocatorCreateInfo allocator_info{
             .flags = flags,
             .physicalDevice = physical,
             .device = *logical,
-            .preferredLargeHeapBlockSize = is_integrated
-                                           ? (64u * 1024u * 1024u)
-                                           : (256u * 1024u * 1024u),
+            .preferredLargeHeapBlockSize = large_heap_block_size,
             .pAllocationCallbacks = nullptr,
             .pDeviceMemoryCallbacks = nullptr,
-            .pHeapSizeLimit = nullptr,
+            .pHeapSizeLimit = heap_size_limit_ptr,
             .pVulkanFunctions = &functions,
             .instance = instance,
             .vulkanApiVersion = ApiVersion(),
@@ -1777,13 +1816,44 @@ u64 Device::GetDeviceMemoryUsage(u64* heap_budget) const {
     }
     // docs/speed-round.md V4.3 item 6 (statistics only): the budget of the same heaps from the same query, so a caller
     // can say how close the usage is to what the system grants the process.
+    if (simulated_vram_bytes != 0) {
+        budget_sum = std::min<u64>(budget_sum, simulated_vram_bytes);
+    }
     if (heap_budget != nullptr) {
         *heap_budget = budget_sum;
     }
     return result;
 }
 
+namespace {
+u64 ReadSimulatedVramBytes() {
+    const char* const raw = std::getenv("EDEN_SIMULATE_VRAM_MIB");
+    if (raw == nullptr || raw[0] == '\0') {
+        return 0;
+    }
+    char* end = nullptr;
+    const long long mib = std::strtoll(raw, &end, 10);
+    if (end == raw || *end != '\0' || mib < 0) {
+        LOG_WARNING(Render_Vulkan,
+                    "[SimulateVram] ignoring invalid EDEN_SIMULATE_VRAM_MIB='{}' (expected MiB >= 256 or 0)",
+                    raw);
+        return 0;
+    }
+    if (mib == 0) {
+        return 0;
+    }
+    if (mib < 256 || mib > (1LL << 20)) {
+        LOG_WARNING(Render_Vulkan,
+                    "[SimulateVram] ignoring EDEN_SIMULATE_VRAM_MIB={} MiB (expected 256..1048576 MiB)",
+                    mib);
+        return 0;
+    }
+    return static_cast<u64>(mib) * 1_MiB;
+}
+} // namespace
+
 void Device::CollectPhysicalMemoryInfo() {
+    simulated_vram_bytes = ReadSimulatedVramBytes();
     // Calculate limits using memory budget
     VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{};
     budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
@@ -1811,6 +1881,9 @@ void Device::CollectPhysicalMemoryInfo() {
         }
         device_access_memory += mem_properties.memoryHeaps[element].size;
     }
+    if (simulated_vram_bytes != 0) {
+        device_access_memory = std::min<u64>(device_access_memory, simulated_vram_bytes);
+    }
     if (is_integrated) {
         const s64 available_memory = static_cast<s64>(device_access_memory - device_initial_usage);
         const u64 memory_size = Settings::values.vram_usage_mode.GetValue() == Settings::VramUsageMode::Aggressive ? 6_GiB : 4_GiB;
@@ -1824,6 +1897,12 @@ void Device::CollectPhysicalMemoryInfo() {
             const size_t scaler_memory = 1_GiB * Settings::values.resolution_info.ScaleUp(1);
             device_access_memory = std::min<u64>(device_access_memory, normal_memory + scaler_memory);
         }
+    }
+    if (simulated_vram_bytes != 0) {
+        LOG_INFO(Render_Vulkan,
+                 "[SimulateVram] EDEN_SIMULATE_VRAM_MIB={} MiB active (VMA device-local cap + budget clamp; "
+                 "effective device_access_memory={} MiB)",
+                 simulated_vram_bytes >> 20, device_access_memory >> 20);
     }
 }
 
