@@ -1687,9 +1687,10 @@ void EmitFPVectorRoundInt(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
 
     if constexpr (fsize != 16) {
         if (code.HasHostFeature(HostFeature::SSE41) && rounding != FP::RoundingMode::ToNearest_TieAwayFromZero && !exact) {
-            const auto round_imm = ConvertRoundingModeToX64Immediate(rounding);
+            // Bit 3 (_MM_FROUND_NO_EXC) suppresses MXCSR.PE (FPSR.IXC); non-exact FRINT* must not raise Inexact.
+            const u8 round_imm = static_cast<u8>(*ConvertRoundingModeToX64Immediate(rounding) | 0b1000);
             EmitTwoOpVectorOperation<fsize, DefaultIndexer, 3>(code, ctx, inst, [&](const Xbyak::Xmm& result, const Xbyak::Xmm& xmm_a) {
-                FCODE(roundp)(result, xmm_a, *round_imm);
+                FCODE(roundp)(result, xmm_a, round_imm);
             });
             return;
         }
@@ -1925,12 +1926,22 @@ static void EmitRSqrtEstimate(BlockOfCode& code, EmitContext& ctx, IR::Inst* ins
             code.vptest(result, result);
             code.jnz(*bad_values, code.T_NEAR);
 
+            // sqrtp/divp set MXCSR.PE (FPSR.IXC), which FRSQRTE must never raise.
+            // Only reload MXCSR when PE (bit 5, 0x20) was clear before the op.
+            Xbyak::Label pe_already_set;
+            code.lea(rsp, code.ptr[rsp - 8]);
+            code.stmxcsr(code.dword[rsp]);
             FCODE(sqrtp)(value, value);
             code.vmovaps(result, GetVectorOf<fsize, FP::FPValue<FPT, false, 0, 1>()>(code));
             FCODE(divp)(result, value);
 
             ICODE(padd)(result, GetVectorOf<fsize, (fsize == 32 ? 0x00004000 : 0x0000'0800'0000'0000)>(code));
             code.pand(result, xmm0);
+            code.test(code.byte[rsp], 0x20);
+            code.jnz(pe_already_set, code.T_SHORT);
+            code.ldmxcsr(code.dword[rsp]);
+            code.L(pe_already_set);
+            code.lea(rsp, code.ptr[rsp + 8]);
 
             code.L(*end);
 
