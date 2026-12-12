@@ -271,6 +271,8 @@ VkFormatFeatureFlags GetFormatFeatures(VkFormatProperties properties, FormatType
         VK_FORMAT_R32_SFLOAT,
         VK_FORMAT_R32_SINT,
         VK_FORMAT_R32_UINT,
+        VK_FORMAT_R64_SINT,
+        VK_FORMAT_R64_UINT,
         VK_FORMAT_R4G4B4A4_UNORM_PACK16,
         VK_FORMAT_A4B4G4R4_UNORM_PACK16_EXT,
         VK_FORMAT_R4G4_UNORM_PACK8,
