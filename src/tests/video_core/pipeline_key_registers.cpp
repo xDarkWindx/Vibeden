@@ -42,6 +42,13 @@ TEST_CASE("pipeline key registers: the registers FixedPipelineState::Refresh rea
         MAXWELL3D_REG_INDEX(depth_mode),
         MAXWELL3D_REG_INDEX(polygon_mode_front),
         MAXWELL3D_REG_INDEX(tessellation.params),
+        MAXWELL3D_REG_INDEX(tessellation.lod),
+        MAXWELL3D_REG_INDEX(pipelines) +
+            static_cast<std::size_t>(Maxwell3D::Regs::ShaderType::TessellationInit) *
+                (sizeof(Maxwell3D::Regs::Pipeline) / sizeof(u32)),
+        MAXWELL3D_REG_INDEX(pipelines) +
+            static_cast<std::size_t>(Maxwell3D::Regs::ShaderType::Tessellation) *
+                (sizeof(Maxwell3D::Regs::Pipeline) / sizeof(u32)),
         MAXWELL3D_REG_INDEX(patch_vertices),
         MAXWELL3D_REG_INDEX(anti_alias_samples_mode),
         MAXWELL3D_REG_INDEX(blend.enable),

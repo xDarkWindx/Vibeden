@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <array>
+
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/program.h"
@@ -38,5 +40,10 @@ void SetMeshInfo(IR::Program& program, Environment& env);
                                                       const HostTranslateInfo& host_info,
                                                       IR::Program& source_program,
                                                       Shader::OutputTopology output_topology);
+
+[[nodiscard]] IR::Program GenerateTessellationPassthrough(
+    ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Block>& block_pool,
+    const IR::Program& vertex, u32 patch_size, const std::array<u32, 6>& levels,
+    bool copy_clip_distances);
 
 } // namespace Shader::Maxwell

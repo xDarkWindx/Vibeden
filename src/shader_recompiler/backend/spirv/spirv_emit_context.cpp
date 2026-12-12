@@ -1009,7 +1009,7 @@ void EmitContext::DefineAttributeMemAccess(const Info& info) {
             literals.push_back(base_attribute_value + static_cast<u32>(index));
             labels.push_back(OpLabel());
         }
-        if (info.stores.ClipDistances()) {
+        if (info.stores.ClipDistances() && !runtime_info.clip_distance_varying_output) {
             if (profile.max_user_clip_distances >= 4) {
                 literals.push_back(static_cast<u32>(IR::Attribute::ClipDistance0) >> 2);
                 labels.push_back(OpLabel());
@@ -1045,7 +1045,7 @@ void EmitContext::DefineAttributeMemAccess(const Info& info) {
             OpReturn();
             ++label_index;
         }
-        if (info.stores.ClipDistances()) {
+        if (info.stores.ClipDistances() && !runtime_info.clip_distance_varying_output) {
             if (profile.max_user_clip_distances >= 4) {
                 AddLabel(labels[label_index]);
                 const Id pointer{OpAccessChain(output_f32, clip_distances, masked_index)};
@@ -2090,6 +2090,13 @@ void EmitContext::DefineInputs(const IR::Program& program) {
             }
         }
     }
+    if (runtime_info.clip_distance_varying_input) {
+        for (size_t i = 0; i < input_clip_distance_varyings.size(); ++i) {
+            const Id varying = DefineInput(*this, F32[4], true);
+            Decorate(varying, spv::Decoration::Location, runtime_info.clip_distance_locations[i]);
+            input_clip_distance_varyings[i] = varying;
+        }
+    }
     if (loads[IR::Attribute::InstanceId]) {
         if (profile.support_vertex_instance_id) {
             instance_id = DefineInput(*this, U32[1], true, spv::BuiltIn::InstanceId);
@@ -2182,6 +2189,16 @@ void EmitContext::DefineInputs(const IR::Program& program) {
         }
     }
     if (stage == Stage::TessellationEval) {
+        if (info.loads_tess_level_outer) {
+            const Id type{TypeArray(F32[1], Const(4U))};
+            input_tess_level_outer = DefineInput(*this, type, false, spv::BuiltIn::TessLevelOuter);
+            Decorate(input_tess_level_outer, spv::Decoration::Patch);
+        }
+        if (info.loads_tess_level_inner) {
+            const Id type{TypeArray(F32[1], Const(2U))};
+            input_tess_level_inner = DefineInput(*this, type, false, spv::BuiltIn::TessLevelInner);
+            Decorate(input_tess_level_inner, spv::Decoration::Patch);
+        }
         for (size_t index = 0; index < info.uses_patches.size(); ++index) {
             if (!info.uses_patches[index]) {
                 continue;
@@ -2214,13 +2231,28 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
         if (stage == Stage::Fragment) {
             throw NotImplementedException("Storing ClipDistance in fragment stage");
         }
-        if (profile.max_user_clip_distances > 0) {
+        if (runtime_info.clip_distance_varying_output) {
+            const Id zero_vector = ConstantComposite(
+                F32[4], f32_zero_value, f32_zero_value, f32_zero_value, f32_zero_value);
+            for (size_t i = 0; i < output_clip_distance_varyings.size(); ++i) {
+                const std::optional<Id> initializer =
+                    stage == Stage::TessellationControl ? std::nullopt : std::optional{zero_vector};
+                const Id varying = DefineOutput(*this, F32[4], invocations, {}, initializer);
+                Decorate(varying, spv::Decoration::Location,
+                         runtime_info.clip_distance_locations[i]);
+                output_clip_distance_varyings[i] = varying;
+            }
+        } else if (profile.max_user_clip_distances > 0) {
+            AddCapability(spv::Capability::ClipDistance);
             const u32 used{(std::min)(profile.max_user_clip_distances, 8u)};
             const std::array<Id, 8> zero{f32_zero_value, f32_zero_value, f32_zero_value,
                                          f32_zero_value, f32_zero_value, f32_zero_value,
                                          f32_zero_value, f32_zero_value};
             const Id type{TypeArray(F32[1], Const(used))};
-            const Id initializer{ConstantComposite(type, std::span(zero).subspan(0, used))};
+            const std::optional<Id> initializer =
+                stage == Stage::TessellationControl
+                    ? std::nullopt
+                    : std::optional{ConstantComposite(type, std::span(zero).first(used))};
             clip_distances =
                 DefineOutput(*this, type, invocations, spv::BuiltIn::ClipDistance, initializer);
         }
@@ -2250,13 +2282,13 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
     }
     switch (stage) {
     case Stage::TessellationControl:
-        if (info.stores_tess_level_outer) {
+        if (info.stores_tess_level_outer || info.loads_tess_level_outer) {
             const Id type{TypeArray(F32[1], Const(4U))};
             output_tess_level_outer =
                 DefineOutput(*this, type, std::nullopt, spv::BuiltIn::TessLevelOuter);
             Decorate(output_tess_level_outer, spv::Decoration::Patch);
         }
-        if (info.stores_tess_level_inner) {
+        if (info.stores_tess_level_inner || info.loads_tess_level_inner) {
             const Id type{TypeArray(F32[1], Const(2U))};
             output_tess_level_inner =
                 DefineOutput(*this, type, std::nullopt, spv::BuiltIn::TessLevelInner);

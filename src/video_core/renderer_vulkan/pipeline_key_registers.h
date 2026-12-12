@@ -44,6 +44,14 @@ inline constexpr std::array kRanges{
     PIPELINE_KEY_REGISTER(depth_mode),
     PIPELINE_KEY_REGISTER(polygon_mode_front),
     PIPELINE_KEY_REGISTER(tessellation),
+    Range{MAXWELL3D_REG_INDEX(pipelines) +
+              static_cast<std::size_t>(Maxwell3D::Regs::ShaderType::TessellationInit) *
+                  (sizeof(Maxwell3D::Regs::Pipeline) / sizeof(u32)),
+          1},
+    Range{MAXWELL3D_REG_INDEX(pipelines) +
+              static_cast<std::size_t>(Maxwell3D::Regs::ShaderType::Tessellation) *
+                  (sizeof(Maxwell3D::Regs::Pipeline) / sizeof(u32)),
+          1},
     PIPELINE_KEY_REGISTER(patch_vertices),
     PIPELINE_KEY_REGISTER(anti_alias_samples_mode),
     PIPELINE_KEY_REGISTER(blend), // ComputeAttachment0DualSourceBlend and BlendingAttachment::Refresh (blend.enable too)
@@ -155,6 +163,14 @@ inline void FillDynamic(Table& table, u8 flag, const DynamicFeatures& features) 
     PKD_REG(depth_mode);
     PKD_REG(polygon_mode_front);
     PKD_REG(tessellation);
+    mark(MAXWELL3D_REG_INDEX(pipelines) +
+             static_cast<std::size_t>(Maxwell3D::Regs::ShaderType::TessellationInit) *
+                 (sizeof(Maxwell3D::Regs::Pipeline) / sizeof(u32)),
+         1);
+    mark(MAXWELL3D_REG_INDEX(pipelines) +
+             static_cast<std::size_t>(Maxwell3D::Regs::ShaderType::Tessellation) *
+                 (sizeof(Maxwell3D::Regs::Pipeline) / sizeof(u32)),
+         1);
     PKD_REG(patch_vertices);
     PKD_REG(anti_alias_samples_mode);
     PKD_REG(blend); // ComputeAttachment0DualSourceBlend (and blend.enable[])

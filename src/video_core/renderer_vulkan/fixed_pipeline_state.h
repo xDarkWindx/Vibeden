@@ -251,6 +251,7 @@ struct FixedPipelineState {
         u64 attribute_types; // Used with VK_EXT_vertex_input_dynamic_state
         u64 enabled_divisors;
     };
+    std::array<u32, 6> default_tessellation_levels;
 
     DynamicState dynamic_state;
     std::array<BlendingAttachment, Maxwell::NumRenderTargets> attachments;

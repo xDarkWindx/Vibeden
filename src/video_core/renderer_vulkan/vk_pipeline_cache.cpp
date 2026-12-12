@@ -106,6 +106,7 @@ namespace {
 using Shader::Backend::SPIRV::EmitSPIRV;
 using Shader::Maxwell::ConvertLegacyToGeneric;
 using Shader::Maxwell::GenerateGeometryPassthrough;
+using Shader::Maxwell::GenerateTessellationPassthrough;
 using Shader::Maxwell::MergeDualVertexPrograms;
 using Shader::Maxwell::TranslateProgram;
 using VideoCommon::ComputeEnvironment;
@@ -118,9 +119,10 @@ using VideoCommon::GraphicsEnvironment;
 // record means bumps RECORD_REVISION; a change of only what is computed from a record bumps TRANSLATION_REVISION, which
 // does not drop the cache (the load translates every record again). Bump this base only for a change of what a record
 // means that only the Vulkan translation sees (as the compute storage buffer limit of inventory 7.9.50, 38 -> 39, and the
-// FixedPipelineState layout with the line stipple in the hashed part and no depth bounds, 39 -> 40,
-// docs/critical-path-study.md 10.121).
-constexpr u32 CACHE_VERSION_BASE = 40;
+// Bump this base only for a change of what a record means that only the Vulkan translation sees (38 -> 39 compute
+// storage buffer limit of 7.9.50; 39 -> 40 FixedPipelineState layout of 10.121; 40 -> 41 default_tessellation_levels
+// in FixedPipelineState for synthesized passthrough TCS).
+constexpr u32 CACHE_VERSION_BASE = 41;
 constexpr u32 CACHE_VERSION = CACHE_VERSION_BASE + Shader::RECORD_REVISION;
 // R1 (docs/architecture-plan.md 12.6) and the split of the record revision (docs/speed-round.md V7.2) kept the number
 // the cache had: the caches written before them stay valid.
@@ -1910,6 +1912,95 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             layer_source_program = &programs[index];
         }
     }
+    bool synthesize_control = false;
+    {
+        const Shader::IR::Program* control{};
+        const Shader::IR::Program* evaluation{};
+        for (size_t index = 0; index < Maxwell::MaxShaderProgram; ++index) {
+            if (key.unique_hashes[index] == 0) {
+                continue;
+            }
+            if (programs[index].stage == Shader::Stage::TessellationControl) {
+                control = &programs[index];
+            } else if (programs[index].stage == Shader::Stage::TessellationEval) {
+                evaluation = &programs[index];
+            }
+        }
+        if (control != nullptr || evaluation != nullptr) {
+            const u32 max_patch_size = device.GetMaxTessellationPatchSize();
+            const char* reason = nullptr;
+            if (!device.IsTessellationSupported()) {
+                reason = "the device has no tessellation shaders";
+            } else if (evaluation == nullptr) {
+                reason = "it has no evaluation stage";
+            } else if (control == nullptr) {
+                synthesize_control = true;
+                if (key.state.patch_control_points_minus_one.Value() + 1 > max_patch_size) {
+                    reason = "the input patch size is out of range";
+                }
+            } else if (control->invocations == 0 || control->invocations > max_patch_size) {
+                reason = "the control shader's output vertex count is out of range";
+            }
+            if (reason != nullptr) {
+                LOG_WARNING(Render_Vulkan,
+                            "Skipping tessellation pipeline: {} (tcs={} tes={}, tcs output "
+                            "vertices {}, patch control points {}, device max patch size {})",
+                            reason, control != nullptr, evaluation != nullptr,
+                            control != nullptr ? control->invocations : 0,
+                            key.state.patch_control_points_minus_one.Value() + 1, max_patch_size);
+                NoteRefusal(key, reason);
+                return nullptr;
+            }
+        }
+    }
+    constexpr auto vertex_index = static_cast<size_t>(Maxwell::ShaderType::VertexB);
+    constexpr auto control_index = static_cast<size_t>(Maxwell::ShaderType::TessellationInit);
+    constexpr auto evaluation_index = static_cast<size_t>(Maxwell::ShaderType::Tessellation);
+    const auto& vertex_info = programs[vertex_index].info;
+    const auto& control_info = programs[control_index].info;
+    const auto& evaluation_info = programs[evaluation_index].info;
+    const bool evaluation_reads_clip =
+        key.unique_hashes[evaluation_index] &&
+        programs[evaluation_index].stage == Shader::Stage::TessellationEval &&
+        evaluation_info.loads.ClipDistances();
+    const bool control_reads_clip =
+        key.unique_hashes[control_index] &&
+        programs[control_index].stage == Shader::Stage::TessellationControl &&
+        control_info.loads.ClipDistances();
+    const bool vertex_sends_clip = vertex_info.stores.ClipDistances() &&
+                                   (synthesize_control ? evaluation_reads_clip : control_reads_clip);
+    const bool control_sends_clip =
+        evaluation_reads_clip &&
+        (synthesize_control ? vertex_sends_clip : control_info.stores.ClipDistances());
+    std::array<u32, 2> clip_locations{~0U, ~0U};
+    if (vertex_sends_clip || control_sends_clip) {
+        // Clip distances are carried as per-vertex data until the evaluation stage.
+        std::bitset<Shader::IR::NUM_GENERICS> occupied;
+        for (const auto* stage_info : {&vertex_info, &control_info, &evaluation_info}) {
+            for (u32 i = 0; i < occupied.size(); ++i) {
+                if (stage_info->loads.Generic(i) || stage_info->stores.Generic(i)) {
+                    occupied.set(i);
+                }
+            }
+            for (const auto& [attribute, generic] : stage_info->legacy_stores_mapping) {
+                occupied.set(Shader::IR::GenericAttributeIndex(generic));
+            }
+        }
+        for (auto& location : clip_locations) {
+            for (u32 i = 0; i < occupied.size(); ++i) {
+                if (!occupied.test(i)) {
+                    location = i;
+                    occupied.set(i);
+                    break;
+                }
+            }
+            if (location == ~0U) {
+                LOG_WARNING(Render_Vulkan, "No free tessellation varying for clip distances");
+                NoteRefusal(key, "no free tessellation varying for clip distances");
+                return nullptr;
+            }
+        }
+    }
     std::array<const Shader::Info*, Maxwell::MaxShaderStage> infos{};
     std::array<vk::ShaderModule, Maxwell::MaxShaderStage> modules;
 
@@ -1919,12 +2010,25 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
          ++index) {
         const bool is_emulated_stage = layer_source_program != nullptr &&
                                        index == static_cast<u32>(Maxwell::ShaderType::Geometry);
-        if (key.unique_hashes[index] == 0 && !is_emulated_stage) {
+        const bool is_synthetic_control =
+            synthesize_control &&
+            index == static_cast<size_t>(Maxwell::ShaderType::TessellationInit);
+        if (key.unique_hashes[index] == 0 && !is_emulated_stage && !is_synthetic_control) {
             continue;
         }
         UNIMPLEMENTED_IF(index == 0);
 
         Shader::IR::Program& program{programs[index]};
+        if (is_synthetic_control) {
+            if (previous_stage == nullptr) {
+                NoteRefusal(key, "missing vertex stage for passthrough tessellation control");
+                return nullptr;
+            }
+            program = GenerateTessellationPassthrough(
+                pools.inst, pools.block, *previous_stage,
+                key.state.patch_control_points_minus_one.Value() + 1,
+                key.state.default_tessellation_levels, control_sends_clip);
+        }
         const size_t stage_index{index - 1};
         infos[stage_index] = &program.info;
 
@@ -1943,6 +2047,15 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         }
         VideoCommon::ShaderBuildStats::StageTimer spirv_stage{VideoCommon::ShaderBuildStats::Stage::Spirv};
         auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
+        runtime_info.clip_distance_varying_input =
+            (index == control_index && vertex_sends_clip) ||
+            (index == evaluation_index && control_sends_clip);
+        runtime_info.clip_distance_varying_output =
+            (index == vertex_index && vertex_sends_clip) ||
+            (index == control_index && control_sends_clip);
+        if (runtime_info.clip_distance_varying_input || runtime_info.clip_distance_varying_output) {
+            runtime_info.clip_distance_locations = clip_locations;
+        }
         if (occl_flag_inject_mode != 0 && program.stage == Shader::Stage::Fragment) {
             runtime_info.force_early_z = true;
             runtime_info.occl_flag_store = (occl_flag_inject_mode == 1);

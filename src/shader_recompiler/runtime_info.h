@@ -87,6 +87,9 @@ struct RuntimeInfo {
     std::array<AttributeType, 32> generic_input_types{};
     VaryingState previous_stage_stores;
     std::map<IR::Attribute, IR::Attribute> previous_stage_legacy_stores_mapping;
+    std::array<u32, 2> clip_distance_locations{~0U, ~0U};
+    bool clip_distance_varying_input{};
+    bool clip_distance_varying_output{};
 
     bool convert_depth_mode{};
     bool force_early_z{};

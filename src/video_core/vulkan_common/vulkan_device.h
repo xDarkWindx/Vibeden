@@ -420,6 +420,16 @@ FN_MAX_LIMIT_LIST
         return features.features.geometryShader;
     }
 
+    /// Returns true if tessellation shaders are supported.
+    bool IsTessellationSupported() const {
+        return features.features.tessellationShader;
+    }
+
+    /// Returns the maximum number of control points per patch supported by the device.
+    u32 GetMaxTessellationPatchSize() const {
+        return properties.properties.limits.maxTessellationPatchSize;
+    }
+
     /// Returns true if BCn is natively supported.
     bool IsOptimalBcnSupported() const {
         return features.features.textureCompressionBC;

@@ -95,7 +95,9 @@
 //   Record 18 / Translation 24: Ampere lowering adds MATCH.ANY (0x3a1), TXD.B (0x36d), ATOMG.E.CAS (0x3a9),
 //     SHF cbuf high word (0x619), FMNMX register shadowing, and persistent-loop BRA self-loop termination;
 //     SPIR-V adds packed mesh EmitIsbeWriteMapU32 and Set 1 global bindless texture heap routing.
+//   Translation 25 (records unchanged): Maxwell CFG adds PRET/RET stack flow analysis; SPIR-V adds tessellation
+//     level patch reads, per-vertex ClipDistance tessellation varyings, and passthrough TCS synthesis when TCS is absent.
 namespace Shader {
 inline constexpr u32 RECORD_REVISION = 18;
-inline constexpr u32 TRANSLATION_REVISION = 24;
+inline constexpr u32 TRANSLATION_REVISION = 25;
 } // namespace Shader
