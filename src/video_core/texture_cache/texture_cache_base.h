@@ -487,6 +487,7 @@ private:
 
     /// Runs the Garbage Collector.
     void RunGarbageCollector();
+    void RunGarbageCollectorV2(u64 raw_used, bool idle_only);
 
     /// EXP121: async downloads for garbage-collector evictions (no runtime.Finish() under mutex).
     struct CollectDownload {

@@ -465,6 +465,186 @@ void TextureCache<P>::RunGarbageCollector() {
 }
 
 template <class P>
+void TextureCache<P>::RunGarbageCollectorV2(u64 raw_used, bool idle_only) {
+    bool high_priority_mode = false;
+    bool aggressive_mode = false;
+    u64 ticks_to_destroy = 0;
+    u64 costly_min_age = (std::numeric_limits<u64>::max)();
+    CollectorBudget::Budget budget{};
+    const bool skip_free = Core::Policy::Session().collector_reach_skip_free;
+    const auto Configure = [&](bool allow_aggressive, bool emergency) {
+        if (idle_only) {
+            high_priority_mode = false;
+            aggressive_mode = false;
+            ticks_to_destroy = 300ULL;
+            costly_min_age = (std::numeric_limits<u64>::max)();
+            budget = {.deletions = 8U, .examined = 0, .walked = 0, .refund_skips = skip_free};
+            return;
+        }
+        high_priority_mode = total_used_memory >= expected_memory;
+        aggressive_mode = allow_aggressive && total_used_memory >= critical_memory;
+        if (aggressive_mode && emergency) {
+            ticks_to_destroy = 15ULL;
+            costly_min_age = 15ULL;
+            budget = {.deletions = 40U, .examined = 0, .walked = 0, .refund_skips = skip_free};
+        } else if (aggressive_mode) {
+            ticks_to_destroy = 25ULL;
+            costly_min_age = 60ULL;
+            budget = {.deletions = 32U, .examined = 0, .walked = 0, .refund_skips = skip_free};
+        } else if (high_priority_mode) {
+            ticks_to_destroy = 60ULL;
+            costly_min_age = 300ULL;
+            budget = {.deletions = 20U, .examined = 0, .walked = 0, .refund_skips = skip_free};
+        } else {
+            ticks_to_destroy = 150ULL;
+            costly_min_age = raw_used >= critical_memory ? 600ULL : 900ULL;
+            budget = {.deletions = 10U, .examined = 0, .walked = 0, .refund_skips = skip_free};
+        }
+    };
+    const bool reach_stats = BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium);
+    CollectorBudget::PassRecord record{};
+    u32 pass_deleted = 0;
+    const auto NoteSkipped = [reach_stats, &budget, &record](size_t reason) {
+        budget.Skipped();
+        if (reach_stats) {
+            ++record.skipped[reason];
+        }
+    };
+    const auto NotePass = [&budget, &record, reach_stats](u64 start) {
+        if (reach_stats) {
+            record.examined = budget.examined;
+            record.walked = budget.walked;
+            record.cut_examined = budget.cut_examined;
+            record.cut_walked = budget.cut_walked;
+            record.ticks = BackStats::Stamp() - start;
+            BackStats::shared.collector_reach.Publish(
+                record, CollectorBudget::SlowPassTicks(BackStats::TicksPerMicrosecond()));
+        }
+    };
+    const auto Cleanup = [this, &budget, &record, reach_stats, &high_priority_mode, &aggressive_mode,
+                          &costly_min_age, &pass_deleted, &NoteSkipped](ImageId image_id) {
+        if (!budget.Examine()) {
+            return true;
+        }
+        auto& image = slot_images[image_id];
+        if (True(image.flags & ImageFlagBits::CollectPending)) {
+            return false;
+        }
+        if (True(image.flags & ImageFlagBits::IsDecoding)) {
+            NoteSkipped(2);
+            return false;
+        }
+        const u64 image_tick = lru_cache.Tick(image.lru_index);
+        const u64 image_age = frame_tick > image_tick ? frame_tick - image_tick : 0;
+        const bool must_download = IsDownloadable(image) && False(image.flags & ImageFlagBits::BadOverlap);
+        if (True(image.flags & ImageFlagBits::CostlyLoad) && image_age < costly_min_age) {
+            NoteSkipped(0);
+            return false;
+        }
+        if (!high_priority_mode && must_download) {
+            NoteSkipped(1);
+            return false;
+        }
+        static const bool async_gc = [] {
+            const char* val = std::getenv("EDEN_TC_ASYNC_GC");
+            const bool on = !(val != nullptr && val[0] == '0');
+            LOG_INFO(HW_GPU, "[TextureGC] EDEN_TC_ASYNC_GC={}", on ? 1 : 0);
+            return on;
+        }();
+        if (must_download && async_gc && frame_tick < image.collect_cooldown_frame) {
+            NoteSkipped(1);
+            return false;
+        }
+        budget.Deleted();
+        ++pass_deleted;
+        if (must_download && async_gc && QueueCollectDownload(image_id)) {
+            if (reach_stats) {
+                ++record.downloads;
+            }
+            if (aggressive_mode && total_used_memory < critical_memory) {
+                budget.deletions >>= 2;
+                aggressive_mode = false;
+                costly_min_age = 300ULL;
+            } else if (high_priority_mode && total_used_memory < expected_memory) {
+                budget.deletions >>= 1;
+                high_priority_mode = false;
+                costly_min_age = 900ULL;
+            }
+            return false;
+        }
+        if (must_download) {
+            auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
+            const auto copies = FullDownloadCopies(image.info);
+            image.DownloadMemory(map, copies);
+            const auto download_span = ReadDownload(runtime, map, [&] {
+                const u64 wait_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full) ? BackStats::Stamp() : 0;
+                runtime.Finish();
+                if (wait_start != 0) {
+                    BackStats::Add(BackStats::shared.collector_gpu_waits, 1);
+                    BackStats::Add(BackStats::shared.collector_gpu_wait_ticks, BackStats::Stamp() - wait_start);
+                }
+            });
+            const auto swizzle = [&] {
+                SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
+            };
+            if (external_guest_write) {
+                const auto uniform_write = begin_external_guest_write();
+                NoteMappedGuestWriteChecked(*gpu_memory, image.gpu_addr, image.guest_size_bytes, swizzle,
+                                            external_guest_write, external_guest_write_fallback);
+            } else {
+                swizzle();
+            }
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
+                BackStats::Add(BackStats::shared.collector_downloads, 1);
+            }
+            if (reach_stats) {
+                ++record.downloads;
+            }
+        }
+        if (True(image.flags & ImageFlagBits::Tracked)) {
+            UntrackImage(image, image_id);
+        }
+        UnregisterImage(image_id);
+        if (BackStats::Enabled()) {
+            delete_path_stats = aggressive_mode ? ResolveStats::DeleteCollectorAggressive
+                                : high_priority_mode ? ResolveStats::DeleteCollectorHigh : ResolveStats::DeleteCollector;
+        }
+        DeleteImage(image_id, image.scale_tick > frame_tick + 5);
+        if (aggressive_mode && total_used_memory < critical_memory) {
+            budget.deletions >>= 2;
+            aggressive_mode = false;
+            costly_min_age = 300ULL;
+        } else if (high_priority_mode && total_used_memory < expected_memory) {
+            budget.deletions >>= 1;
+            high_priority_mode = false;
+            costly_min_age = 900ULL;
+        }
+        return false;
+    };
+    const auto RunPass = [&] {
+        pass_deleted = 0;
+        if (frame_tick <= ticks_to_destroy) {
+            return;
+        }
+        record = {};
+        const u64 start = reach_stats ? BackStats::Stamp() : 0;
+        lru_cache.ForEachItemBelow(frame_tick - ticks_to_destroy, Cleanup);
+        NotePass(start);
+    };
+    Configure(false, false);
+    RunPass();
+    if (!idle_only && total_used_memory >= critical_memory) {
+        Configure(true, false);
+        RunPass();
+        // Only touch <60-frame active textures if no >=60-frame textures remained to evict.
+        if (total_used_memory >= critical_memory && pass_deleted == 0) {
+            Configure(true, true);
+            RunPass();
+        }
+    }
+}
+
+template <class P>
 void TextureCache<P>::SweepSupersededTargets() {
     // docs/gpu-contract-inventory.md 7.10.37. Own port of the cold sweep of xDarkWindx/xFritchx 85c513f
     // (TextureCache::SweepColdImages and ColdSuperseded, switch EXP58): a render target the game replaced by one of
@@ -691,17 +871,17 @@ void TextureCache<P>::TickFrame() {
     DrainPendingFramebufferRemovals();
     // EXP121: land completed async GC downloads before sizing/running this frame's collector pass.
     LandCollectDownloads();
-    // If we can obtain the memory info, use it instead of the estimate. Without the images deleted in the last frames:
-    // the driver counts them until the delayed destruction ring frees them, the estimate already took them out, and
-    // counting them again kept the collector deleting for memory that was on its way out (7.10.37).
-    if (runtime.CanReportMemoryUsage()) {
-        u64 used = sentenced_image_bytes.Exclude(runtime.GetDeviceMemoryUsage());
-        used -= (std::min)(used, collect_download_memory);
-        if constexpr (requires { runtime.PendingAsyncFreeBytes(); }) {
-            used -= (std::min)(used, runtime.PendingAsyncFreeBytes());
+    static const bool gc_v2 = [] {
+        const char* const val = std::getenv("EDEN_GC_V2");
+        const bool on = val != nullptr && val[0] == '1';
+        if (on) {
+            LOG_INFO(HW_GPU,
+                     "[TextureGC] EDEN_GC_V2=1 (VMA 64 MiB blocks, dedicated >=8 MiB images, VMA free-slack "
+                     "accounting, idle cold sweep, tiered CostlyLoad eviction, tight ImagePool, capped ASTC "
+                     "transcode temp, lazy present raw_images, lean SMAA)");
         }
-        total_used_memory = used;
-    }
+        return on;
+    }();
     if constexpr (HAS_DEVICE_MEMORY_INFO && requires { runtime.GetDeviceMemoryBudget(); }) {
         // Switch 2 native-tiling titles stream far larger working sets (5-9 GiB) than the legacy
         // 4-6 GiB defaults: follow the Vulkan driver's live heap budget (re-checked every 30
@@ -730,6 +910,32 @@ void TextureCache<P>::TickFrame() {
             ++budget_check_frames;
         }
     }
+    // If we can obtain the memory info, use it instead of the estimate. Without the images deleted in the last frames:
+    // the driver counts them until the delayed destruction ring frees them, the estimate already took them out, and
+    // counting them again kept the collector deleting for memory that was on its way out (7.10.37).
+    u64 raw_used = total_used_memory;
+    if (runtime.CanReportMemoryUsage()) {
+        u64 used = sentenced_image_bytes.Exclude(runtime.GetDeviceMemoryUsage());
+        used -= (std::min)(used, collect_download_memory);
+        if constexpr (requires { runtime.PendingAsyncFreeBytes(); }) {
+            used -= (std::min)(used, runtime.PendingAsyncFreeBytes());
+        }
+        raw_used = used;
+        if (gc_v2 && raw_used > minimum_memory) {
+            if constexpr (requires { runtime.GetAllocatorFreeSlackBytes(); }) {
+                const u64 vma_slack = runtime.GetAllocatorFreeSlackBytes();
+                used -= (std::min)(used, vma_slack);
+            }
+        }
+        total_used_memory = used;
+    }
+    if (gc_v2 && (total_used_memory >= expected_memory || raw_used >= critical_memory)) {
+        if constexpr (requires { runtime.FlushImagePool(); }) {
+            const u64 pool_freed = runtime.FlushImagePool();
+            total_used_memory -= (std::min)(total_used_memory, pool_freed);
+            raw_used -= (std::min)(raw_used, pool_freed);
+        }
+    }
     if (BackStats::Enabled()) {
         // Statistics (P8, metric 7): the memory the collector decides on, as it sees it this frame.
         BackStats::shared.image_memory_used.store(total_used_memory, std::memory_order_relaxed);
@@ -744,7 +950,13 @@ void TextureCache<P>::TickFrame() {
         // VM-0 (7.10.42): after the sweep, before the collector's pass, so that the sample is what the collector decides on.
         MaybeRunVideoMemoryCensus();
     }
-    if (total_used_memory > minimum_memory) {
+    if (gc_v2) {
+        if (total_used_memory > minimum_memory || raw_used >= critical_memory) {
+            RunGarbageCollectorV2(raw_used, false);
+        } else if ((frame_tick & 7ULL) == 0 && frame_tick > 300ULL) {
+            RunGarbageCollectorV2(raw_used, true);
+        }
+    } else if (total_used_memory > minimum_memory) {
         RunGarbageCollector();
     }
     sentenced_images.Tick();

@@ -351,13 +351,103 @@ constexpr std::array<VkFormat, 2> HugeAstcViewFormats{
     return enabled;
 }
 
+[[nodiscard]] bool GcV2Enabled() noexcept {
+    static const bool enabled = [] {
+        const char* const val = std::getenv("EDEN_GC_V2");
+        return val != nullptr && val[0] == '1';
+    }();
+    return enabled;
+}
+
+[[nodiscard]] u64 EstimateVkImageBytes(const VkImageCreateInfo& ci) noexcept {
+    u64 num = 4;
+    u64 den = 1;
+    switch (ci.format) {
+    case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+    case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+    case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+    case VK_FORMAT_BC4_UNORM_BLOCK:
+    case VK_FORMAT_BC4_SNORM_BLOCK:
+        num = 1;
+        den = 2;
+        break;
+    case VK_FORMAT_BC2_UNORM_BLOCK:
+    case VK_FORMAT_BC2_SRGB_BLOCK:
+    case VK_FORMAT_BC3_UNORM_BLOCK:
+    case VK_FORMAT_BC3_SRGB_BLOCK:
+    case VK_FORMAT_BC5_UNORM_BLOCK:
+    case VK_FORMAT_BC5_SNORM_BLOCK:
+    case VK_FORMAT_BC6H_UFLOAT_BLOCK:
+    case VK_FORMAT_BC6H_SFLOAT_BLOCK:
+    case VK_FORMAT_BC7_UNORM_BLOCK:
+    case VK_FORMAT_BC7_SRGB_BLOCK:
+    case VK_FORMAT_R8_UNORM:
+    case VK_FORMAT_R8_SNORM:
+    case VK_FORMAT_R8_UINT:
+    case VK_FORMAT_R8_SINT:
+    case VK_FORMAT_S8_UINT:
+        num = 1;
+        break;
+    case VK_FORMAT_R16_UNORM:
+    case VK_FORMAT_R16_SNORM:
+    case VK_FORMAT_R16_UINT:
+    case VK_FORMAT_R16_SINT:
+    case VK_FORMAT_R16_SFLOAT:
+    case VK_FORMAT_R8G8_UNORM:
+    case VK_FORMAT_R8G8_SNORM:
+    case VK_FORMAT_R8G8_UINT:
+    case VK_FORMAT_R8G8_SINT:
+    case VK_FORMAT_R5G6B5_UNORM_PACK16:
+    case VK_FORMAT_B5G6R5_UNORM_PACK16:
+    case VK_FORMAT_D16_UNORM:
+        num = 2;
+        break;
+    case VK_FORMAT_R16G16B16A16_UNORM:
+    case VK_FORMAT_R16G16B16A16_SNORM:
+    case VK_FORMAT_R16G16B16A16_UINT:
+    case VK_FORMAT_R16G16B16A16_SINT:
+    case VK_FORMAT_R16G16B16A16_SFLOAT:
+    case VK_FORMAT_R32G32_UINT:
+    case VK_FORMAT_R32G32_SINT:
+    case VK_FORMAT_R32G32_SFLOAT:
+    case VK_FORMAT_D32_SFLOAT_S8_UINT:
+        num = 8;
+        break;
+    case VK_FORMAT_R32G32B32A32_UINT:
+    case VK_FORMAT_R32G32B32A32_SINT:
+    case VK_FORMAT_R32G32B32A32_SFLOAT:
+        num = 16;
+        break;
+    default:
+        break;
+    }
+    const u64 texels = static_cast<u64>(ci.extent.width) * static_cast<u64>(ci.extent.height) *
+                       static_cast<u64>(ci.extent.depth) * static_cast<u64>(ci.arrayLayers) *
+                       static_cast<u64>(ci.samples);
+    u64 bytes = (texels * num) / den;
+    if (ci.mipLevels > 1) {
+        bytes += bytes / 3;
+    }
+    return bytes;
+}
+
 constexpr u64 MIN_POOLED_IMAGE_BYTES = 64ULL << 10;    // 64 KiB
 constexpr u64 MIN_IMAGE_POOL_CAP_BYTES = 256ULL << 20; // 256 MiB
 constexpr u64 MAX_IMAGE_POOL_CAP_BYTES = 1024ULL << 20; // 1024 MiB on 12-16 GB GPUs
+constexpr u64 GC_V2_MIN_IMAGE_POOL_CAP_BYTES = 64ULL << 20;  // 64 MiB
+constexpr u64 GC_V2_MAX_IMAGE_POOL_CAP_BYTES = 256ULL << 20; // 256 MiB
+constexpr u64 GC_V2_DEDICATED_IMAGE_THRESHOLD_BYTES = 8ULL << 20; // 8 MiB
 constexpr u32 UNPROVEN_IMAGE_POOL_TTL = 180;
 constexpr u32 PROVEN_IMAGE_POOL_TTL = 1800;
+constexpr u32 GC_V2_UNPROVEN_IMAGE_POOL_TTL = 60;
+constexpr u32 GC_V2_PROVEN_IMAGE_POOL_TTL = 300;
 
 [[nodiscard]] u64 ImagePoolCapBytes(u64 device_local_bytes) noexcept {
+    if (GcV2Enabled()) {
+        return std::clamp(device_local_bytes / 32ULL, GC_V2_MIN_IMAGE_POOL_CAP_BYTES,
+                          GC_V2_MAX_IMAGE_POOL_CAP_BYTES);
+    }
     return std::clamp(device_local_bytes / 12ULL, MIN_IMAGE_POOL_CAP_BYTES,
                       MAX_IMAGE_POOL_CAP_BYTES);
 }
@@ -2353,6 +2443,13 @@ u64 TextureCacheRuntime::GetDeviceMemoryBudget() const {
     return budget;
 }
 
+u64 TextureCacheRuntime::GetAllocatorFreeSlackBytes() const {
+    const MemoryAllocator::BlockStatistics stats = memory_allocator.GetBlockStatistics();
+    return stats.device_local_reserved > stats.device_local_allocated
+               ? stats.device_local_reserved - stats.device_local_allocated
+               : 0;
+}
+
 bool TextureCacheRuntime::CanDownloadMsaa(const VideoCommon::ImageInfo& info) const {
     const VkImageAspectFlags aspect_mask = ImageAspectMask(info.format);
     if ((aspect_mask & VK_IMAGE_ASPECT_COLOR_BIT) != 0) {
@@ -2527,10 +2624,50 @@ bool TextureCacheRuntime::ReserveAstcTranscode(const Image& image) {
     }
     // Item 7: a free temporary of the same shape first (zortos 6d4c595: creating one cost 263 us
     // there). The GPU is done with it; the decode transitions it from UNDEFINED.
+    const bool gc_v2 = GcV2Enabled();
+    static constexpr u64 GC_V2_MAX_FREE_TRANSCODE_BYTES = 128ULL << 20;
+    static constexpr u64 GC_V2_MAX_IN_FLIGHT_TRANSCODE_BYTES = 192ULL << 20;
+    const auto ReclaimRetiredTranscodes = [this]() {
+        std::erase_if(retiring_transcodes, [this](AstcTranscodeTemporary& t) {
+            if (!scheduler.IsFree(t.tick)) {
+                return false;
+            }
+            astc_temporary_in_flight_bytes -= t.bytes;
+            if (astc_temporary_free_bytes + t.bytes <= GC_V2_MAX_FREE_TRANSCODE_BYTES) {
+                astc_temporary_free_bytes += t.bytes;
+                t.unused_frames = 0;
+                free_transcodes.push_back(std::move(t));
+            }
+            return true;
+        });
+    };
+    if (gc_v2 && !retiring_transcodes.empty()) {
+        ReclaimRetiredTranscodes();
+    }
     std::optional<AstcTranscodeTemporary> temporary;
-    const auto reusable = std::ranges::find_if(free_transcodes, [&](const AstcTranscodeTemporary& t) {
-        return t.width == width && t.height == height && t.levels == levels && t.layers == layers;
-    });
+    auto find_reusable = [&]() {
+        return std::ranges::find_if(free_transcodes, [&](const AstcTranscodeTemporary& t) {
+            return t.width == width && t.height == height && t.levels == levels && t.layers == layers;
+        });
+    };
+    auto reusable = find_reusable();
+    if (gc_v2 && reusable == free_transcodes.end() &&
+        astc_temporary_in_flight_bytes >= GC_V2_MAX_IN_FLIGHT_TRANSCODE_BYTES &&
+        !retiring_transcodes.empty()) {
+        if (unflushed_astc_transcodes > 0) {
+            const VideoCommon::LotCensus::SubmitScope census_site{
+                VideoCommon::LotCensus::SubmitSite::AstcTexture};
+            scheduler.Flush();
+            unflushed_astc_transcodes = 0;
+            unflushed_astc_transcode_bytes = 0;
+        }
+        // Reclaim at least the older half of in-flight temporaries in one wait so loading-screen
+        // bursts reuse ~10 temporaries instead of allocating gigabytes in a single frame.
+        const u64 target_tick = retiring_transcodes[retiring_transcodes.size() / 2].tick;
+        scheduler.Wait(target_tick);
+        ReclaimRetiredTranscodes();
+        reusable = find_reusable();
+    }
     if (reusable != free_transcodes.end()) {
         temporary = std::move(*reusable);
         free_transcodes.erase(reusable);
@@ -2538,6 +2675,11 @@ bool TextureCacheRuntime::ReserveAstcTranscode(const Image& image) {
         astc_temporary_in_flight_bytes += temporary->bytes;
         temporary->unused_frames = 0;
     } else {
+        if (gc_v2 && astc_temporary_free_bytes >= GC_V2_MAX_FREE_TRANSCODE_BYTES &&
+            !free_transcodes.empty()) {
+            free_transcodes.clear();
+            astc_temporary_free_bytes = 0;
+        }
         temporary = CreateAstcTranscodeTemporary(width, height, levels, layers);
         if (!temporary && !free_transcodes.empty()) {
             // Item 5: the free ones go back to the driver and the creation is tried once more.
@@ -2750,15 +2892,26 @@ vk::Image TextureCacheRuntime::AcquireOrCreateImage(const VideoCommon::ImageInfo
     }
 
     vk::Image created;
-    try {
-        created = memory_allocator.CreateImage(image_ci);
-    } catch (const vk::Exception& e) {
-        if (pool_on && (e.GetResult() == VK_ERROR_OUT_OF_DEVICE_MEMORY ||
-                        e.GetResult() == VK_ERROR_OUT_OF_HOST_MEMORY)) {
+    const bool use_dedicated =
+        GcV2Enabled() && EstimateVkImageBytes(image_ci) >= GC_V2_DEDICATED_IMAGE_THRESHOLD_BYTES;
+    if (use_dedicated) {
+        created = memory_allocator.TryCreateDedicatedImage(image_ci);
+        if (!created && pool_on) {
             FlushImagePool();
+            created = memory_allocator.TryCreateDedicatedImage(image_ci);
+        }
+    }
+    if (!created) {
+        try {
             created = memory_allocator.CreateImage(image_ci);
-        } else {
-            throw;
+        } catch (const vk::Exception& e) {
+            if (pool_on && (e.GetResult() == VK_ERROR_OUT_OF_DEVICE_MEMORY ||
+                            e.GetResult() == VK_ERROR_OUT_OF_HOST_MEMORY)) {
+                FlushImagePool();
+                created = memory_allocator.CreateImage(image_ci);
+            } else {
+                throw;
+            }
         }
     }
     if (pool_on && created) {
@@ -2775,7 +2928,8 @@ void TextureCacheRuntime::ReturnPooledImage(const PooledImageKey& key, vk::Image
     if (!image) {
         return;
     }
-    if (!ImagePoolEnabled() || bytes < MIN_POOLED_IMAGE_BYTES) {
+    if (!ImagePoolEnabled() || bytes < MIN_POOLED_IMAGE_BYTES ||
+        (GcV2Enabled() && image_pool_under_pressure.load(std::memory_order_relaxed))) {
         FreeImageAsync(std::move(image), bytes);
         return;
     }
@@ -2798,10 +2952,15 @@ void TextureCacheRuntime::ReturnPooledImage(const PooledImageKey& key, vk::Image
     FreeImageAsync(std::move(image), bytes);
 }
 
-void TextureCacheRuntime::FlushImagePool() {
+u64 TextureCacheRuntime::FlushImagePool() {
     std::vector<vk::Image> to_destroy;
+    u64 freed_bytes = 0;
     {
         std::scoped_lock lk{image_pool_mutex};
+        if (free_image_pool.empty()) {
+            return 0;
+        }
+        freed_bytes = image_pool_free_bytes;
         for (auto& [key, list] : free_image_pool) {
             for (auto& entry : list) {
                 ++image_pool_evicts;
@@ -2811,6 +2970,7 @@ void TextureCacheRuntime::FlushImagePool() {
         free_image_pool.clear();
         image_pool_free_bytes = 0;
     }
+    return freed_bytes;
 }
 
 void TextureCacheRuntime::TickFrame() {
@@ -2820,6 +2980,7 @@ void TextureCacheRuntime::TickFrame() {
     // within 256 MiB (zortos 6d4c595's numbers, a starting point to measure), and are destroyed
     // otherwise. Their views go with them; the buffer and descriptors are recycled by their owners.
     static constexpr u64 MAX_FREE_TRANSCODE_BYTES = 256ULL << 20;
+    const u64 max_free_transcode_bytes = GcV2Enabled() ? (128ULL << 20) : MAX_FREE_TRANSCODE_BYTES;
     std::erase_if(free_transcodes, [this](AstcTranscodeTemporary& temporary) {
         if (++temporary.unused_frames <= MAX_UNUSED_SCRATCH_FRAMES) {
             return false;
@@ -2827,12 +2988,12 @@ void TextureCacheRuntime::TickFrame() {
         astc_temporary_free_bytes -= temporary.bytes;
         return true;
     });
-    std::erase_if(retiring_transcodes, [this](AstcTranscodeTemporary& temporary) {
+    std::erase_if(retiring_transcodes, [this, max_free_transcode_bytes](AstcTranscodeTemporary& temporary) {
         if (!scheduler.IsFree(temporary.tick)) {
             return false;
         }
         astc_temporary_in_flight_bytes -= temporary.bytes;
-        if (astc_temporary_free_bytes + temporary.bytes <= MAX_FREE_TRANSCODE_BYTES) {
+        if (astc_temporary_free_bytes + temporary.bytes <= max_free_transcode_bytes) {
             astc_temporary_free_bytes += temporary.bytes;
             temporary.unused_frames = 0;
             free_transcodes.push_back(std::move(temporary));
@@ -2888,18 +3049,21 @@ void TextureCacheRuntime::TickFrame() {
             }
             retiring_image_pool.resize(write_idx);
 
-            // Age out stale free images (proven shapes stay warm up to 1800 frames).
+            // Age out stale free images (proven shapes stay warm up to 1800 frames, or 300 in GC V2).
+            const bool gc_v2 = GcV2Enabled();
+            const u64 pressure_pct = gc_v2 ? 70ULL : 85ULL;
             const bool vram_high = CanReportMemoryUsage() &&
-                                   image_pool_free_bytes > (32ULL << 20) &&
-                                   GetDeviceMemoryUsage() * 100 > GetDeviceLocalMemory() * 85;
+                                   GetDeviceMemoryUsage() * 100 > GetDeviceLocalMemory() * pressure_pct;
+            image_pool_under_pressure.store(vram_high, std::memory_order_relaxed);
+            const bool evict_now = vram_high && (gc_v2 || image_pool_free_bytes > (32ULL << 20));
+            const u32 proven_ttl = gc_v2 ? GC_V2_PROVEN_IMAGE_POOL_TTL : PROVEN_IMAGE_POOL_TTL;
+            const u32 unproven_ttl = gc_v2 ? GC_V2_UNPROVEN_IMAGE_POOL_TTL : UNPROVEN_IMAGE_POOL_TTL;
             for (auto it = free_image_pool.begin(); it != free_image_pool.end();) {
-                const u32 ttl =
-                    proven_image_shapes.contains(it->first) ? PROVEN_IMAGE_POOL_TTL
-                                                            : UNPROVEN_IMAGE_POOL_TTL;
+                const u32 ttl = proven_image_shapes.contains(it->first) ? proven_ttl : unproven_ttl;
                 auto& list = it->second;
                 size_t keep = 0;
                 for (size_t i = 0; i < list.size(); ++i) {
-                    if (vram_high || ++list[i].unused_frames > ttl) {
+                    if (evict_now || ++list[i].unused_frames > ttl) {
                         image_pool_free_bytes -= list[i].bytes;
                         ++image_pool_evicts;
                         to_destroy.emplace_back(std::move(list[i].image), list[i].bytes);

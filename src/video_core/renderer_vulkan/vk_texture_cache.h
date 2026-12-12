@@ -165,7 +165,7 @@ public:
 
     void ReturnPooledImage(const PooledImageKey& key, vk::Image&& image, u64 bytes);
 
-    void FlushImagePool();
+    u64 FlushImagePool();
 
     void TickFrame();
 
@@ -176,6 +176,8 @@ public:
     u64 GetDeviceMemoryUsage() const;
 
     u64 GetDeviceMemoryBudget() const;
+
+    [[nodiscard]] u64 GetAllocatorFreeSlackBytes() const;
 
     bool CanReportMemoryUsage() const;
 
@@ -399,6 +401,7 @@ public:
     u64 image_pool_misses{};
     u64 image_pool_evicts{};
     u64 image_pool_frame_counter{};
+    std::atomic<bool> image_pool_under_pressure{false};
 
     void InitBindlessTextureHeap();
 
