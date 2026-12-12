@@ -92,6 +92,8 @@ struct SimpleA64Env final : public Dynarmic::A64::UserCallbacks {
     Dynarmic::A64::Jit* jit = nullptr;
     u64 fallback_reads = 0;
     u64 fallback_writes = 0;
+    u64 cntpct_value = 0;
+    std::optional<Dynarmic::A64::Exception> last_exception;
 
     SimpleA64Env() : ram(kRamSize, 0) {}
 
@@ -152,7 +154,8 @@ struct SimpleA64Env final : public Dynarmic::A64::UserCallbacks {
         }
     }
 
-    void ExceptionRaised(Dynarmic::A64::VAddr, Dynarmic::A64::Exception) override {
+    void ExceptionRaised(Dynarmic::A64::VAddr, Dynarmic::A64::Exception ex) override {
+        last_exception = ex;
         if (jit) {
             jit->HaltExecution();
         }
@@ -160,7 +163,7 @@ struct SimpleA64Env final : public Dynarmic::A64::UserCallbacks {
 
     void AddTicks(u64) override {}
     u64 GetTicksRemaining() override { return 100000; }
-    u64 GetCNTPCT() override { return 0; }
+    u64 GetCNTPCT() override { return cntpct_value; }
 };
 
 u64 ExpectedFold14(const std::array<u64, 14>& vals) {
@@ -552,6 +555,314 @@ TEST_CASE("A64 SharedCode with 64 MiB cache and FAR_CODE does not thrash-clear",
     jit.Run();
     REQUIRE(jit.GetRegister(0) == 27ULL);
     REQUIRE(env.code_reads == reads_after_first);
+}
+
+TEST_CASE("A64 SDIV W returns 0 on divide-by-zero and handles INT32_MIN / -1", "[core][dynarmic]") {
+    SimpleA64Env env;
+    // SDIV W0, W1, W2; SVC #0
+    env.code = {0x1AC20C20u, kSvc0};
+    Dynarmic::A64::UserConfig conf{};
+    conf.callbacks = &env;
+    conf.enable_cycle_counting = false;
+    Dynarmic::A64::Jit jit{conf};
+    env.jit = &jit;
+
+    auto run_sdiv = [&](u32 lhs, u32 rhs) -> u32 {
+        jit.SetPC(kCodeBase);
+        jit.SetRegister(1, lhs);
+        jit.SetRegister(2, rhs);
+        jit.SetRegister(0, 0xDEADBEEFu);
+        jit.Run();
+        return static_cast<u32>(jit.GetRegister(0));
+    };
+
+    REQUIRE(run_sdiv(0x12345678u, 0u) == 0u);
+    REQUIRE(run_sdiv(0x80000000u, 0u) == 0u);
+    REQUIRE(run_sdiv(0x80000000u, 0xFFFFFFFFu) == 0x80000000u);
+    REQUIRE(run_sdiv(0xFFFFFFF9u, 2u) == 0xFFFFFFFDu); // -7 / 2 == -3
+}
+
+TEST_CASE("A64 SM4EKEY and SM4E match SM4 worked example without crashing", "[core][dynarmic]") {
+    SimpleA64Env env;
+    // SM4EKEY V0.4S, V1.4S, V2.4S; SVC #0
+    env.code = {0xCE62C820u, kSvc0};
+    Dynarmic::A64::UserConfig conf{};
+    conf.callbacks = &env;
+    conf.enable_cycle_counting = false;
+    Dynarmic::A64::Jit jit{conf};
+    env.jit = &jit;
+
+    auto pack4 = [](u32 w0, u32 w1, u32 w2, u32 w3) -> Dynarmic::A64::Vector {
+        return {u64(w0) | (u64(w1) << 32), u64(w2) | (u64(w3) << 32)};
+    };
+
+    // GM/T 0002-2012 SM4 worked example: K0..K3 = MK ^ FK, CK0..CK3 -> rk0..rk3.
+    const auto k_init = pack4(0xA292FFA1u, 0xDF01FEBFu, 0x99A12B0Fu, 0xC42410CCu);
+    const auto ck0 = pack4(0x00070E15u, 0x1C232A31u, 0x383F464Du, 0x545B6269u);
+    jit.SetPC(kCodeBase);
+    jit.SetVector(1, k_init);
+    jit.SetVector(2, ck0);
+    jit.Run();
+    const auto rk0 = jit.GetVector(0);
+    REQUIRE(rk0 == pack4(0xF12186F9u, 0x41662B61u, 0x5A6AB19Au, 0x7BA92077u));
+
+    // Also run SM4E V0.4S, V1.4S across all 8 rounds (32 sub-rounds) on the worked example plaintext.
+    SimpleA64Env enc_env;
+    enc_env.code = {0xCEC08420u, kSvc0}; // SM4E V0.4S, V1.4S
+    Dynarmic::A64::UserConfig enc_conf{};
+    enc_conf.callbacks = &enc_env;
+    enc_conf.enable_cycle_counting = false;
+    Dynarmic::A64::Jit enc_jit{enc_conf};
+    enc_env.jit = &enc_jit;
+
+    static constexpr std::array<std::array<u32, 4>, 8> kCK = {{
+        {0x00070E15u, 0x1C232A31u, 0x383F464Du, 0x545B6269u},
+        {0x70777E85u, 0x8C939AA1u, 0xA8AFB6BDu, 0xC4CBD2D9u},
+        {0xE0E7EEF5u, 0xFC030A11u, 0x181F262Du, 0x343B4249u},
+        {0x50575E65u, 0x6C737A81u, 0x888F969Du, 0xA4ABB2B9u},
+        {0xC0C7CED5u, 0xDCE3EAF1u, 0xF8FF060Du, 0x141B2229u},
+        {0x30373E45u, 0x4C535A61u, 0x686F767Du, 0x848B9299u},
+        {0xA0A7AEB5u, 0xBCC3CAD1u, 0xD8DFE6EDu, 0xF4FB0209u},
+        {0x10171E25u, 0x2C333A41u, 0x484F565Du, 0x646B7279u},
+    }};
+    auto key_state = k_init;
+    auto block = pack4(0x01234567u, 0x89ABCDEFu, 0xFEDCBA98u, 0x76543210u);
+    for (const auto& ck : kCK) {
+        jit.SetPC(kCodeBase);
+        jit.SetVector(1, key_state);
+        jit.SetVector(2, pack4(ck[0], ck[1], ck[2], ck[3]));
+        jit.Run();
+        key_state = jit.GetVector(0);
+
+        enc_jit.SetPC(kCodeBase);
+        enc_jit.SetVector(0, block);
+        enc_jit.SetVector(1, key_state);
+        enc_jit.Run();
+        block = enc_jit.GetVector(0);
+    }
+    // Reverse final 4 words per SM4 specification: ciphertext is 681edf34 d206965e 86b3e94f 536e4246.
+    REQUIRE(block == pack4(0x536E4246u, 0x86B3E94Fu, 0xD206965Eu, 0x681EDF34u));
+}
+
+TEST_CASE("A64 MRS supports CNTVCT_EL0, DAIF, and raises UnallocatedEncoding on unknown reg", "[core][dynarmic]") {
+    {
+        SimpleA64Env env;
+        env.cntpct_value = 0x123456789ABCDEF0ULL;
+        // MRS X0, CNTVCT_EL0; MRS X1, DAIF; SVC #0
+        env.code = {0xD53BE040u, 0xD53B4221u, kSvc0};
+        Dynarmic::A64::UserConfig conf{};
+        conf.callbacks = &env;
+        conf.enable_cycle_counting = false;
+        Dynarmic::A64::Jit jit{conf};
+        env.jit = &jit;
+
+        jit.SetPC(kCodeBase);
+        jit.SetRegister(1, 0xCAFEBABEULL);
+        jit.Run();
+        REQUIRE_FALSE(env.last_exception.has_value());
+        REQUIRE(jit.GetRegister(0) == 0x123456789ABCDEF0ULL);
+        REQUIRE(jit.GetRegister(1) == 0ULL);
+    }
+    {
+        SimpleA64Env env;
+        // MRS X2, MIDR_EL1 (unimplemented EL1 reg) -> must raise Exception::UnallocatedEncoding, not abort.
+        env.code = {0xD5380002u, kSvc0};
+        Dynarmic::A64::UserConfig conf{};
+        conf.callbacks = &env;
+        conf.enable_cycle_counting = false;
+        Dynarmic::A64::Jit jit{conf};
+        env.jit = &jit;
+
+        jit.SetPC(kCodeBase);
+        jit.Run();
+        REQUIRE(env.last_exception == Dynarmic::A64::Exception::UnallocatedEncoding);
+    }
+}
+
+TEST_CASE("A64 SQSHLU handles 8-bit, 16-bit, and 64-bit lanes accurately", "[core][dynarmic]") {
+    auto run_vec1 = [](u32 op, Dynarmic::A64::Vector src, u32& out_fpsr) -> Dynarmic::A64::Vector {
+        SimpleA64Env env;
+        env.code = {op, kSvc0};
+        Dynarmic::A64::UserConfig conf{};
+        conf.callbacks = &env;
+        conf.enable_cycle_counting = false;
+        Dynarmic::A64::Jit jit{conf};
+        env.jit = &jit;
+        jit.SetPC(kCodeBase);
+        jit.SetFpsr(0);
+        jit.SetVector(1, src);
+        jit.Run();
+        out_fpsr = jit.GetFpsr();
+        return jit.GetVector(0);
+    };
+
+    u32 fpsr = 0;
+    // SQSHLU V0.8B, V1.8B, #1 (0x2F096420): negative -> 0 (QC=1), positive 0x7F<<1 -> 0xFE (no sat).
+    const auto b_sat = run_vec1(0x2F096420u, {0xFE3F0001FF807F40ULL, 0ULL}, fpsr);
+    REQUIRE(b_sat[0] == 0x007E00020000FE80ULL);
+    REQUIRE((fpsr & (1u << 27)) != 0u);
+
+    const auto b_nosat = run_vec1(0x2F096420u, {0x7F40201008040201ULL, 0ULL}, fpsr);
+    REQUIRE(b_nosat[0] == 0xFE80402010080402ULL);
+    REQUIRE((fpsr & (1u << 27)) == 0u);
+
+    // SQSHLU V0.4H, V1.4H, #2 (0x2F126420): 0x4000<<2 -> 0xFFFF (sat), 0x3FFF<<2 -> 0xFFFC, neg -> 0.
+    const auto h_res = run_vec1(0x2F126420u, {0xFFFF80003FFF4000ULL, 0ULL}, fpsr);
+    REQUIRE(h_res[0] == 0x00000000FFFCFFFFULL);
+    REQUIRE((fpsr & (1u << 27)) != 0u);
+
+    // SQSHLU V0.2D, V1.2D, #1 (0x6F416420): high-32-bit values must not truncate to 32-bit int.
+    const auto d_res = run_vec1(0x6F416420u, {0x0000000100000000ULL, 0x4000000000000000ULL}, fpsr);
+    REQUIRE(d_res[0] == 0x0000000200000000ULL);
+    REQUIRE(d_res[1] == 0x8000000000000000ULL);
+    REQUIRE((fpsr & (1u << 27)) == 0u);
+}
+
+TEST_CASE("A64 FRINTN/FRINTI and FRSQRTE do not raise spurious FPSR.IXC", "[core][dynarmic]") {
+    auto run_fp = [](u32 op, Dynarmic::A64::Vector src, u32& out_fpsr) -> Dynarmic::A64::Vector {
+        SimpleA64Env env;
+        env.code = {op, kSvc0};
+        Dynarmic::A64::UserConfig conf{};
+        conf.callbacks = &env;
+        conf.enable_cycle_counting = false;
+        Dynarmic::A64::Jit jit{conf};
+        env.jit = &jit;
+        jit.SetPC(kCodeBase);
+        jit.SetFpcr(0);
+        jit.SetFpsr(0);
+        jit.SetVector(1, src);
+        jit.Run();
+        out_fpsr = jit.GetFpsr();
+        return jit.GetVector(0);
+    };
+
+    u32 fpsr = 0;
+    // Scalar FRINTN S0, S1 (1.5f -> 2.0f): IXC (0x10) must stay clear.
+    const auto rn_s = run_fp(0x1E244020u, {std::bit_cast<u32>(1.5f), 0ULL}, fpsr);
+    REQUIRE(static_cast<u32>(rn_s[0]) == std::bit_cast<u32>(2.0f));
+    REQUIRE((fpsr & 0x1Fu) == 0u);
+
+    // Scalar FRINTI D0, D1 (2.75 -> 3.0): IXC (0x10) must stay clear.
+    const auto ri_d = run_fp(0x1E67C020u, {std::bit_cast<u64>(2.75), 0ULL}, fpsr);
+    REQUIRE(ri_d[0] == std::bit_cast<u64>(3.0));
+    REQUIRE((fpsr & 0x1Fu) == 0u);
+
+    // Vector FRINTN V0.4S, V1.4S: IXC (0x10) must stay clear.
+    const u64 f_lo = u64(std::bit_cast<u32>(1.25f)) | (u64(std::bit_cast<u32>(2.5f)) << 32);
+    const u64 f_hi = u64(std::bit_cast<u32>(-1.75f)) | (u64(std::bit_cast<u32>(3.1f)) << 32);
+    const auto rn_v = run_fp(0x4E218820u, {f_lo, f_hi}, fpsr);
+    REQUIRE(static_cast<u32>(rn_v[0]) == std::bit_cast<u32>(1.0f));
+    REQUIRE(static_cast<u32>(rn_v[0] >> 32) == std::bit_cast<u32>(2.0f));
+    REQUIRE(static_cast<u32>(rn_v[1]) == std::bit_cast<u32>(-2.0f));
+    REQUIRE(static_cast<u32>(rn_v[1] >> 32) == std::bit_cast<u32>(3.0f));
+    REQUIRE((fpsr & 0x1Fu) == 0u);
+
+    // Scalar FRSQRTE S0, S1: normal input -> no IXC; 0.0 -> DZC (0x02) only; -1.0 -> IOC (0x01) only.
+    (void)run_fp(0x7EA1D820u, {std::bit_cast<u32>(2.0f), 0ULL}, fpsr);
+    REQUIRE((fpsr & 0x1Fu) == 0u);
+
+    const auto rsq_zero = run_fp(0x7EA1D820u, {std::bit_cast<u32>(0.0f), 0ULL}, fpsr);
+    REQUIRE(static_cast<u32>(rsq_zero[0]) == 0x7F800000u); // +inf
+    REQUIRE((fpsr & 0x1Fu) == 0x02u); // DZC only, no IXC
+
+    (void)run_fp(0x7EA1D820u, {std::bit_cast<u32>(-1.0f), 0ULL}, fpsr);
+    REQUIRE((fpsr & 0x1Fu) == 0x01u); // IOC only, no IXC
+
+    // Vector FRSQRTE V0.4S, V1.4S: normal inputs -> no IXC.
+    const u64 r_lo = u64(std::bit_cast<u32>(2.0f)) | (u64(std::bit_cast<u32>(3.0f)) << 32);
+    const u64 r_hi = u64(std::bit_cast<u32>(4.0f)) | (u64(std::bit_cast<u32>(5.0f)) << 32);
+    (void)run_fp(0x6EA1D820u, {r_lo, r_hi}, fpsr);
+    REQUIRE((fpsr & 0x1Fu) == 0u);
+}
+
+TEST_CASE("A64 SQRSHL/UQRSHL, SQDMLAL/SQDMLSL/SQDMULL, and scalar SQRSHRN/SQRSHRUN/UQRSHRN", "[core][dynarmic]") {
+    auto run_v3 = [](u32 op, Dynarmic::A64::Vector v0, Dynarmic::A64::Vector v1,
+                     Dynarmic::A64::Vector v2, u32& out_fpsr) -> std::array<Dynarmic::A64::Vector, 3> {
+        SimpleA64Env env;
+        env.code = {op, kSvc0};
+        Dynarmic::A64::UserConfig conf{};
+        conf.callbacks = &env;
+        conf.enable_cycle_counting = false;
+        Dynarmic::A64::Jit jit{conf};
+        env.jit = &jit;
+        jit.SetPC(kCodeBase);
+        jit.SetFpsr(0);
+        jit.SetVector(0, v0);
+        jit.SetVector(1, v1);
+        jit.SetVector(2, v2);
+        jit.Run();
+        REQUIRE_FALSE(env.last_exception.has_value());
+        out_fpsr = jit.GetFpsr();
+        return {jit.GetVector(0), jit.GetVector(1), jit.GetVector(2)};
+    };
+
+    u32 fpsr = 0;
+    // Scalar SQRSHL S0, S1, S2 (0x5EA25C20): saturate left + rounding right shift.
+    auto res = run_v3(0x5EA25C20u, {}, {0x40000000ULL, 0ULL}, {2ULL, 0ULL}, fpsr);
+    REQUIRE(res[0][0] == 0x7FFFFFFFULL);
+    REQUIRE((fpsr & (1u << 27)) != 0u);
+
+    res = run_v3(0x5EA25C20u, {}, {5ULL, 0ULL}, {0xFFULL, 0ULL}, fpsr); // shift = -1 -> round(5/2) = 3
+    REQUIRE(res[0][0] == 3ULL);
+    REQUIRE((fpsr & (1u << 27)) == 0u);
+
+    // Vector UQRSHL V0.4S, V1.4S, V2.4S (0x6EA25C20): lane0 sat left, lane1 rounding right (7 >> 1 -> 4).
+    res = run_v3(0x6EA25C20u, {}, {0x0000000780000000ULL, 0ULL}, {0x000000FF00000001ULL, 0ULL}, fpsr);
+    REQUIRE(static_cast<u32>(res[0][0]) == 0xFFFFFFFFu);
+    REQUIRE(static_cast<u32>(res[0][0] >> 32) == 4u);
+    REQUIRE((fpsr & (1u << 27)) != 0u);
+
+    // Vector SQDMLAL V2.4S, V0.4H, V1.4H (0x0E619002): INT16_MIN * INT16_MIN saturates 2*a*b -> INT32_MAX
+    // BEFORE saturating add with INT32_MIN, giving INT32_MAX + INT32_MIN == -1 (0xFFFFFFFF) and QC=1.
+    res = run_v3(0x0E619002u, {0x00038000ULL, 0ULL}, {0x00048000ULL, 0ULL},
+                 {0x0000000A80000000ULL, 0ULL}, fpsr);
+    REQUIRE(static_cast<u32>(res[2][0]) == 0xFFFFFFFFu);
+    REQUIRE(static_cast<u32>(res[2][0] >> 32) == 34u); // 10 + 2*3*4
+    REQUIRE((fpsr & (1u << 27)) != 0u);
+
+    // Scalar SQDMLSL S2, H0, H1 (0x5E61B002): 10 - 2*3*4 = -14 (0xFFFFFFF2).
+    res = run_v3(0x5E61B002u, {3ULL, 0ULL}, {4ULL, 0ULL}, {10ULL, 0ULL}, fpsr);
+    REQUIRE(res[2][0] == 0xFFFFFFF2ULL);
+    REQUIRE((fpsr & (1u << 27)) == 0u);
+
+    // Scalar SQDMULL S2, H0, H1 (0x5E61D002): INT16_MIN * INT16_MIN -> 0x7FFFFFFF, QC=1.
+    res = run_v3(0x5E61D002u, {0x8000ULL, 0ULL}, {0x8000ULL, 0ULL}, {}, fpsr);
+    REQUIRE(res[2][0] == 0x7FFFFFFFULL);
+    REQUIRE((fpsr & (1u << 27)) != 0u);
+
+    // Scalar indexed SQDMLAL S2, H0, V1.H[2] (0x5F613002): 100 + 2 * 5 * 7 = 170.
+    res = run_v3(0x5F613002u, {5ULL, 0ULL}, {0x0000000700000000ULL, 0ULL}, {100ULL, 0ULL}, fpsr);
+    REQUIRE(res[2][0] == 170ULL);
+    REQUIRE((fpsr & (1u << 27)) == 0u);
+
+    // Vector indexed SQDMLSL V2.4S, V0.4H, V1.H[1] (0x0F517002): lane0 50 - 2*3*6 = 14.
+    res = run_v3(0x0F517002u, {3ULL, 0ULL}, {0x00060000ULL, 0ULL}, {50ULL, 0ULL}, fpsr);
+    REQUIRE(static_cast<u32>(res[2][0]) == 14u);
+    REQUIRE((fpsr & (1u << 27)) == 0u);
+
+    // Scalar SQRSHRN H0, S1, #4 (0x5F1C9C20): (0x108 + 8) >> 4 = 0x11; overflow -> 0x7FFF (QC=1).
+    res = run_v3(0x5F1C9C20u, {}, {0x108ULL, 0ULL}, {}, fpsr);
+    REQUIRE(res[0][0] == 0x11ULL);
+    REQUIRE((fpsr & (1u << 27)) == 0u);
+    res = run_v3(0x5F1C9C20u, {}, {0x7FFFFF00ULL, 0ULL}, {}, fpsr);
+    REQUIRE(res[0][0] == 0x7FFFULL);
+    REQUIRE((fpsr & (1u << 27)) != 0u);
+
+    // Scalar SQRSHRUN H0, S1, #4 (0x7F1C8C20): (-16+8)>>4 = -1 -> 0 (QC=1), positive overflow -> 0xFFFF (QC=1).
+    res = run_v3(0x7F1C8C20u, {}, {0xFFFFFFF0ULL, 0ULL}, {}, fpsr);
+    REQUIRE(res[0][0] == 0ULL);
+    REQUIRE((fpsr & (1u << 27)) != 0u);
+    res = run_v3(0x7F1C8C20u, {}, {0x00100008ULL, 0ULL}, {}, fpsr);
+    REQUIRE(res[0][0] == 0xFFFFULL);
+    REQUIRE((fpsr & (1u << 27)) != 0u);
+
+    // Scalar UQRSHRN H0, S1, #4 (0x7F1C9C20): (0x108 + 8) >> 4 = 0x11; overflow -> 0xFFFF (QC=1).
+    res = run_v3(0x7F1C9C20u, {}, {0x108ULL, 0ULL}, {}, fpsr);
+    REQUIRE(res[0][0] == 0x11ULL);
+    REQUIRE((fpsr & (1u << 27)) == 0u);
+    res = run_v3(0x7F1C9C20u, {}, {0x00100000ULL, 0ULL}, {}, fpsr);
+    REQUIRE(res[0][0] == 0xFFFFULL);
+    REQUIRE((fpsr & (1u << 27)) != 0u);
 }
 
 #endif // ARCHITECTURE_x86_64
