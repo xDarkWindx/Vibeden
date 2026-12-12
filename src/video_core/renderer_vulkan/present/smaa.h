@@ -61,6 +61,7 @@ private:
     MemoryAllocator& m_allocator;
     const VkExtent2D m_extent;
     const u32 m_image_count;
+    bool m_lean{};
 
     vk::DescriptorPool m_descriptor_pool{};
     std::array<vk::DescriptorSetLayout, MaxSMAAStage> m_descriptor_set_layouts{};
@@ -72,6 +73,10 @@ private:
 
     std::array<vk::Image, MaxStaticImage> m_static_images{};
     std::array<vk::ImageView, MaxStaticImage> m_static_image_views{};
+    vk::Image m_shared_edges{};
+    vk::ImageView m_shared_edges_view{};
+    vk::Image m_shared_blend{};
+    vk::ImageView m_shared_blend_view{};
 
     struct Images {
         vk::DescriptorSets descriptor_sets{};

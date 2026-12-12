@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
 #include <variant>
 #include "video_core/present.h"
 #include "video_core/renderer_vulkan/present/anti_alias_pass.h"
@@ -101,7 +102,7 @@ void Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
         (framebuffer.layer_stack_mask & Service::Nvnflinger::LayerStackBit(
                                             Service::Nvnflinger::LayerStackId::Recording)) == 0;
 
-    RefreshResources(device, framebuffer);
+    RefreshResources(device, framebuffer, !use_accelerated);
     SetAntiAliasPass(device);
 #ifdef HAS_RESHADE
     SetPostProcessPass(device, is_applet);
@@ -199,18 +200,38 @@ void Layer::CreateRawImages(const Device& device, const Tegra::FramebufferConfig
     }
 }
 
-void Layer::RefreshResources(const Device& device, const Tegra::FramebufferConfig& framebuffer) {
-    if (framebuffer.width == raw_width && framebuffer.height == raw_height &&
-        framebuffer.pixel_format == pixel_format && !raw_images.empty()) {
+void Layer::RefreshResources(const Device& device, const Tegra::FramebufferConfig& framebuffer,
+                             bool need_raw_images) {
+    static const bool gc_v2 = [] {
+        const char* val = std::getenv("EDEN_GC_V2");
+        return val != nullptr && val[0] != '\0' && val[0] != '0';
+    }();
+    const bool config_changed = framebuffer.width != raw_width || framebuffer.height != raw_height ||
+                                framebuffer.pixel_format != pixel_format;
+    if (config_changed) {
+        raw_width = framebuffer.width;
+        raw_height = framebuffer.height;
+        pixel_format = framebuffer.pixel_format;
+        anti_alias.emplace<std::monostate>();
+        ReleaseRawImages();
+        accelerated_streak = 0;
+    }
+    if (resource_ticks.size() != image_count) {
+        resource_ticks.resize(image_count);
+    }
+    if (gc_v2 && !need_raw_images) {
+        // Accelerated display frames sample directly from the texture cache and never touch
+        // raw_images or the upload staging buffer; reclaim boot-time fallback storage after 60 frames.
+        if (!raw_images.empty() && ++accelerated_streak >= 60U) {
+            ReleaseRawImages();
+            accelerated_streak = 0;
+        }
         return;
     }
-
-    raw_width = framebuffer.width;
-    raw_height = framebuffer.height;
-    pixel_format = framebuffer.pixel_format;
-    anti_alias.emplace<std::monostate>();
-
-    ReleaseRawImages();
+    accelerated_streak = 0;
+    if (!raw_images.empty()) {
+        return;
+    }
     CreateStagingBuffer(device, framebuffer);
     CreateRawImages(device, framebuffer);
 }
@@ -284,6 +305,7 @@ void Layer::ReleaseRawImages() {
     for (const u64 tick : resource_ticks) {
         scheduler.Wait(tick);
     }
+    raw_image_views.clear();
     raw_images.clear();
     buffer.reset();
 }

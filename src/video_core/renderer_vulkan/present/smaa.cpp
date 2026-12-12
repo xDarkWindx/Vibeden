@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
 #include <list>
 
 #include "common/assert.h"
@@ -26,10 +27,55 @@
 
 namespace Vulkan {
 
+namespace {
+bool SmaaLeanEnabled() noexcept {
+    static const bool on = [] {
+        const char* val = std::getenv("EDEN_GC_V2");
+        return val != nullptr && val[0] != '\0' && val[0] != '0';
+    }();
+    return on;
+}
+
+vk::Image CreateSmaaTargetImage(MemoryAllocator& allocator, VkExtent2D extent, VkFormat format,
+                                bool lean) {
+    if (!lean) {
+        return CreateWrappedImage(allocator, extent, format);
+    }
+    // SMAA only renders to color attachments and samples them (never storage-image access);
+    // omitting STORAGE_BIT allows R8G8_UNORM/R8G8B8A8_UNORM universally and preserves DCC.
+    const VkImageCreateInfo image_ci{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = format,
+        .extent = {.width = extent.width, .height = extent.height, .depth = 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount = 0,
+        .pQueueFamilyIndices = nullptr,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    if (static_cast<u64>(extent.width) * extent.height >= (2ULL << 20)) {
+        vk::Image dedicated = allocator.TryCreateDedicatedImage(image_ci);
+        if (dedicated) {
+            return dedicated;
+        }
+    }
+    return allocator.CreateImage(image_ci);
+}
+} // Anonymous namespace
+
 SMAA::SMAA(const Device& device, MemoryAllocator& allocator, size_t image_count, VkExtent2D extent)
     : m_allocator(allocator)
     , m_extent(extent)
     , m_image_count(u32(image_count))
+    , m_lean(SmaaLeanEnabled())
 {
     CreateImages(device);
     CreateRenderPasses(device);
@@ -56,38 +102,54 @@ void SMAA::CreateImages(const Device& device) {
     m_static_image_views[Search] =
         CreateWrappedImageView(device, m_static_images[Search], VK_FORMAT_R8_UNORM);
 
+    const VkFormat edges_fmt = m_lean ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R16G16_SFLOAT;
+    const VkFormat blend_fmt = m_lean ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
+    const VkFormat output_fmt = m_lean ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
+
+    if (m_lean) {
+        // Edges and Blend are strictly intra-frame transient targets synchronized by pipeline
+        // barriers on the single graphics queue, so one shared pair suffices across frames.
+        m_shared_edges = CreateSmaaTargetImage(m_allocator, m_extent, edges_fmt, true);
+        m_shared_edges_view = CreateWrappedImageView(device, m_shared_edges, edges_fmt);
+        m_shared_blend = CreateSmaaTargetImage(m_allocator, m_extent, blend_fmt, true);
+        m_shared_blend_view = CreateWrappedImageView(device, m_shared_blend, blend_fmt);
+    }
+
     for (u32 i = 0; i < m_image_count; i++) {
         Images& images = m_dynamic_images.emplace_back();
 
-        images.images[Blend] =
-            CreateWrappedImage(m_allocator, m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
-        images.images[Edges] = CreateWrappedImage(m_allocator, m_extent, VK_FORMAT_R16G16_SFLOAT);
-        images.images[Output] =
-            CreateWrappedImage(m_allocator, m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
-
-        images.image_views[Blend] =
-            CreateWrappedImageView(device, images.images[Blend], VK_FORMAT_R16G16B16A16_SFLOAT);
-        images.image_views[Edges] =
-            CreateWrappedImageView(device, images.images[Edges], VK_FORMAT_R16G16_SFLOAT);
+        if (!m_lean) {
+            images.images[Blend] = CreateSmaaTargetImage(m_allocator, m_extent, blend_fmt, false);
+            images.images[Edges] = CreateSmaaTargetImage(m_allocator, m_extent, edges_fmt, false);
+            images.image_views[Blend] =
+                CreateWrappedImageView(device, images.images[Blend], blend_fmt);
+            images.image_views[Edges] =
+                CreateWrappedImageView(device, images.images[Edges], edges_fmt);
+        }
+        images.images[Output] = CreateSmaaTargetImage(m_allocator, m_extent, output_fmt, m_lean);
         images.image_views[Output] =
-            CreateWrappedImageView(device, images.images[Output], VK_FORMAT_R16G16B16A16_SFLOAT);
+            CreateWrappedImageView(device, images.images[Output], output_fmt);
     }
 }
 
 void SMAA::CreateRenderPasses(const Device& device) {
-    m_renderpasses[EdgeDetection] = CreateWrappedRenderPass(device, VK_FORMAT_R16G16_SFLOAT);
-    m_renderpasses[BlendingWeightCalculation] =
-        CreateWrappedRenderPass(device, VK_FORMAT_R16G16B16A16_SFLOAT);
-    m_renderpasses[NeighborhoodBlending] =
-        CreateWrappedRenderPass(device, VK_FORMAT_R16G16B16A16_SFLOAT);
+    const VkFormat edges_fmt = m_lean ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R16G16_SFLOAT;
+    const VkFormat blend_fmt = m_lean ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
+    const VkFormat output_fmt = m_lean ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
+
+    m_renderpasses[EdgeDetection] = CreateWrappedRenderPass(device, edges_fmt);
+    m_renderpasses[BlendingWeightCalculation] = CreateWrappedRenderPass(device, blend_fmt);
+    m_renderpasses[NeighborhoodBlending] = CreateWrappedRenderPass(device, output_fmt);
 
     for (auto& images : m_dynamic_images) {
-        images.framebuffers[EdgeDetection] = CreateWrappedFramebuffer(
-            device, m_renderpasses[EdgeDetection], images.image_views[Edges], m_extent);
+        auto& edges_view = m_lean ? m_shared_edges_view : images.image_views[Edges];
+        auto& blend_view = m_lean ? m_shared_blend_view : images.image_views[Blend];
 
-        images.framebuffers[BlendingWeightCalculation] =
-            CreateWrappedFramebuffer(device, m_renderpasses[BlendingWeightCalculation],
-                                     images.image_views[Blend], m_extent);
+        images.framebuffers[EdgeDetection] =
+            CreateWrappedFramebuffer(device, m_renderpasses[EdgeDetection], edges_view, m_extent);
+
+        images.framebuffers[BlendingWeightCalculation] = CreateWrappedFramebuffer(
+            device, m_renderpasses[BlendingWeightCalculation], blend_view, m_extent);
 
         images.framebuffers[NeighborhoodBlending] = CreateWrappedFramebuffer(
             device, m_renderpasses[NeighborhoodBlending], images.image_views[Output], m_extent);
@@ -168,10 +230,13 @@ void SMAA::UpdateDescriptorSets(const Device& device, VkImageView image_view, si
     std::vector<VkWriteDescriptorSet> updates;
     image_infos.reserve(6);
 
+    const VkImageView edges_view = m_lean ? *m_shared_edges_view : *images.image_views[Edges];
+    const VkImageView blend_view = m_lean ? *m_shared_blend_view : *images.image_views[Blend];
+
     updates.push_back(CreateWriteDescriptorSet(image_infos, *m_sampler, image_view,
                                                images.descriptor_sets[EdgeDetection], 0));
 
-    updates.push_back(CreateWriteDescriptorSet(image_infos, *m_sampler, *images.image_views[Edges],
+    updates.push_back(CreateWriteDescriptorSet(image_infos, *m_sampler, edges_view,
                                                images.descriptor_sets[BlendingWeightCalculation],
                                                0));
     updates.push_back(CreateWriteDescriptorSet(image_infos, *m_sampler, *m_static_image_views[Area],
@@ -183,7 +248,7 @@ void SMAA::UpdateDescriptorSets(const Device& device, VkImageView image_view, si
 
     updates.push_back(CreateWriteDescriptorSet(image_infos, *m_sampler, image_view,
                                                images.descriptor_sets[NeighborhoodBlending], 0));
-    updates.push_back(CreateWriteDescriptorSet(image_infos, *m_sampler, *images.image_views[Blend],
+    updates.push_back(CreateWriteDescriptorSet(image_infos, *m_sampler, blend_view,
                                                images.descriptor_sets[NeighborhoodBlending], 1));
 
     device.GetLogical().UpdateDescriptorSets(updates, {});
@@ -203,9 +268,17 @@ void SMAA::UploadImages(const Device& device, Scheduler& scheduler) {
                 VK_FORMAT_R8_UNORM, ARRAY_TO_SPAN(searchTexBytes));
 
     scheduler.Record([&](vk::CommandBuffer cmdbuf) {
-        for (auto& images : m_dynamic_images) {
-            for (size_t i = 0; i < MaxDynamicImage; i++) {
-                ClearColorImage(cmdbuf, *images.images[i]);
+        if (m_lean) {
+            ClearColorImage(cmdbuf, *m_shared_edges);
+            ClearColorImage(cmdbuf, *m_shared_blend);
+            for (auto& images : m_dynamic_images) {
+                ClearColorImage(cmdbuf, *images.images[Output]);
+            }
+        } else {
+            for (auto& images : m_dynamic_images) {
+                for (size_t i = 0; i < MaxDynamicImage; i++) {
+                    ClearColorImage(cmdbuf, *images.images[i]);
+                }
             }
         }
     });
@@ -219,8 +292,8 @@ void SMAA::Draw(const Device& device, Scheduler& scheduler, size_t image_index, 
 
     VkImage input_image = *inout_image;
     VkImage output_image = *images.images[Output];
-    VkImage edges_image = *images.images[Edges];
-    VkImage blend_image = *images.images[Blend];
+    VkImage edges_image = m_lean ? *m_shared_edges : *images.images[Edges];
+    VkImage blend_image = m_lean ? *m_shared_blend : *images.images[Blend];
 
     VkDescriptorSet edge_detection_descriptor_set = images.descriptor_sets[EdgeDetection];
     VkDescriptorSet blending_weight_calculation_descriptor_set =

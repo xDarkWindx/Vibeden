@@ -67,7 +67,8 @@ private:
     void CreateStagingBuffer(const Device& device, const Tegra::FramebufferConfig& framebuffer);
     void CreateRawImages(const Device& device, const Tegra::FramebufferConfig& framebuffer);
 
-    void RefreshResources(const Device& device, const Tegra::FramebufferConfig& framebuffer);
+    void RefreshResources(const Device& device, const Tegra::FramebufferConfig& framebuffer,
+                          bool need_raw_images);
     void SetAntiAliasPass(const Device& device);
 #ifdef HAS_RESHADE
     void SetPostProcessPass(const Device& device, bool is_applet);
@@ -108,6 +109,7 @@ private:
     VkExtent2D post_process_extent{};
 #endif
     std::vector<u64> resource_ticks{};
+    u32 accelerated_streak{};
 };
 
 } // namespace Vulkan
